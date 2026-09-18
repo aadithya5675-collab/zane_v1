@@ -289,10 +289,29 @@ class LocalPlanner:
         return Evaluation(primitive, free_dist, free_rot, min_clear,
                           blocked_at, poses)
 
-    def score(self, evaluation, target_heading):
-        """Rate a feasible manoeuvre; sets ``feasible`` and ``reason``."""
+    def score(self, evaluation, target_heading, must_clear=False):
+        """Rate a feasible manoeuvre; sets ``feasible`` and ``reason``.
+
+        ``must_clear`` is set when the planner has halted because the lane
+        ahead is short. A forward manoeuvre then has to actually get the rover
+        out -- see the check below.
+        """
         cfg = self.config
         primitive = evaluation.primitive
+
+        if (must_clear and primitive.kind == 'forward'
+                and abs(primitive.angular) < 0.05):
+            # The rover has stopped because something is inside stop_distance,
+            # and carrying straight on is the one manoeuvre that cannot be the
+            # answer to that -- it spends the last of the clearance and
+            # arrives nose to nose with the same obstacle. It scored well only
+            # because feasibility asks whether the rover can move, not whether
+            # moving helps: the trajectory is swept for a fixed time, so at
+            # 0.12 m/s over 3 s it reaches 0.36 m, stops short of a wall
+            # 0.45 m away and is never even recorded as blocked. Turning is
+            # what gets it out, so the arcs, pivots and reverses stay.
+            evaluation.reason = 'straight on is not a way past it'
+            return evaluation
 
         if primitive.kind == 'pivot':
             if evaluation.free_rotation < cfg.min_pivot_rotation:
@@ -387,6 +406,12 @@ class LocalPlanner:
             self._last_progress_clock = self._clock
             self._rotation_since_progress = 0.0
 
+    def _clear_stall_history(self):
+        """Forget the stall, so the next cycle is judged on its own merits."""
+        self._history.clear()
+        self._last_progress_clock = self._clock
+        self._rotation_since_progress = 0.0
+
     def _recent_displacement(self):
         """Return how far the rover has got from where it was a window ago."""
         if len(self._history) < 2:
@@ -449,7 +474,7 @@ class LocalPlanner:
                 # The stall history is about the box it was in, not about the
                 # open floor it is now looking at; keeping it would re-trap
                 # the rover on its first cycle of freedom.
-                self._history.clear()
+                self._clear_stall_history()
                 return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
                                 'path reopened', front_distance=ahead)
             return self._choose(points, ahead, dt)
@@ -520,6 +545,16 @@ class LocalPlanner:
         still_good = (evaluation.free_rotation >= cfg.min_pivot_rotation * 0.4
                       if primitive.kind == 'pivot'
                       else evaluation.free_distance >= cfg.min_progress * 0.4)
+        # Holding a manoeuvre for commit_time is what stops the rover
+        # dithering, but a straight run is the one commitment that must not
+        # outlive its justification. It is chosen while the lane is clear, and
+        # if the lane closes below stop_distance before the commitment expires
+        # then carrying on defeats the entire purpose of stopping. Turns are
+        # exempt: an arc around an obstacle legitimately has very little room
+        # straight ahead the whole way round.
+        if (primitive.kind == 'forward' and abs(primitive.angular) < 0.05
+                and ahead <= cfg.stop_distance):
+            still_good = False
         if not still_good:
             self._committed = None
             self.state = HALT
@@ -545,8 +580,9 @@ class LocalPlanner:
         target_heading = gap.centre_angle if gap is not None else \
             self.desired_bearing
 
+        must_clear = ahead <= cfg.stop_distance
         evaluations = [self.score(self.evaluate(primitive, points),
-                                  target_heading)
+                                  target_heading, must_clear)
                        for primitive in self.primitives()]
         feasible = [ev for ev in evaluations if ev.feasible]
 
@@ -562,6 +598,16 @@ class LocalPlanner:
                       if not feasible else
                       f'no progress in {cfg.stuck_window:.0f}s despite '
                       f'{len(feasible)} feasible manoeuvres: boxed in')
+            # Give the rover a fresh window before judging it again. Reporting
+            # TRAPPED means commanding zero, commanding zero means it does not
+            # move, and not moving is what the stuck detector is looking for --
+            # so without this the first stall becomes permanent, and the only
+            # way out is the lane ahead opening past clear_distance. An escape
+            # behind it or beside it would never be taken, which is what was
+            # seen on the floor: three different arrangements, one frozen
+            # state. Next cycle it will try the best thing it can see; if that
+            # still gets it nowhere, it lands back here a window later.
+            self._clear_stall_history()
             return Decision(0.0, 0.0, TRAPPED, 'STOP', reason,
                             evaluations=evaluations, gap=gap,
                             front_distance=ahead)

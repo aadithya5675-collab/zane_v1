@@ -285,3 +285,76 @@ def test_speeds_never_exceed_the_configured_limits():
 def test_unknown_settings_are_rejected_loudly():
     with pytest.raises(AttributeError):
         PlannerConfig(forwards_speed=0.2)
+
+
+# ------------------------------------ faults seen on the floor, 2026-09-18
+def corridor(end_x, half_width=0.36, length=2.5):
+    """Build a corridor too tight to turn in, closed at ``end_x``."""
+    return np.vstack([side_wall(half_width, -1.0, length),
+                      side_wall(-half_width, -1.0, length),
+                      wall(end_x, -half_width, half_width)])
+
+
+def test_it_does_not_drive_straight_at_what_it_just_stopped_for(planner):
+    """Observed on the floor: HALT, then FORWARD into the obstacle.
+
+    The rover halts when the lane ahead is shorter than stop_distance. Driving
+    straight is then the one manoeuvre that cannot be the answer, whatever the
+    remaining 40 cm scores: it spends the last of the clearance and arrives
+    nose to nose with the thing it stopped for. Going straight was feasible
+    only because "feasible" asked whether it could move, not whether moving
+    helped.
+    """
+    for _ in range(8):
+        decision = planner.plan(corridor(0.78), dt=0.1)
+    assert not (decision.linear > 0.0 and abs(decision.angular) < 0.05), (
+        f'drove straight at the wall it had just halted for: {decision}')
+
+
+def test_a_committed_straight_run_gives_way_as_the_lane_closes(planner):
+    """The other half: a commitment made earlier must not carry it in.
+
+    Manoeuvres are held for commit_time so the rover does not dither. A
+    straight run is the exception -- if the lane closes below stop_distance
+    while it is committed, holding on defeats the entire point of stopping.
+    """
+    for _ in range(8):
+        planner.plan(corridor(0.78), dt=0.1)
+    closing = corridor(0.55)
+    for _ in range(4):
+        decision = planner.plan(closing, dt=0.1)
+        assert not (decision.linear > 0.0 and abs(decision.angular) < 0.05), (
+            f'held a straight run with {decision.front_distance:.2f}m of '
+            f'lane left: {decision}')
+
+
+def test_being_trapped_does_not_latch_when_a_way_out_appears(planner):
+    """Observed on the floor: TRAPPED persisted while an escape existed.
+
+    Once the stuck detector fired, every later cycle reported TRAPPED without
+    acting on the manoeuvres it had just found feasible. The rover could not
+    move, and because it could not move it stayed stuck -- so three different
+    obstacle arrangements all reported the identical frozen state.
+    """
+    sealed = np.vstack([
+        wall(0.42, -0.8, 0.8, step=0.02),
+        wall(-0.42, -0.8, 0.8, step=0.02),
+        side_wall(0.38, -0.8, 0.8, step=0.02),
+        side_wall(-0.38, -0.8, 0.8, step=0.02),
+    ])
+    trapped = False
+    for _ in range(250):
+        trapped = trapped or planner.plan(sealed, dt=0.1).state == TRAPPED
+    assert trapped, 'never noticed it was boxed in'
+
+    # Now the floor behind it opens up. It must use it.
+    open_behind = np.vstack([
+        wall(0.42, -0.8, 0.8, step=0.02),
+        side_wall(0.38, -1.0, 0.8, step=0.02),
+        side_wall(-0.38, -1.0, 0.8, step=0.02),
+    ])
+    moved = False
+    for _ in range(120):
+        decision = planner.plan(open_behind, dt=0.1)
+        moved = moved or not decision.is_stop
+    assert moved, 'stayed frozen in TRAPPED with clear floor behind it'
