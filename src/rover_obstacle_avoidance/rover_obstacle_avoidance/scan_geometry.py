@@ -293,3 +293,67 @@ def best_gap(gaps, preferred_heading=0.0, footprint=None, points=None,
         scored.append(((score, reach, -offset), gap))
     scored.sort(key=lambda item: item[0], reverse=True)
     return scored[0][1]
+
+
+def best_heading(points, footprint, preferred=0.0, arc=1.92,
+                 step=0.175, limit=4.0, reach_weight=1.0,
+                 heading_weight=0.9, min_useful_reach=0.6):
+    """Find the bearing with the most room the body could actually use.
+
+    Sweeps candidate bearings and measures, for each, how far the rover could
+    slide that way before the body touches anything. Because that measurement
+    uses the footprint's own width, a bearing only reports room if the rover
+    genuinely fits down it -- so "is there an opening" and "is it wide enough
+    for me" are the same question, answered once.
+
+    This exists because pairing obstacle returns into gaps is fragile. It
+    needs two returns that happen to be adjacent in bearing with a wide enough
+    chord between them, and in a room of chairs and tables there often are
+    none at all: on the scene that prompted this, gap-finding produced nothing
+    while there was a perfectly good way round to the left. With no opening to
+    aim at, the planner fell back on straight ahead -- the one direction known
+    to be blocked -- and then preferred whichever manoeuvre turned least,
+    nudging the rover into the obstacle a few degrees at a time.
+
+    ``arc`` limits how far round the rover will look, so a blocked path does
+    not send it back the way it came; in a cluttered room the emptiest bearing
+    is nearly always behind you.
+    """
+    points = np.asarray(points, dtype=float).reshape(-1, 2)
+
+    def sweep(span, penalty):
+        best_bearing, best_score, best_reach = preferred, -float('inf'), 0.0
+        # Round up and clamp, so the far end of the span is always sampled.
+        # Truncating instead left a full sweep reaching only +/-170 degrees,
+        # and directly behind -- the one open direction in a dead end -- was
+        # never looked at.
+        steps = int(math.ceil(span / step))
+        for index in range(-steps, steps + 1):
+            offset = max(-span, min(span, index * step))
+            bearing = normalise_angle(preferred + offset)
+            reach = free_distance(points, footprint, heading=bearing,
+                                  limit=limit)
+            score = reach_weight * reach - penalty * abs(offset)
+            # Ties go to the bearing needing least turning, never to whichever
+            # was swept first: the sweep runs one way round, so an
+            # order-dependent tie-break silently favours one side, and that is
+            # how a planner ends up turning the same way every time.
+            key = (score, reach, -abs(offset))
+            if key > (best_score, best_reach, -abs(
+                    normalise_angle(best_bearing - preferred))):
+                best_bearing, best_score, best_reach = bearing, score, reach
+        return best_bearing, best_reach
+
+    bearing, reach = sweep(arc, heading_weight)
+    if reach < min_useful_reach:
+        # Nothing ahead is worth driving at, so look all the way round -- and
+        # weigh the turn far more lightly while doing it. At full penalty a
+        # turn-around is charged nearly three points, which no amount of room
+        # can outbid, so the sweep kept answering "straight ahead" while the
+        # rover sat in a dead end nudging at the closed wall. Once it is
+        # established that nothing ahead will do, where the room is matters
+        # more than how far round it lies.
+        wide_bearing, wide_reach = sweep(math.pi, heading_weight * 0.3)
+        if wide_reach > reach:
+            return wide_bearing, wide_reach
+    return bearing, reach

@@ -160,12 +160,20 @@ def test_a_dead_end_makes_it_turn_around_or_back_out(planner):
 
 
 def test_boxed_in_on_every_side_it_stops_and_says_so(planner):
-    """A closed box tight around the body. There is no answer but to stop."""
+    """A closed box tight around the body. There is no answer but to stop.
+
+    The walls sit just inside the shortest move any manoeuvre could make, so
+    nothing is feasible and the refusal is unambiguous. They were originally
+    5 cm further out, which stopped being tight enough once the reverse speed
+    was reduced: a slower primitive covers less ground in the horizon, so the
+    distance it has to achieve to count as progress falls with it, and an
+    11 cm shuffle started qualifying as a retreat.
+    """
     points = np.vstack([
-        wall(0.45, -0.6, 0.6, step=0.02),
-        wall(-0.45, -0.6, 0.6, step=0.02),
-        side_wall(0.40, -0.6, 0.6, step=0.02),
-        side_wall(-0.40, -0.6, 0.6, step=0.02),
+        wall(0.40, -0.6, 0.6, step=0.02),
+        wall(-0.40, -0.6, 0.6, step=0.02),
+        side_wall(0.36, -0.6, 0.6, step=0.02),
+        side_wall(-0.36, -0.6, 0.6, step=0.02),
     ])
     decision = settle(planner, points, cycles=12)
     assert decision.state == TRAPPED

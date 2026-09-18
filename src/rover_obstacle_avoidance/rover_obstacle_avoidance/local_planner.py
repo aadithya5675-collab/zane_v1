@@ -27,8 +27,8 @@ import numpy as np
 
 from rover_obstacle_avoidance.rover_geometry import (Footprint,
                                                      normalise_angle, rollout)
-from rover_obstacle_avoidance.scan_geometry import (best_gap, find_gaps,
-                                                    free_distance)
+from rover_obstacle_avoidance.scan_geometry import (best_gap, best_heading,
+                                                    find_gaps, free_distance)
 
 #: Planner states, reported verbatim in diagnostics.
 CRUISE = 'CRUISE'
@@ -112,7 +112,14 @@ class PlannerConfig:
 
         self.forward_speed = 0.12          # m/s while cruising
         self.maneuver_speed = 0.10         # m/s while arcing past something
-        self.reverse_speed = 0.08          # m/s backing off
+        # Reverse is scaled against max_reverse_linear (0.10 m/s), not
+        # max_linear (0.25), so the number here is a far larger fraction of
+        # the reverse band than the forward speed is of the forward one. At
+        # 0.08 it asked for 80 percent of full reverse and drove the ESC 26
+        # percent harder than cruising forward does -- the rover shot
+        # backwards on what the planner thought was a gentle nudge. 0.04 is
+        # 40 percent of the band, comfortably gentler than forward's 48.
+        self.reverse_speed = 0.04          # m/s backing off
         self.pivot_speed = 0.6             # rad/s turning on the spot
         self.max_arc_angular = 0.9         # rad/s cap on curved driving
 
@@ -122,6 +129,18 @@ class PlannerConfig:
         self.sample_dt = 0.10              # s between swept poses
         self.min_progress = 0.22           # m a forward move must buy to count
         self.min_pivot_rotation = 0.35     # rad a pivot must clear to count
+        # What a forward manoeuvre must achieve to count as getting *past*
+        # something, rather than merely approaching it more slowly. Having
+        # stopped for an obstacle, the rover was choosing the gentlest arc
+        # available -- 4 degrees per second, under 5 degrees across its whole
+        # commitment -- because that arc travels furthest before being
+        # blocked, and distance travelled was what the score rewarded. It
+        # drove into the obstacle at a slight angle and then had to reverse
+        # out. An avoidance has to actually change where the body is pointing,
+        # and has to leave more than a scrape: the winners in that run cleared
+        # the obstacle by 0 and 2 cm beyond the margin.
+        self.min_avoid_rotation = 0.25     # rad a forward escape must turn
+        self.min_escape_clearance = 0.04   # m of room it must leave, past the margin
         self.settle_time = 0.35            # s stopped before planning from a scan
         self.commit_time = 1.2             # s a chosen manoeuvre is held
         self.max_consider_range = 5.0      # m beyond which returns are ignored
@@ -167,6 +186,14 @@ class PlannerConfig:
         # it set off. The old course has to offer at least this fraction of
         # the room the current heading does before it is taken.
         self.realign_room_ratio = 0.6
+        # Past this much error, going back to the old course is not a
+        # correction -- it is a U-turn. The rover only gets that far off
+        # course by turning away from something deliberately, and hauling it
+        # back round means undoing the escape it just made: in a dead end it
+        # turned to face the way out, with clear floor ahead, and was swung
+        # straight back to point at the closed wall. Beyond this the current
+        # heading is adopted as the new course instead.
+        self.realign_max_error = 1.75      # rad, about 100 degrees
 
         # How openings are ranked. reach -- how far the body could actually
         # travel along the opening's bearing -- dominates, because an opening
@@ -176,6 +203,10 @@ class PlannerConfig:
         self.gap_width_weight = 0.4
         self.gap_heading_weight = 0.9
         self.gap_forward_arc = 1.92        # rad, about 110 degrees
+        # Resolution of the sweep that picks which way to aim. Ten degrees
+        # is finer than the rover can steer to anyway, and sweeping the
+        # whole arc costs about a millisecond.
+        self.heading_step = 0.175          # rad, about 10 degrees
 
         # Stuck detection, measured on dead-reckoned displacement rather than
         # on which manoeuvres were feasible. Every cycle can find something
@@ -236,6 +267,16 @@ class LocalPlanner:
         # status line sampled mid-commit still says what the rover is heading
         # for instead of reporting no gap at all.
         self._last_gap = None
+        #: Room available along the bearing currently being aimed at.
+        self._target_reach = 0.0
+        # How far the committed turn still has to go. A commitment normally
+        # runs for commit_time, but a turn on the spot covers 41 degrees in
+        # that window, and when only 20 are wanted the rover sails past the
+        # heading it was aiming for, then turns back, then past again. Ending
+        # the commitment on the rotation achieved rather than the clock stops
+        # that oscillation.
+        self._commit_rotation = 0.0
+        self._commit_rotation_goal = float('inf')
 
     @property
     def required_gap_width(self):
@@ -375,6 +416,20 @@ class LocalPlanner:
                 evaluation.reason = (f'only {evaluation.free_distance:.2f}m of '
                                      f'{potential:.2f}m free')
                 return evaluation
+            if must_clear and primitive.kind == 'forward':
+                # Reverse is exempt from both of these: backing away is how
+                # the rover buys the room that makes a real turn possible, and
+                # it increases clearance rather than spending it.
+                if evaluation.free_rotation < cfg.min_avoid_rotation:
+                    evaluation.reason = (
+                        f'only turns '
+                        f'{math.degrees(evaluation.free_rotation):.0f}deg; '
+                        f'not a way past')
+                    return evaluation
+                if evaluation.min_clearance < cfg.min_escape_clearance:
+                    evaluation.reason = (f'scrapes past with '
+                                         f'{evaluation.min_clearance:.2f}m')
+                    return evaluation
 
         evaluation.feasible = True
         # Where the body would be pointing once the manoeuvre has run as far
@@ -459,6 +514,8 @@ class LocalPlanner:
         elif decision.linear > 0.0:
             # Any ground made forwards means the retreat served its purpose.
             self._reversed_distance = 0.0
+        if self.state == MANEUVER:
+            self._commit_rotation += abs(decision.angular) * dt
         self._pose = [x, y, normalise_angle(yaw)]
         self._clock += dt
         self._rotation_since_progress += abs(decision.angular) * dt
@@ -469,6 +526,23 @@ class LocalPlanner:
         if self._recent_displacement() >= self.config.stuck_distance:
             self._last_progress_clock = self._clock
             self._rotation_since_progress = 0.0
+
+    def _begin_commit(self, primitive, target_heading):
+        """Note how far this commitment is meant to turn before it expires.
+
+        Only turns on the spot are limited this way. A driving manoeuvre is
+        going somewhere as well as turning, so cutting it short at the heading
+        would leave the rover stopped mid-arc beside the obstacle it was
+        rounding.
+        """
+        self._commit_rotation = 0.0
+        if primitive.kind == 'pivot' and abs(primitive.angular) > 1e-9:
+            # A little past the target, so the last degree does not need
+            # another whole cycle to arrive.
+            self._commit_rotation_goal = abs(
+                normalise_angle(target_heading)) + self.config.heading_deadband
+        else:
+            self._commit_rotation_goal = float('inf')
 
     def _clear_stall_history(self):
         """Forget the stall, so the next cycle is judged on its own merits."""
@@ -571,6 +645,17 @@ class LocalPlanner:
         if (not cfg.restore_heading) or abs(error) < cfg.realign_threshold:
             self._last_angular = 0.0
             return straight
+        if abs(error) > cfg.realign_max_error:
+            # Too far round to be a correction. Take where it is pointing now
+            # as the course; otherwise the rover spends the run turning away
+            # from an obstacle and then turning straight back into it.
+            self._heading_offset = 0.0
+            self._last_angular = 0.0
+            return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
+                            f'lane clear for {ahead:.2f}m; '
+                            f'{math.degrees(error):+.0f}deg off is a turn-around, '
+                            f'not a correction -- taking this as the new course',
+                            front_distance=ahead)
         # Only correct with room to spare. Immediately past an obstacle there
         # is always a little space in its direction, and correcting into it
         # hauls the rover back into the thing it has just got round.
@@ -620,6 +705,7 @@ class LocalPlanner:
         self.state = MANEUVER
         self._committed = chosen
         self._commit_elapsed = 0.0
+        self._begin_commit(chosen, error)
         self._last_angular = chosen.angular
         return Decision(chosen.linear, chosen.angular, MANEUVER,
                         f'REALIGN_{chosen.name}',
@@ -635,7 +721,8 @@ class LocalPlanner:
         if primitive is None:
             self.state = CRUISE
             return None
-        if self._commit_elapsed >= cfg.commit_time:
+        if (self._commit_rotation >= self._commit_rotation_goal
+                or self._commit_elapsed >= cfg.commit_time):
             self._committed = None
             self.state = CRUISE if ahead > cfg.clear_distance else HALT
             self._halt_elapsed = 0.0
@@ -688,8 +775,23 @@ class LocalPlanner:
                        reach_weight=cfg.gap_reach_weight,
                        forward_arc=cfg.gap_forward_arc)
         self._last_gap = gap
-        target_heading = gap.centre_angle if gap is not None else \
-            self.desired_bearing
+        # Where to aim. Decided by sweeping bearings and measuring how far the
+        # body could actually travel along each, rather than by taking the
+        # middle of a detected opening. Openings have to be inferred from pairs
+        # of returns, and in a room of chairs there are often none at all: with
+        # nothing to aim at the planner fell back on straight ahead -- the one
+        # bearing already known to be blocked -- whereupon the scoring
+        # preferred whichever manoeuvre turned least, and the rover nudged into
+        # the obstacle a few degrees at a time and reversed back out. The sweep
+        # always has an answer, and because it measures with the body's own
+        # width it reports room only where the rover actually fits.
+        target_heading, target_reach = best_heading(
+            points, self.footprint, preferred=self.desired_bearing,
+            arc=cfg.gap_forward_arc, step=cfg.heading_step,
+            limit=cfg.gap_search_range,
+            reach_weight=cfg.gap_reach_weight,
+            heading_weight=cfg.gap_heading_weight)
+        self._target_reach = target_reach
 
         must_clear = ahead <= cfg.stop_distance
         spent = self._reversed_distance >= cfg.max_backoff
@@ -750,6 +852,7 @@ class LocalPlanner:
         self.state = MANEUVER
         self._committed = primitive
         self._commit_elapsed = 0.0
+        self._begin_commit(primitive, target_heading)
         self._last_angular = primitive.angular
         reason = self._explain(chosen, gap)
         return Decision(primitive.linear, primitive.angular, MANEUVER,
