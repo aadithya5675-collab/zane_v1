@@ -233,3 +233,99 @@ def test_a_wall_right_across_the_room_with_one_way_round(planner):
     if past:
         assert all(p[1] > 1.4 for p in past), (
             f'got past on the wrong side of a solid wall: {run.summary()}')
+
+
+# --------------------------------------- asked for after the first floor run
+def test_it_takes_the_side_with_more_room_not_always_the_same_one(planner):
+    """Observed on the floor: it turned right even with more space left.
+
+    On an exactly even choice the old gap ranking fell back on the order the
+    openings were discovered in, which runs anticlockwise from -pi and so
+    always presented the rightmost one first. Every genuine coin-toss became a
+    right turn.
+    """
+    for label, room, expect in (
+            ('more room left',
+             rectangle_room(-3, -1.6, 9, 6) + box_obstacle(3.0, 0, 0.4, 0.6),
+             'left'),
+            ('more room right',
+             rectangle_room(-3, -6, 9, 1.6) + box_obstacle(3.0, 0, 0.4, 0.6),
+             'right')):
+        planner.reset()
+        run = drive(planner, room, steps=450)
+        assert_no_collision(run)
+        final_y = run.poses[-1][1]
+        if expect == 'left':
+            assert final_y > 0.3, f'{label}: went right instead ({run.summary()})'
+        else:
+            assert final_y < -0.3, f'{label}: went left instead ({run.summary()})'
+
+
+def test_it_aims_at_openings_that_lead_somewhere(planner):
+    """An opening is only a way out if the body can travel through it.
+
+    Ranking openings on aperture alone picked a 1.09 m mouth with 0.54 m of
+    drivable lane behind it, in preference to somewhere it could actually go.
+    """
+    room = rectangle_room(-3, -5, 9, 5)
+    room += [(1.6, -5.0, 1.6, -0.45)]        # wall with a wide opening left
+    room += box_obstacle(1.6, 0.9, 0.05, 1.2)  # narrow slot just left of centre
+    run = drive(planner, room, steps=600)
+    assert_no_collision(run)
+    for decision in run.decisions:
+        gap = decision.gap
+        if gap is not None and math.isfinite(gap.width):
+            assert gap.width >= planner.required_gap_width, (
+                f'aimed at a {gap.width:.2f}m opening with a '
+                f'{planner.required_gap_width:.2f}m body')
+
+
+def test_reversing_is_a_short_retreat_not_a_journey(planner):
+    """Asked for after the floor run: back off a little, then turn.
+
+    Uncapped, the rover reverses until something behind it intervenes. What it
+    needs is just enough room in front to swing the body round.
+    """
+    room = [(-4.0, 0.40, 1.2, 0.40), (-4.0, -0.40, 1.2, -0.40),
+            (1.2, -0.40, 1.2, 0.40)]          # tight dead end, open behind
+    run = drive(planner, room, start=(0.6, 0.0, 0.0), steps=500)
+    assert_no_collision(run)
+    reversing = [d for d in run.decisions if d.linear < 0.0]
+    backed = sum(abs(d.linear) * 0.1 for d in reversing)
+    assert backed <= planner.config.max_backoff * 3.5, (
+        f'reversed {backed:.2f}m in total, well past the '
+        f'{planner.config.max_backoff:.2f}m it is allowed before turning')
+
+
+def test_it_returns_to_its_original_heading_after_a_detour(planner):
+    """Asked for: after going round something, come back onto course.
+
+    Without this the rover treats whatever heading the detour left it on as
+    its new course and wanders off across the room.
+    """
+    room = rectangle_room(-3, -4, 10, 4) + box_obstacle(2.5, 0.0, 0.4, 0.5)
+    run = drive(planner, room, steps=700)
+    assert_no_collision(run)
+    past = [p for p in run.poses if p[0] > 3.6]
+    assert past, f'never got past the obstacle: {run.summary()}'
+    # Once clear it should be pointing roughly the way it set out, not still
+    # heading off at the angle the avoidance left it on.
+    final_yaw = abs(math.degrees(run.poses[-1][2]))
+    assert final_yaw < 35.0, (
+        f'finished {final_yaw:.0f}deg off its original heading; '
+        f'{run.summary()}')
+
+
+def test_realigning_never_turns_it_back_into_a_dead_end(planner):
+    """Coming back onto course must not undo an escape.
+
+    Facing out of a dead end with metres of clear floor ahead, the rover was
+    swung back round to point at the closed end, because that was the heading
+    it set off on. The course is a preference, not an obligation.
+    """
+    room = [(-1.0, 0.75, 4.0, 0.75), (-1.0, -0.75, 4.0, -0.75),
+            (4.0, -0.75, 4.0, 0.75), (-1.0, -0.75, -1.0, 0.75)]
+    run = drive(planner, room, start=(2.5, 0.0, 0.0), steps=600)
+    assert_no_collision(run)
+    assert min(p[0] for p in run.poses) < 2.2, (
+        f'never got away from the closed end: {run.summary()}')

@@ -245,23 +245,51 @@ def find_gaps(points, required_width, max_range=4.0, min_depth=0.0):
     return gaps
 
 
-def best_gap(gaps, preferred_heading=0.0, heading_weight=1.0, width_weight=0.5,
-             depth_weight=0.3):
-    """Pick the opening that costs least to aim at.
+def best_gap(gaps, preferred_heading=0.0, footprint=None, points=None,
+             heading_weight=0.9, width_weight=0.4, reach_weight=1.0,
+             forward_arc=1.92, reach_limit=3.0, width_limit=2.0):
+    """Pick the opening that leads somewhere, not merely the widest hole.
 
-    Prefers openings near the heading the rover already wants, then wide ones,
-    then deep ones. Width is capped before scoring so that wide-open space
-    does not out-vote a perfectly placed doorway simply by being boundless.
+    An opening is only worth aiming at if the rover can actually travel
+    through it, so when a ``footprint`` and the ``points`` are supplied each
+    candidate is scored by how far the body could slide along its bearing
+    before touching anything. Judging openings on aperture and depth alone
+    picks gaps that are wide at the mouth and blocked a foot beyond: measured
+    on a real scan, a 1.09 m opening was chosen over the alternatives with
+    0.54 m of drivable lane behind it.
+
+    Openings behind the rover are considered only when nothing ahead will do.
+    In a cluttered room the roomiest direction is almost always the one the
+    rover came from, and a planner that aims at it every time a chair gets in
+    the way spends the afternoon reversing instead of getting anywhere.
+
+    Ties are broken on reach and then on bearing, never on the order gaps
+    happened to be found in. That order runs anticlockwise from -pi, so the
+    first gap in the list is always the rightmost one -- which quietly turned
+    every genuinely even choice into a right turn.
     """
     if not gaps:
         return None
+
+    forward = [gap for gap in gaps
+               if abs(normalise_angle(gap.centre_angle - preferred_heading))
+               <= forward_arc]
+    candidates = forward or list(gaps)
+
     scored = []
-    for gap in gaps:
+    for gap in candidates:
         offset = abs(normalise_angle(gap.centre_angle - preferred_heading))
-        width = min(gap.width, 3.0)
-        score = (-heading_weight * offset
+        width = min(gap.width, width_limit)
+        if footprint is not None and points is not None:
+            reach = free_distance(points, footprint, heading=gap.centre_angle,
+                                  limit=reach_limit)
+        else:
+            reach = min(gap.depth, reach_limit)
+        score = (reach_weight * reach
                  + width_weight * width
-                 + depth_weight * min(gap.depth, 3.0))
-        scored.append((score, gap))
+                 - heading_weight * offset)
+        # Sorting on the tuple makes the tie-break explicit: best score, then
+        # the opening with the most room, then the one needing least turning.
+        scored.append(((score, reach, -offset), gap))
     scored.sort(key=lambda item: item[0], reverse=True)
     return scored[0][1]

@@ -253,6 +253,35 @@ lidar_navigator:
     max_search_rotation: 7.5
     min_search_rotation: 0.30
 
+    # How far the rover may give up before it has to find a turn instead.
+    # Reversing buys room to swing the body round; it is not a way of getting
+    # anywhere. Uncapped, the rover simply backs up until something behind it
+    # intervenes, which is what it did on the first floor run.
+    max_backoff: 0.30
+
+    # Coming back onto the original line of travel after an avoidance.
+    # Without it the rover treats whatever heading the detour left it on as
+    # its new course and wanders off across the room.
+    #   realign_threshold  - how far off course it tolerates (rad)
+    #   realign_room_ratio - the old course must offer at least this fraction
+    #                        of the room the current heading does before it is
+    #                        taken, so returning to course can never undo an
+    #                        escape from a dead end
+    realign_threshold: 0.17
+    realign_room_ratio: 0.6
+
+    # How openings are ranked. reach -- how far the body could actually travel
+    # along an opening's bearing -- dominates, because an opening that leads
+    # nowhere is not an opening: measured on a real scan, ranking on aperture
+    # alone chose a 1.09 m mouth with 0.54 m of drivable lane behind it.
+    # gap_forward_arc keeps the rover from deciding to turn round every time a
+    # chair blocks it, since in a cluttered room the roomiest direction is
+    # almost always the one it came from.
+    gap_reach_weight: 1.0
+    gap_width_weight: 0.4
+    gap_heading_weight: 0.9
+    gap_forward_arc: 1.92        # rad, about 110 degrees
+
     # Radius in metres of each candidate arc, tightest first.
     arc_radii: [0.35, 0.5, 0.8, 1.5]
 

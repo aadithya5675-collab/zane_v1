@@ -49,6 +49,10 @@ _PLANNER_PARAMS = (
     ('max_restore_angular', 0.35), ('heading_deadband', 0.09),
     ('stuck_window', 4.0), ('stuck_distance', 0.08),
     ('max_search_rotation', 7.5), ('min_search_rotation', 0.30),
+    ('max_backoff', 0.30),
+    ('realign_threshold', 0.17), ('realign_room_ratio', 0.6),
+    ('gap_reach_weight', 1.0), ('gap_width_weight', 0.4),
+    ('gap_heading_weight', 0.9), ('gap_forward_arc', 1.92),
 )
 
 

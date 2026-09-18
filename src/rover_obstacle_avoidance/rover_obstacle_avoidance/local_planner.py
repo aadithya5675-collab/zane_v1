@@ -146,6 +146,37 @@ class PlannerConfig:
         self.max_restore_angular = 0.35    # rad/s cap on that correction
         self.heading_deadband = 0.09       # rad inside which it is left alone
 
+        # Reversing is a means of buying room to turn, not a way of getting
+        # anywhere. Left uncapped the rover simply backs up until something
+        # behind it intervenes, which is both alarming to watch and useless:
+        # what it needs is a short retreat that opens enough space in front to
+        # swing the body round. Once this much ground has been given up
+        # without any forward progress, reverse stops being offered and the
+        # rover has to find a turn -- unless nothing else at all is possible,
+        # in which case backing off still beats standing there.
+        self.max_backoff = 0.30            # m of retreat before turns are forced
+
+        # Coming back onto the original line of travel after an avoidance.
+        # realign_threshold is how far off course it tolerates before actively
+        # steering back; below it the heading is left alone.
+        self.realign_threshold = 0.17      # rad, about 10 degrees
+        # The course must also be worth returning to. Getting back on the
+        # original line is a preference, never an obligation: a rover that has
+        # just turned to face the way out of a dead end must not be dragged
+        # back round to point at the closed end simply because that is the way
+        # it set off. The old course has to offer at least this fraction of
+        # the room the current heading does before it is taken.
+        self.realign_room_ratio = 0.6
+
+        # How openings are ranked. reach -- how far the body could actually
+        # travel along the opening's bearing -- dominates, because an opening
+        # that leads nowhere is not an opening. forward_arc keeps the rover
+        # from deciding to turn round every time a chair blocks it.
+        self.gap_reach_weight = 1.0
+        self.gap_width_weight = 0.4
+        self.gap_heading_weight = 0.9
+        self.gap_forward_arc = 1.92        # rad, about 110 degrees
+
         # Stuck detection, measured on dead-reckoned displacement rather than
         # on which manoeuvres were feasible. Every cycle can find something
         # "feasible" -- a pivot here, a nudge back there -- while the rover
@@ -196,6 +227,7 @@ class LocalPlanner:
         self._last_angular = 0.0
         self._heading_offset = 0.0
         self._pose = [0.0, 0.0, 0.0]
+        self._reversed_distance = 0.0
         self._history = deque()
         self._clock = 0.0
         self._last_progress_clock = 0.0
@@ -233,6 +265,7 @@ class LocalPlanner:
         self._commit_elapsed = 0.0
         self._halt_elapsed = 0.0
         self._last_angular = 0.0
+        self._reversed_distance = 0.0
         self._history.clear()
         self._last_progress_clock = self._clock
         self._rotation_since_progress = 0.0
@@ -293,7 +326,8 @@ class LocalPlanner:
         return Evaluation(primitive, free_dist, free_rot, min_clear,
                           blocked_at, poses)
 
-    def score(self, evaluation, target_heading, must_clear=False):
+    def score(self, evaluation, target_heading, must_clear=False,
+              allow_reverse=True):
         """Rate a feasible manoeuvre; sets ``feasible`` and ``reason``.
 
         ``must_clear`` is set when the planner has halted because the lane
@@ -302,6 +336,11 @@ class LocalPlanner:
         """
         cfg = self.config
         primitive = evaluation.primitive
+
+        if primitive.kind == 'reverse' and not allow_reverse:
+            evaluation.reason = (f'already gave up '
+                                 f'{self._reversed_distance:.2f}m; turn instead')
+            return evaluation
 
         if (must_clear and primitive.kind == 'forward'
                 and abs(primitive.angular) < 0.05):
@@ -415,6 +454,11 @@ class LocalPlanner:
             x += radius * (math.sin(next_yaw) - math.sin(yaw))
             y -= radius * (math.cos(next_yaw) - math.cos(yaw))
             yaw = next_yaw
+        if decision.linear < 0.0:
+            self._reversed_distance += abs(decision.linear) * dt
+        elif decision.linear > 0.0:
+            # Any ground made forwards means the retreat served its purpose.
+            self._reversed_distance = 0.0
         self._pose = [x, y, normalise_angle(yaw)]
         self._clock += dt
         self._rotation_since_progress += abs(decision.angular) * dt
@@ -502,48 +546,86 @@ class LocalPlanner:
         return self._choose(points, ahead, dt)
 
     def _cruise(self, points, ahead):
-        """Drive on, easing back onto the original line of travel.
+        """Drive on, and steer back onto the original line of travel.
 
-        The correction is a capped proportional term and is only applied when
-        the curve it implies is itself clear, so leaning back towards the old
-        heading can never be the thing that puts the rover into a wall.
+        Avoiding something leaves the rover pointing wherever the detour
+        finished, and with nothing to pull it back it wanders off down that
+        new heading -- it goes round the chair and then keeps going sideways
+        across the room. Getting back on course is therefore an explicit part
+        of cruising, not an afterthought.
+
+        The way back is chosen the same way every other manoeuvre is: propose
+        the candidates, sweep the whole body along each one against the scan,
+        and take the best that survives. So the correction can be a gentle
+        curve while still driving, or a turn on the spot when curving is
+        blocked, and it inherits the same collision guarantee as everything
+        else. The earlier version tried a single fixed-gain curve and gave up
+        whenever the direct bearing was not clear for a metre, which in a room
+        with furniture in it meant almost never.
         """
         cfg = self.config
         error = self.desired_bearing
-        self._last_angular = 0.0
-        if (not cfg.restore_heading) or abs(error) < cfg.heading_deadband:
-            return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
+        straight = Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
                             f'lane clear for {ahead:.2f}m',
                             front_distance=ahead)
+        if (not cfg.restore_heading) or abs(error) < cfg.realign_threshold:
+            self._last_angular = 0.0
+            return straight
+        # Only correct with room to spare. Immediately past an obstacle there
+        # is always a little space in its direction, and correcting into it
+        # hauls the rover back into the thing it has just got round.
+        if ahead < cfg.clear_distance:
+            self._last_angular = 0.0
+            return straight
 
-        # Only lean back towards the old line once that line is properly
-        # open. Checking merely that the turn itself is survivable is not
-        # enough: just past an obstacle there is always a little room in its
-        # direction, so the correction hauls the rover back into the thing it
-        # has just avoided, and it stalls alongside it swapping between
-        # avoiding and correcting.
-        towards_course = free_distance(points, self.footprint, heading=error,
-                                       limit=cfg.max_consider_range)
-        if towards_course < cfg.clear_distance:
+        # And only once the old course is at least as open as the way the
+        # rover is already pointing. Having gone round a box to the right, the
+        # box is now on the left -- which is exactly where the course lies --
+        # and turning back into it is how the rover ended up nose against the
+        # obstacle it had just cleared. Sweeping the candidates cannot catch
+        # this on its own: the trajectories only reach 36 cm, so a box half a
+        # metre away is beyond the horizon and every candidate looks fine.
+        # Capping at clear_distance means a wide-open lane ahead does not set
+        # an impossible bar for the course to beat.
+        course_clear = free_distance(points, self.footprint, heading=error,
+                                     limit=cfg.max_consider_range)
+        if (course_clear < cfg.clear_distance
+                or course_clear < cfg.realign_room_ratio * ahead):
+            self._last_angular = 0.0
             return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
-                            f'lane clear for {ahead:.2f}m, holding heading '
-                            f'(course bearing blocked at '
-                            f'{towards_course:.2f}m)', front_distance=ahead)
+                            f'lane clear for {ahead:.2f}m, holding heading: '
+                            f'course bearing only {course_clear:.2f}m clear',
+                            front_distance=ahead)
 
-        angular = max(-cfg.max_restore_angular,
-                      min(cfg.max_restore_angular, cfg.restore_gain * error))
-        candidate = Primitive('FORWARD_RESTORE', cfg.forward_speed, angular,
-                              'forward')
-        evaluation = self.evaluate(candidate, points)
-        if evaluation.free_distance < cfg.min_progress:
-            # The way back to the old heading is blocked; hold this one.
-            return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
-                            f'lane clear for {ahead:.2f}m, holding heading '
-                            f'(return path blocked)', front_distance=ahead)
-        self._last_angular = angular
-        return Decision(cfg.forward_speed, angular, CRUISE, 'FORWARD',
-                        f'lane clear for {ahead:.2f}m, easing '
+        # Reverse is never a way back onto course, so it is not offered.
+        candidates = [candidate for candidate in self.primitives()
+                      if candidate.kind != 'reverse']
+        evaluations = [self.score(self.evaluate(candidate, points), error)
+                       for candidate in candidates]
+        feasible = [ev for ev in evaluations if ev.feasible]
+        if not feasible:
+            self._last_angular = 0.0
+            return straight
+
+        feasible.sort(key=lambda ev: ev.score, reverse=True)
+        chosen = feasible[0].primitive
+        if abs(chosen.angular) < 1e-9:
+            self._last_angular = 0.0
+            return straight
+
+        # Commit it like any other manoeuvre. Re-deciding every cycle picked
+        # a different arc each time -- five in half a second -- because the
+        # candidates score within noise of each other, and the rover wobbled
+        # instead of turning.
+        self.state = MANEUVER
+        self._committed = chosen
+        self._commit_elapsed = 0.0
+        self._last_angular = chosen.angular
+        return Decision(chosen.linear, chosen.angular, MANEUVER,
+                        f'REALIGN_{chosen.name}',
+                        f'{ahead:.2f}m clear, turning '
                         f'{math.degrees(error):+.0f}deg back onto course',
+                        evaluations=evaluations, gap=self._last_gap,
                         front_distance=ahead)
 
     def _continue_maneuver(self, points, ahead):
@@ -596,16 +678,35 @@ class LocalPlanner:
         # off course still prefers the opening that leads back on course.
         gaps = find_gaps(points, self.required_gap_width,
                          max_range=cfg.gap_search_range)
-        gap = best_gap(gaps, preferred_heading=self.desired_bearing)
+        # Openings are ranked by where they actually lead, which needs the
+        # scan and the body: an opening the rover cannot travel through is
+        # not a way out, however wide its mouth.
+        gap = best_gap(gaps, preferred_heading=self.desired_bearing,
+                       footprint=self.footprint, points=points,
+                       heading_weight=cfg.gap_heading_weight,
+                       width_weight=cfg.gap_width_weight,
+                       reach_weight=cfg.gap_reach_weight,
+                       forward_arc=cfg.gap_forward_arc)
         self._last_gap = gap
         target_heading = gap.centre_angle if gap is not None else \
             self.desired_bearing
 
         must_clear = ahead <= cfg.stop_distance
-        evaluations = [self.score(self.evaluate(primitive, points),
-                                  target_heading, must_clear)
-                       for primitive in self.primitives()]
+        spent = self._reversed_distance >= cfg.max_backoff
+
+        def assess(allow_reverse):
+            return [self.score(self.evaluate(primitive, points),
+                               target_heading, must_clear, allow_reverse)
+                    for primitive in self.primitives()]
+
+        evaluations = assess(allow_reverse=not spent)
         feasible = [ev for ev in evaluations if ev.feasible]
+        if not feasible and spent:
+            # Withholding reverse is meant to force a turn, not to strand
+            # the rover. If refusing it leaves nothing at all, it comes
+            # back.
+            evaluations = assess(allow_reverse=True)
+            feasible = [ev for ev in evaluations if ev.feasible]
 
         # "Some manoeuvre is feasible" is not the same as "there is a way
         # on": a rover can find a pivot or a 20 cm shuffle every single cycle

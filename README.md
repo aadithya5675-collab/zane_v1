@@ -56,6 +56,27 @@ have no aperture at all, and treating that as a doorway drives the rover into
 the near one. Gap analysis picks candidates; the footprint sweep is always the
 authority.
 
+**Choosing an opening** is done on where it *leads*, not how wide its mouth
+is. Each candidate opening is scored by how far the body could actually travel
+along its bearing, then by aperture, then by how far it is off course. Ranking
+on aperture alone once picked a 1.09 m opening with 0.54 m of drivable lane
+behind it. Openings behind the rover are only considered when nothing ahead
+will do — in a cluttered room the roomiest direction is almost always the one
+it came from, and a planner that aims at it whenever a chair appears spends
+the afternoon reversing.
+
+**Reversing is a short retreat, not a journey.** Backing off buys room to swing
+the body round. Once `max_backoff` (0.30 m) has been given up without forward
+progress, reverse stops being offered and the rover has to find a turn —
+unless nothing else at all is possible.
+
+**It comes back onto course.** Going round an obstacle leaves the rover
+pointing wherever the detour ended, so cruising actively steers back toward
+the heading it set out on, by arc or by pivot, whichever the footprint sweep
+allows. This is a preference and never an obligation: the old course must
+still be reasonably open (`realign_room_ratio`), so returning to it can never
+drag the rover back round to face a dead end it has just escaped.
+
 ### States
 | State | Meaning |
 |---|---|
