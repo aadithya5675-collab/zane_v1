@@ -1,62 +1,127 @@
+"""Bring up the rover.
+
+Two mutually exclusive driving modes, selected with ``mode``:
+
+``teleop``      the original stack -- rover_teleop issues String commands,
+                obstacle_avoidance_node vetoes them against the scan.
+``autonomous``  lidar_navigator_node drives on its own from the scan.
+
+They are exclusive on purpose. Both publish Twist to /cmd_vel_safe, and two
+publishers on the topic that reaches the motors means the rover obeys
+whichever message arrived last -- which is to say, neither of them. Launching
+one or the other is the only safe arrangement.
+
+The navigator starts in shadow mode unless ``shadow_mode:=false`` is passed,
+so ``mode:=autonomous`` on its own plans and publishes zero. Letting it drive
+is a second, separate decision.
+
+Examples:
+  ros2 launch rover_obstacle_avoidance rover_navigation.launch.py
+  ros2 launch rover_obstacle_avoidance rover_navigation.launch.py \\
+      mode:=autonomous
+  ros2 launch rover_obstacle_avoidance rover_navigation.launch.py \\
+      mode:=autonomous shadow_mode:=false enable_motor_output:=true
+"""
 import os
+
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
+
 def generate_launch_description():
+    """Build the launch description for the selected mode."""
     pkg_dir = get_package_share_directory('rover_obstacle_avoidance')
     config_file = os.path.join(pkg_dir, 'config', 'rover_params.yaml')
 
-    enable_motor_arg = DeclareLaunchArgument(
-        'enable_motor_output', default_value='true',
-        description='Set true to activate GPIO PWM motor output.'
-    )
+    mode = LaunchConfiguration('mode')
+    autonomous = PythonExpression(["'", mode, "' == 'autonomous'"])
+    teleop = PythonExpression(["'", mode, "' == 'teleop'"])
 
-    serial_port_arg = DeclareLaunchArgument(
-        'serial_port', default_value='/dev/ttyUSB0',
-        description='Serial port for RPLIDAR'
-    )
+    arguments = [
+        DeclareLaunchArgument(
+            'mode', default_value='teleop',
+            choices=['teleop', 'autonomous'],
+            description='teleop: operator drives with scan veto. '
+                        'autonomous: the LiDAR navigator drives.'),
+        DeclareLaunchArgument(
+            'enable_motor_output', default_value='false',
+            description='Activate PWM motor output. Leave false on a bench.'),
+        DeclareLaunchArgument(
+            'shadow_mode', default_value='true',
+            description='Autonomous mode only: plan but publish zero.'),
+        DeclareLaunchArgument(
+            'serial_port', default_value='/dev/ttyUSB0',
+            description='Serial port for the RPLIDAR.'),
+        DeclareLaunchArgument(
+            # Measured 2026-09-18: Standard returns ~25 of 360 beams and sees
+            # 4.3 m; Sensitivity returns ~700 of 1080 and sees 15.8 m. The
+            # planner was being starved of two thirds of the room.
+            'scan_mode', default_value='Sensitivity',
+            description='RPLIDAR scan mode. Sensitivity gives by far the '
+                        'densest returns on this unit.'),
+        DeclareLaunchArgument(
+            'use_camera', default_value='true',
+            description='Run the camera node.'),
+    ]
 
+    # The LiDAR sits at the centre of the deck, so the only transform between
+    # base_link and laser is its height and its 180 degree mounting yaw.
     tf_laser_node = Node(
         package='tf2_ros', executable='static_transform_publisher',
-        arguments=['0.16', '0.0', '0.15', '3.14159', '0.0', '0.0', 'base_link', 'laser']
-    )
+        name='base_link_to_laser',
+        arguments=['0.0', '0.0', '0.15', '3.14159', '0.0', '0.0',
+                   'base_link', 'laser'])
 
     lidar_node = Node(
-        package='sllidar_ros2', executable='sllidar_node',
+        package='sllidar_ros2', executable='sllidar_node', name='sllidar_node',
         parameters=[{
             'serial_port': LaunchConfiguration('serial_port'),
-            'serial_baudrate': 115200, 'frame_id': 'laser',
-            'inverted': False, 'angle_compensate': True, 'scan_mode': 'Standard'
-        }], output='screen'
-    )
-
-    avoidance_node = Node(
-        package='rover_obstacle_avoidance', executable='obstacle_avoidance_node',
-        parameters=[config_file], output='screen'
-    )
+            'serial_baudrate': 115200,
+            'frame_id': 'laser',
+            'inverted': False,
+            'angle_compensate': True,
+            'scan_mode': LaunchConfiguration('scan_mode'),
+        }], output='screen')
 
     motor_driver_node = Node(
         package='rover_obstacle_avoidance', executable='rover_motor_driver',
-        parameters=[config_file, {'enable_motor_output': LaunchConfiguration('enable_motor_output')}],
+        name='rover_motor_driver',
+        parameters=[config_file,
+                    {'enable_motor_output':
+                     LaunchConfiguration('enable_motor_output')}],
         output='screen',
-        prefix=['taskset -c 3']
-    )
+        prefix=['taskset -c 3'])
+
+    navigator_node = Node(
+        package='rover_obstacle_avoidance', executable='lidar_navigator_node',
+        name='lidar_navigator',
+        parameters=[config_file,
+                    {'shadow_mode': LaunchConfiguration('shadow_mode')}],
+        output='screen',
+        condition=IfCondition(autonomous))
+
+    avoidance_node = Node(
+        package='rover_obstacle_avoidance', executable='obstacle_avoidance_node',
+        name='obstacle_avoidance_node',
+        parameters=[config_file], output='screen',
+        condition=IfCondition(teleop))
 
     teleop_node = Node(
         package='rover_obstacle_avoidance', executable='rover_teleop',
-        output='screen',
-    )
+        name='rover_teleop', output='screen',
+        condition=IfCondition(teleop))
 
     image_node = Node(
         package='rover_obstacle_avoidance', executable='image_processing_node',
-        output='screen',
-        prefix=['taskset -c 0,1,2']
-    )
+        name='image_processing_node', output='screen',
+        prefix=['taskset -c 0,1,2'],
+        condition=IfCondition(LaunchConfiguration('use_camera')))
 
-    return LaunchDescription([
-        enable_motor_arg, serial_port_arg,
-        tf_laser_node, lidar_node, avoidance_node, motor_driver_node, teleop_node, image_node
+    return LaunchDescription(arguments + [
+        tf_laser_node, lidar_node, motor_driver_node,
+        navigator_node, avoidance_node, teleop_node, image_node,
     ])

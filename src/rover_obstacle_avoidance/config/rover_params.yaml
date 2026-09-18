@@ -1,8 +1,13 @@
 /**:
   ros__parameters:
-    # Footprint definitions
-    footprint: "[[0.16, 0.10], [0.16, -0.10], [-0.16, -0.10], [-0.16, 0.10]]"
-    footprint_padding: 0.02
+    # Footprint definitions.
+    # Corrected 2026-09-18: the rover is 55 cm long and 50 cm wide with the
+    # LiDAR at the exact centre of the deck. The previous values described a
+    # 32x20 cm body offset 16 cm behind the sensor, which under-stated the
+    # swept area by more than half and would have driven the corners into
+    # anything it turned past.
+    footprint: "[[0.275, 0.25], [0.275, -0.25], [-0.275, -0.25], [-0.275, 0.25]]"
+    footprint_padding: 0.06
 
     # Obstacle avoidance thresholds
     obstacle_threshold: 0.60     # metres — stop if obstacle closer than this
@@ -102,8 +107,11 @@
     weight_steering_change: 0.3
     weight_unknown_space: 2.0
     
-    # TF Offsets (base_link to laser)
-    laser_offset_x: 0.16
+    # TF Offsets (base_link to laser).
+    # The LiDAR sits at the centre of the body, so there is no lever arm in x
+    # or y -- only the height and the 180 degree yaw of how it is mounted.
+    # laser_offset_z is still an estimate and worth a tape measure.
+    laser_offset_x: 0.0
     laser_offset_y: 0.0
     laser_offset_z: 0.15 # Approx 15cm height, please verify physically
     laser_yaw: 3.14159265359 # 180 degree rotation
@@ -150,3 +158,115 @@
     recovery_stop_time: 0.4
     recovery_action_time: 1.2
     recovery_attempts: 3
+
+
+# ---------------------------------------------------------------------------
+# Autonomous LiDAR obstacle avoidance (lidar_navigator_node).
+#
+# These are the planner's own settings. The reasoning they feed is covered by
+# the test suite in test/, which drives this exact configuration through
+# simulated rooms; changing a number here changes what those tests exercise,
+# so re-run them after tuning:  colcon test --packages-select
+# rover_obstacle_avoidance
+# ---------------------------------------------------------------------------
+lidar_navigator:
+  ros__parameters:
+    # Plan but publish zero. Left ON by default: clearing it is the single
+    # act that gives the planner authority to move the rover, and that should
+    # be a decision somebody makes, not a default they inherit.
+    shadow_mode: true
+
+    # Body geometry. margin is the safety skin added on every side, so the
+    # planner reasons about a 0.67 x 0.62 m rectangle.
+    length: 0.55
+    width: 0.50
+    margin: 0.06
+
+    # Speeds. Deliberately slow for early runs -- slow enough to walk over and
+    # pick the rover up. Forward is the cruise speed; manoeuvre is used while
+    # arcing past something, reverse while backing out of a dead end.
+    forward_speed: 0.12
+    maneuver_speed: 0.10
+    reverse_speed: 0.08
+    pivot_speed: 0.6
+    max_arc_angular: 0.9
+
+    # Stop when the lane ahead is shorter than stop_distance; only resume
+    # cruising once it is longer than clear_distance. The two differ on
+    # purpose: a single threshold makes the rover stutter on and off at
+    # exactly the distance it decided to stop at.
+    stop_distance: 0.45
+    clear_distance: 0.90
+
+    # How far ahead each candidate manoeuvre is swept, and how finely. At
+    # 0.12 m/s a 3 s horizon looks 36 cm ahead; shortening it below
+    # min_progress / speed makes slower manoeuvres impossible to choose.
+    horizon: 3.0
+    sample_dt: 0.10
+    min_progress: 0.22
+    min_pivot_rotation: 0.35
+
+    # Stop fully and let the scan settle before planning from it: a scan taken
+    # mid-turn is smeared across the turn.
+    settle_time: 0.35
+    # How long a chosen manoeuvre is held before re-deciding. Too short and
+    # the rover dithers between near-equal options instead of going anywhere.
+    commit_time: 1.2
+
+    max_consider_range: 5.0
+    gap_search_range: 4.0
+    # Slack demanded either side of the body before an opening is considered
+    # passable, so the rover needs 0.50 + 2*0.08 = 0.66 m of clear aperture.
+    gap_clearance: 0.08
+
+    # Scoring weights. Raise weight_clearance to hug walls less; raise
+    # weight_alignment to follow the chosen opening more insistently; raise
+    # weight_switch if the rover looks indecisive.
+    weight_progress: 1.0
+    weight_clearance: 0.8
+    weight_alignment: 1.4
+    weight_turn: 0.25
+    weight_reverse: 1.1
+    weight_switch: 0.30
+
+    # Easing back onto the original line of travel after an avoidance, so the
+    # rover carries on the way it set out instead of wandering off down
+    # whatever heading the last obstacle left it on. Dead-reckoned from its
+    # own commands, so it drifts -- it is only ever a preference.
+    restore_heading: true
+    restore_gain: 0.8
+    max_restore_angular: 0.35
+    heading_deadband: 0.09
+
+    # Giving up. The rover is stuck if it has not moved for stuck_window and
+    # has either turned more than max_search_rotation looking for a way out,
+    # or is not turning at all.
+    stuck_window: 4.0
+    stuck_distance: 0.08
+    max_search_rotation: 7.5
+    min_search_rotation: 0.30
+
+    # Radius in metres of each candidate arc, tightest first.
+    arc_radii: [0.35, 0.5, 0.8, 1.5]
+
+    # The LiDAR is mounted facing the rover's rear, so beam zero points
+    # backwards and every bearing needs turning through 180 degrees. VERIFY
+    # THIS ON THE FLOOR before the first drive: put an object a metre in front
+    # of the rover and confirm /nav_status reports it as front, not behind.
+    laser_yaw_offset_deg: 180.0
+
+    # Stop if /scan goes quiet. A planner steering on a stale scan is more
+    # dangerous than one that is not steering at all.
+    scan_timeout: 0.6
+
+    # Lone far returns are usually glancing reflections; lone near ones may be
+    # a chair leg, so anything closer than protect_within is always kept.
+    despeckle_radius: 0.12
+    protect_within: 1.0
+
+    # Hold still while the camera sees a hand. Placeholder for the camera
+    # pairing; the topic is /hand_detected.
+    stop_on_hand: true
+
+    status_period: 0.5
+    log_period: 1.0

@@ -21,7 +21,7 @@ setup(
     zip_safe=True,
     maintainer='zane',
     maintainer_email='zane@todo.todo',
-    description='Rover LiDAR Obstacle Avoidance Node (Classic 4-Node setup)',
+    description='Rover LiDAR obstacle avoidance and autonomous local planning',
     license='Apache-2.0',
     tests_require=['pytest'],
     entry_points={
@@ -30,6 +30,7 @@ setup(
             'rover_teleop = rover_obstacle_avoidance.rover_teleop:main',
             'image_processing_node = rover_obstacle_avoidance.image_processing_node:main',
             'rover_motor_driver = rover_obstacle_avoidance.rover_motor_driver:main',
+            'lidar_navigator_node = rover_obstacle_avoidance.lidar_navigator_node:main',
         ],
     },
 )

@@ -1,0 +1,609 @@
+"""Reactive local planner: decide how to get past what the LiDAR can see.
+
+No map and no SLAM. Every decision is made from the newest scan alone, which
+is sound here because the LiDAR is centre-mounted and sees a full circle: the
+rover can reason about what is behind it without remembering anything.
+
+The method is candidate evaluation rather than a ladder of special cases.
+Each cycle the planner proposes a set of constant-twist manoeuvres -- drive
+straight, arc left or right at several curvatures, pivot on the spot either
+way, reverse straight, reverse on an arc -- and sweeps the full oriented
+footprint along each one against the scan points. A manoeuvre is feasible if
+the body clears everything for long enough to be worth doing, and the best
+feasible one wins on a score that rewards progress and clearance and punishes
+thrashing. "Turn slightly left and go", "back up and swing right", "thread the
+doorway" and "spin to face the only opening" all fall out of the same
+machinery, so a scenario nobody thought of is still handled on its merits.
+
+The ordering of intent matters and is deliberate: the rover drives forward
+until something is close, then stops, then plans from a stationary scan. A
+scan taken while turning is smeared across the turn, and the one moment the
+rover most needs the truth is when something is in front of it.
+"""
+from collections import deque
+import math
+
+import numpy as np
+
+from rover_obstacle_avoidance.rover_geometry import (Footprint,
+                                                     normalise_angle, rollout)
+from rover_obstacle_avoidance.scan_geometry import (best_gap, find_gaps,
+                                                    free_distance)
+
+#: Planner states, reported verbatim in diagnostics.
+CRUISE = 'CRUISE'
+HALT = 'HALT'
+MANEUVER = 'MANEUVER'
+TRAPPED = 'TRAPPED'
+
+
+class Primitive:
+    """A constant-twist manoeuvre the rover could commit to."""
+
+    def __init__(self, name, linear, angular, kind):
+        self.name = name
+        self.linear = float(linear)
+        self.angular = float(angular)
+        self.kind = kind          # 'forward', 'pivot' or 'reverse'
+
+    def __repr__(self):
+        return (f'Primitive({self.name}, v={self.linear:.2f}, '
+                f'w={self.angular:.2f})')
+
+
+class Evaluation:
+    """What sweeping the footprint along one primitive proved."""
+
+    def __init__(self, primitive, free_distance_m, free_rotation_rad,
+                 min_clearance, blocked_at, poses):
+        self.primitive = primitive
+        self.free_distance = free_distance_m
+        self.free_rotation = free_rotation_rad
+        self.min_clearance = min_clearance
+        self.blocked_at = blocked_at       # index of first colliding pose
+        self.poses = poses
+        self.score = float('-inf')
+        self.feasible = False
+        self.reason = ''
+
+    def __repr__(self):
+        return (f'{self.primitive.name}: d={self.free_distance:.2f}m '
+                f'rot={math.degrees(self.free_rotation):.0f}deg '
+                f'clr={self.min_clearance:.2f}m '
+                f'{"OK" if self.feasible else "REJECT:" + self.reason}')
+
+
+class Decision:
+    """The planner's output for one cycle, with its reasoning attached."""
+
+    def __init__(self, linear, angular, state, action, reason,
+                 evaluations=None, gap=None, front_distance=float('inf')):
+        self.linear = float(linear)
+        self.angular = float(angular)
+        self.state = state
+        self.action = action
+        self.reason = reason
+        self.evaluations = evaluations or []
+        self.gap = gap
+        self.front_distance = front_distance
+
+    @property
+    def is_stop(self):
+        """Report whether this decision commands no motion at all."""
+        return self.linear == 0.0 and self.angular == 0.0
+
+    def __repr__(self):
+        return (f'Decision({self.state}/{self.action} '
+                f'v={self.linear:.2f} w={self.angular:.2f} :: {self.reason})')
+
+
+class PlannerConfig:
+    """Tunables, kept in one place so the ROS node can map parameters onto it.
+
+    Defaults are deliberately timid. This rover is 55x50 cm and heavy enough
+    to hurt what it hits, and a first autonomous run should be slow enough
+    that a human can walk over and pick it up.
+    """
+
+    def __init__(self, **kwargs):
+        self.length = 0.55
+        self.width = 0.50
+        self.margin = 0.06
+
+        self.forward_speed = 0.12          # m/s while cruising
+        self.maneuver_speed = 0.10         # m/s while arcing past something
+        self.reverse_speed = 0.08          # m/s backing off
+        self.pivot_speed = 0.6             # rad/s turning on the spot
+        self.max_arc_angular = 0.9         # rad/s cap on curved driving
+
+        self.stop_distance = 0.45          # halt when the lane ahead is this short
+        self.clear_distance = 0.90         # resume cruising past this much room
+        self.horizon = 3.0                 # s of trajectory swept per primitive
+        self.sample_dt = 0.10              # s between swept poses
+        self.min_progress = 0.22           # m a forward move must buy to count
+        self.min_pivot_rotation = 0.35     # rad a pivot must clear to count
+        self.settle_time = 0.35            # s stopped before planning from a scan
+        self.commit_time = 1.2             # s a chosen manoeuvre is held
+        self.max_consider_range = 5.0      # m beyond which returns are ignored
+        self.gap_search_range = 4.0        # m depth used when hunting openings
+        self.gap_clearance = 0.08          # m of slack demanded either side of the body
+
+        self.weight_progress = 1.0
+        self.weight_clearance = 0.8
+        self.weight_alignment = 1.4
+        self.weight_turn = 0.25
+        self.weight_reverse = 1.1
+        self.weight_switch = 0.30
+
+        # Returning to the original line of travel. Without this the rover has
+        # no idea which way it set out, so every avoidance leaves it pointing
+        # somewhere new and it wanders off instead of carrying on past the
+        # obstacle. The heading is dead-reckoned from its own commands, which
+        # drifts, but it is only ever used as a preference so drift costs
+        # nothing worse than a slightly lazy line.
+        self.restore_heading = True
+        self.restore_gain = 0.8            # rad/s per rad of heading error
+        self.max_restore_angular = 0.35    # rad/s cap on that correction
+        self.heading_deadband = 0.09       # rad inside which it is left alone
+
+        # Stuck detection, measured on dead-reckoned displacement rather than
+        # on which manoeuvres were feasible. Every cycle can find something
+        # "feasible" -- a pivot here, a nudge back there -- while the rover
+        # goes nowhere at all, so the honest test is simply whether it has
+        # moved. Mirrors the stuck_window/stuck_distance pair the earlier
+        # stack used.
+        self.stuck_window = 4.0            # s of history examined
+        self.stuck_distance = 0.08         # m of travel expected within it
+        # Turning counts as getting somewhere: swinging a 55 cm body round to
+        # face the way out of a dead end takes about seven seconds and covers
+        # no ground at all, and a detector that only watches position calls
+        # that failure and stops the rover halfway through its escape. What is
+        # genuinely hopeless is having turned the whole way round and still
+        # found nothing -- or not being able to turn either.
+        self.max_search_rotation = 7.5     # rad (~1.2 turns) of fruitless searching
+        self.min_search_rotation = 0.30    # rad below which it is not even looking
+
+        # Arcs are described by the radius of the circle the rover's centre
+        # follows, because that is the quantity a human can check against a
+        # room: a 0.35 m arc swings the body round a table leg, a 1.5 m arc
+        # is a lane change. Deriving them from an abstract curvature factor
+        # produced a "tightest" arc of 0.11 m radius -- smaller than the rover
+        # -- which is a pivot wearing a disguise.
+        self.arc_radii = (0.35, 0.5, 0.8, 1.5)
+        for key, value in kwargs.items():
+            if not hasattr(self, key):
+                raise AttributeError(f'unknown planner setting: {key}')
+            setattr(self, key, value)
+
+
+class LocalPlanner:
+    """Stateless-per-scan reasoning with just enough memory to avoid dithering.
+
+    The only state carried between cycles is which manoeuvre is currently
+    committed and when it started. Without that the rover oscillates: two
+    manoeuvres that score within noise of each other swap every scan and it
+    shuffles in place instead of going anywhere.
+    """
+
+    def __init__(self, config=None):
+        self.config = config or PlannerConfig()
+        self.footprint = Footprint(self.config.length, self.config.width,
+                                   self.config.margin)
+        self.state = CRUISE
+        self._committed = None
+        self._commit_elapsed = 0.0
+        self._halt_elapsed = 0.0
+        self._last_angular = 0.0
+        self._heading_offset = 0.0
+        self._pose = [0.0, 0.0, 0.0]
+        self._history = deque()
+        self._clock = 0.0
+        self._last_progress_clock = 0.0
+        self._rotation_since_progress = 0.0
+
+    @property
+    def required_gap_width(self):
+        """Chord an opening must span for this body to pass through it."""
+        return self.config.width + 2.0 * self.config.gap_clearance
+
+    @property
+    def heading_offset(self):
+        """How far the rover has turned off its original line, in radians."""
+        return self._heading_offset
+
+    @property
+    def desired_bearing(self):
+        """Bearing of the original line of travel, in the current body frame."""
+        if not self.config.restore_heading:
+            return 0.0
+        return normalise_angle(-self._heading_offset)
+
+    def reset(self, keep_heading=False):
+        """Return to cruising with nothing committed.
+
+        ``keep_heading`` preserves the dead-reckoned line of travel, for when
+        the planner is re-armed mid-run rather than started afresh.
+        """
+        self.state = CRUISE
+        self._committed = None
+        self._commit_elapsed = 0.0
+        self._halt_elapsed = 0.0
+        self._last_angular = 0.0
+        self._history.clear()
+        self._last_progress_clock = self._clock
+        self._rotation_since_progress = 0.0
+        if not keep_heading:
+            self._heading_offset = 0.0
+
+    # ------------------------------------------------------------------
+    # primitive machinery
+    # ------------------------------------------------------------------
+    def primitives(self):
+        """Every manoeuvre the rover is willing to consider this cycle."""
+        cfg = self.config
+        out = [Primitive('FORWARD', cfg.forward_speed, 0.0, 'forward')]
+        for radius in cfg.arc_radii:
+            angular = min(cfg.max_arc_angular, cfg.maneuver_speed / radius)
+            out.append(Primitive(f'ARC_LEFT_{radius:g}',
+                                 cfg.maneuver_speed, angular, 'forward'))
+            out.append(Primitive(f'ARC_RIGHT_{radius:g}',
+                                 cfg.maneuver_speed, -angular, 'forward'))
+        out.append(Primitive('PIVOT_LEFT', 0.0, cfg.pivot_speed, 'pivot'))
+        out.append(Primitive('PIVOT_RIGHT', 0.0, -cfg.pivot_speed, 'pivot'))
+        out.append(Primitive('REVERSE', -cfg.reverse_speed, 0.0, 'reverse'))
+        out.append(Primitive('REVERSE_LEFT', -cfg.reverse_speed,
+                             cfg.pivot_speed * 0.5, 'reverse'))
+        out.append(Primitive('REVERSE_RIGHT', -cfg.reverse_speed,
+                             -cfg.pivot_speed * 0.5, 'reverse'))
+        return out
+
+    def evaluate(self, primitive, points):
+        """Sweep the footprint along ``primitive`` and measure what it buys.
+
+        Returns the distance and rotation achieved before the body first
+        touches anything, and the tightest clearance seen on the way. Stopping
+        at the first collision is the point: a manoeuvre is only worth what
+        the rover can execute of it before it has to stop again.
+        """
+        cfg = self.config
+        poses = rollout(primitive.linear, primitive.angular, cfg.horizon,
+                        cfg.sample_dt)
+        free_dist = 0.0
+        free_rot = 0.0
+        min_clear = float('inf')
+        blocked_at = None
+        previous = poses[0]
+        for index in range(1, poses.shape[0]):
+            pose = poses[index]
+            if self.footprint.collides(points, tuple(pose)):
+                blocked_at = index
+                break
+            clearance = self.footprint.min_clearance(points, tuple(pose),
+                                                     inflated=True)
+            min_clear = min(min_clear, clearance)
+            free_dist += math.hypot(pose[0] - previous[0], pose[1] - previous[1])
+            free_rot += abs(normalise_angle(pose[2] - previous[2]))
+            previous = pose
+        if blocked_at is None and min_clear == float('inf'):
+            min_clear = cfg.max_consider_range
+        return Evaluation(primitive, free_dist, free_rot, min_clear,
+                          blocked_at, poses)
+
+    def score(self, evaluation, target_heading):
+        """Rate a feasible manoeuvre; sets ``feasible`` and ``reason``."""
+        cfg = self.config
+        primitive = evaluation.primitive
+
+        if primitive.kind == 'pivot':
+            if evaluation.free_rotation < cfg.min_pivot_rotation:
+                evaluation.reason = (
+                    f'pivot blocked after '
+                    f'{math.degrees(evaluation.free_rotation):.0f}deg')
+                return evaluation
+        else:
+            # What counts as enough progress has to be measured against what
+            # this manoeuvre could possibly deliver, not against a single
+            # absolute. A reverse at 0.08 m/s simply cannot cover
+            # ``min_progress`` within the horizon, and judging it by that
+            # figure quietly rules out reversing altogether -- which strands
+            # the rover at every dead end while every log still reads normal.
+            potential = abs(primitive.linear) * cfg.horizon
+            required = min(cfg.min_progress, potential * 0.9)
+            if evaluation.free_distance < required:
+                evaluation.reason = (f'only {evaluation.free_distance:.2f}m of '
+                                     f'{potential:.2f}m free')
+                return evaluation
+
+        evaluation.feasible = True
+        # Where the body would be pointing once the manoeuvre has run as far
+        # as it can; alignment is judged there, not at the start.
+        end_index = (evaluation.blocked_at - 1 if evaluation.blocked_at
+                     else evaluation.poses.shape[0] - 1)
+        end_yaw = evaluation.poses[max(end_index, 0)][2]
+        alignment = abs(normalise_angle(target_heading - end_yaw))
+
+        progress = evaluation.free_distance
+        if primitive.kind == 'pivot':
+            # A pivot buys no ground, so credit it for the rotation it can
+            # complete instead, or it always loses to any forward option.
+            progress = min(evaluation.free_rotation, math.pi) * 0.12
+
+        score = (cfg.weight_progress * progress
+                 + cfg.weight_clearance * min(evaluation.min_clearance, 1.5)
+                 - cfg.weight_alignment * alignment
+                 - cfg.weight_turn * abs(primitive.angular))
+        if primitive.kind == 'reverse':
+            score -= cfg.weight_reverse
+        score -= cfg.weight_switch * abs(primitive.angular - self._last_angular)
+        evaluation.score = score
+        return evaluation
+
+    # ------------------------------------------------------------------
+    # the cycle
+    # ------------------------------------------------------------------
+    def plan(self, points, dt=0.1):
+        """Decide what to do about ``points``, an (N, 2) array in the body frame.
+
+        Wraps the decision in the bookkeeping that has to happen exactly once
+        per cycle: dead-reckoning how far the rover has turned off its
+        original line, and noticing when it has spent too long unable to drive
+        anywhere at all.
+        """
+        decision = self._decide(points, dt)
+        # Integrate the command that is about to be executed, not the one just
+        # finished, so the offset matches where the rover will actually be
+        # pointing when the next scan arrives.
+        self._heading_offset = normalise_angle(
+            self._heading_offset + decision.angular * dt)
+        self._advance(decision, dt)
+        return decision
+
+    def _advance(self, decision, dt):
+        """Dead-reckon where the commanded twist will put the rover.
+
+        Open loop, with no encoders to correct it, so this is only ever used
+        for questions where drift does not matter: how far off the original
+        line the rover is, and whether it has moved at all lately.
+        """
+        x, y, yaw = self._pose
+        v, w = decision.linear, decision.angular
+        if abs(w) < 1e-9:
+            x += v * math.cos(yaw) * dt
+            y += v * math.sin(yaw) * dt
+        else:
+            next_yaw = yaw + w * dt
+            radius = v / w
+            x += radius * (math.sin(next_yaw) - math.sin(yaw))
+            y -= radius * (math.cos(next_yaw) - math.cos(yaw))
+            yaw = next_yaw
+        self._pose = [x, y, normalise_angle(yaw)]
+        self._clock += dt
+        self._rotation_since_progress += abs(decision.angular) * dt
+        self._history.append((self._clock, x, y))
+        while (self._history and self._clock - self._history[0][0]
+               > self.config.stuck_window):
+            self._history.popleft()
+        if self._recent_displacement() >= self.config.stuck_distance:
+            self._last_progress_clock = self._clock
+            self._rotation_since_progress = 0.0
+
+    def _recent_displacement(self):
+        """Return how far the rover has got from where it was a window ago."""
+        if len(self._history) < 2:
+            return float('inf')
+        oldest = self._history[0]
+        return max(math.hypot(x - oldest[1], y - oldest[2])
+                   for _, x, y in self._history)
+
+    def _is_stuck(self):
+        """Decide whether the rover is going nowhere with no prospect of it.
+
+        Two distinct failures, and both must be caught. Either it has turned
+        more than a full circle without covering ground -- it has looked
+        everywhere there is to look and nothing was open -- or it has not
+        moved and is barely turning either, which is a rover wedged in a
+        corner. A rover partway through a deliberate turn matches neither.
+        """
+        cfg = self.config
+        if self._clock - self._last_progress_clock < cfg.stuck_window:
+            return False
+        rotation = self._rotation_since_progress
+        return (rotation >= cfg.max_search_rotation
+                or rotation <= cfg.min_search_rotation)
+
+    def _decide(self, points, dt):
+        """Produce the decision itself; see :meth:`plan`."""
+        cfg = self.config
+        points = np.asarray(points, dtype=float).reshape(-1, 2)
+        if points.size:
+            keep = np.hypot(points[:, 0], points[:, 1]) <= cfg.max_consider_range
+            points = points[keep]
+
+        ahead = free_distance(points, self.footprint, heading=0.0,
+                              limit=cfg.max_consider_range)
+
+        if self.state == MANEUVER:
+            self._commit_elapsed += dt
+            decision = self._continue_maneuver(points, ahead)
+            if decision is not None:
+                return decision
+
+        if self.state == CRUISE:
+            if ahead > cfg.stop_distance:
+                return self._cruise(points, ahead)
+            self.state = HALT
+            self._halt_elapsed = 0.0
+
+        if self.state == HALT:
+            self._halt_elapsed += dt
+            if self._halt_elapsed < cfg.settle_time:
+                return Decision(0.0, 0.0, HALT, 'STOP',
+                                f'obstacle at {ahead:.2f}m, settling before plan',
+                                front_distance=ahead)
+            return self._choose(points, ahead, dt)
+
+        if self.state == TRAPPED:
+            # Keep re-testing: whatever boxed the rover in may walk away.
+            if ahead > cfg.clear_distance:
+                self.state = CRUISE
+                # The stall history is about the box it was in, not about the
+                # open floor it is now looking at; keeping it would re-trap
+                # the rover on its first cycle of freedom.
+                self._history.clear()
+                return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
+                                'path reopened', front_distance=ahead)
+            return self._choose(points, ahead, dt)
+
+        return self._choose(points, ahead, dt)
+
+    def _cruise(self, points, ahead):
+        """Drive on, easing back onto the original line of travel.
+
+        The correction is a capped proportional term and is only applied when
+        the curve it implies is itself clear, so leaning back towards the old
+        heading can never be the thing that puts the rover into a wall.
+        """
+        cfg = self.config
+        error = self.desired_bearing
+        self._last_angular = 0.0
+        if (not cfg.restore_heading) or abs(error) < cfg.heading_deadband:
+            return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
+                            f'lane clear for {ahead:.2f}m',
+                            front_distance=ahead)
+
+        # Only lean back towards the old line once that line is properly
+        # open. Checking merely that the turn itself is survivable is not
+        # enough: just past an obstacle there is always a little room in its
+        # direction, so the correction hauls the rover back into the thing it
+        # has just avoided, and it stalls alongside it swapping between
+        # avoiding and correcting.
+        towards_course = free_distance(points, self.footprint, heading=error,
+                                       limit=cfg.max_consider_range)
+        if towards_course < cfg.clear_distance:
+            return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
+                            f'lane clear for {ahead:.2f}m, holding heading '
+                            f'(course bearing blocked at '
+                            f'{towards_course:.2f}m)', front_distance=ahead)
+
+        angular = max(-cfg.max_restore_angular,
+                      min(cfg.max_restore_angular, cfg.restore_gain * error))
+        candidate = Primitive('FORWARD_RESTORE', cfg.forward_speed, angular,
+                              'forward')
+        evaluation = self.evaluate(candidate, points)
+        if evaluation.free_distance < cfg.min_progress:
+            # The way back to the old heading is blocked; hold this one.
+            return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
+                            f'lane clear for {ahead:.2f}m, holding heading '
+                            f'(return path blocked)', front_distance=ahead)
+        self._last_angular = angular
+        return Decision(cfg.forward_speed, angular, CRUISE, 'FORWARD',
+                        f'lane clear for {ahead:.2f}m, easing '
+                        f'{math.degrees(error):+.0f}deg back onto course',
+                        front_distance=ahead)
+
+    def _continue_maneuver(self, points, ahead):
+        """Hold the committed manoeuvre while it is still valid."""
+        cfg = self.config
+        primitive = self._committed
+        if primitive is None:
+            self.state = CRUISE
+            return None
+        if self._commit_elapsed >= cfg.commit_time:
+            self._committed = None
+            self.state = CRUISE if ahead > cfg.clear_distance else HALT
+            self._halt_elapsed = 0.0
+            return None
+        # Re-check every cycle: the world moves, and a committed manoeuvre
+        # that has become unsafe must be abandoned immediately, not at the end
+        # of its commit window.
+        evaluation = self.evaluate(primitive, points)
+        still_good = (evaluation.free_rotation >= cfg.min_pivot_rotation * 0.4
+                      if primitive.kind == 'pivot'
+                      else evaluation.free_distance >= cfg.min_progress * 0.4)
+        if not still_good:
+            self._committed = None
+            self.state = HALT
+            self._halt_elapsed = 0.0
+            return Decision(0.0, 0.0, HALT, 'STOP',
+                            f'{primitive.name} no longer clear, re-planning',
+                            front_distance=ahead)
+        return Decision(primitive.linear, primitive.angular, MANEUVER,
+                        primitive.name,
+                        f'holding {primitive.name} '
+                        f'({cfg.commit_time - self._commit_elapsed:.1f}s left)',
+                        front_distance=ahead)
+
+    def _choose(self, points, ahead, dt=0.1):
+        """Evaluate every primitive and commit to the best feasible one."""
+        cfg = self.config
+        # Openings are judged against the direction the rover set out in, not
+        # simply straight ahead, so an avoidance that has swung it 40 degrees
+        # off course still prefers the opening that leads back on course.
+        gaps = find_gaps(points, self.required_gap_width,
+                         max_range=cfg.gap_search_range)
+        gap = best_gap(gaps, preferred_heading=self.desired_bearing)
+        target_heading = gap.centre_angle if gap is not None else \
+            self.desired_bearing
+
+        evaluations = [self.score(self.evaluate(primitive, points),
+                                  target_heading)
+                       for primitive in self.primitives()]
+        feasible = [ev for ev in evaluations if ev.feasible]
+
+        # "Some manoeuvre is feasible" is not the same as "there is a way
+        # on": a rover can find a pivot or a 20 cm shuffle every single cycle
+        # and still be going nowhere, so the displacement it has actually
+        # achieved is what decides whether it is stuck.
+        if not feasible or self._is_stuck():
+            self.state = TRAPPED
+            self._committed = None
+            self._last_angular = 0.0
+            reason = ('no feasible manoeuvre: boxed in on all sides'
+                      if not feasible else
+                      f'no progress in {cfg.stuck_window:.0f}s despite '
+                      f'{len(feasible)} feasible manoeuvres: boxed in')
+            return Decision(0.0, 0.0, TRAPPED, 'STOP', reason,
+                            evaluations=evaluations, gap=gap,
+                            front_distance=ahead)
+
+        feasible.sort(key=lambda ev: ev.score, reverse=True)
+        chosen = feasible[0]
+        primitive = chosen.primitive
+
+        if primitive.name == 'FORWARD' and ahead > cfg.clear_distance:
+            self.state = CRUISE
+            self._committed = None
+            self._last_angular = 0.0
+            return Decision(primitive.linear, 0.0, CRUISE, 'FORWARD',
+                            f'lane reopened, {ahead:.2f}m clear',
+                            evaluations=evaluations, gap=gap,
+                            front_distance=ahead)
+
+        self.state = MANEUVER
+        self._committed = primitive
+        self._commit_elapsed = 0.0
+        self._last_angular = primitive.angular
+        reason = self._explain(chosen, gap)
+        return Decision(primitive.linear, primitive.angular, MANEUVER,
+                        primitive.name, reason, evaluations=evaluations,
+                        gap=gap, front_distance=ahead)
+
+    def _explain(self, chosen, gap):
+        """Put the decision in words a human can check against the room."""
+        primitive = chosen.primitive
+        parts = []
+        if primitive.kind == 'pivot':
+            parts.append(f'turning on the spot, '
+                         f'{math.degrees(chosen.free_rotation):.0f}deg clear')
+        elif primitive.kind == 'reverse':
+            parts.append(f'backing off {chosen.free_distance:.2f}m to make room')
+        else:
+            parts.append(f'{chosen.free_distance:.2f}m free along this arc')
+        if gap is not None and math.isfinite(gap.width):
+            parts.append(f'aiming at a {gap.width:.2f}m opening '
+                         f'{math.degrees(gap.centre_angle):+.0f}deg off the nose '
+                         f'(body needs {self.required_gap_width:.2f}m)')
+        elif gap is not None:
+            parts.append('open space ahead')
+        parts.append(f'clearance {chosen.min_clearance:.2f}m')
+        return '; '.join(parts)
