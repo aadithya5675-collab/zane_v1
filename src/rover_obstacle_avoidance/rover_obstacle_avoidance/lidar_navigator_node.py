@@ -159,7 +159,12 @@ class LidarNavigatorNode(Node):
             despeckle_radius=float(self.get_parameter('despeckle_radius').value),
             protect_within=float(self.get_parameter('protect_within').value))
 
-        decision = self.planner.plan(points, dt=dt)
+        # Anything that will swallow the command has to be known before
+        # planning, so the planner is told whether its decision will actually
+        # reach the wheels rather than assuming it did.
+        suppressed = (self.shadow_mode or not self.enabled
+                      or (self.hand_detected and self.stop_on_hand))
+        decision = self.planner.plan(points, dt=dt, executed=not suppressed)
         self.last_decision = decision
 
         if self.hand_detected and self.stop_on_hand:

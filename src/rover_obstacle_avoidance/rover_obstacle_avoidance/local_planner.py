@@ -200,6 +200,10 @@ class LocalPlanner:
         self._clock = 0.0
         self._last_progress_clock = 0.0
         self._rotation_since_progress = 0.0
+        # The opening the current manoeuvre was chosen to aim at, kept so a
+        # status line sampled mid-commit still says what the rover is heading
+        # for instead of reporting no gap at all.
+        self._last_gap = None
 
     @property
     def required_gap_width(self):
@@ -360,21 +364,37 @@ class LocalPlanner:
     # ------------------------------------------------------------------
     # the cycle
     # ------------------------------------------------------------------
-    def plan(self, points, dt=0.1):
+    def plan(self, points, dt=0.1, executed=True):
         """Decide what to do about ``points``, an (N, 2) array in the body frame.
 
         Wraps the decision in the bookkeeping that has to happen exactly once
         per cycle: dead-reckoning how far the rover has turned off its
         original line, and noticing when it has spent too long unable to drive
         anywhere at all.
+
+        ``executed`` says whether the command actually reached the wheels. It
+        must be false whenever something downstream is swallowing the output
+        -- shadow mode, a pause, a hand in front of the camera. The rover then
+        is not moving, so believing it moved puts the planner's idea of which
+        way it is pointing further from the truth every cycle: in a stationary
+        shadow run the dead-reckoned heading drifted 89 degrees, and every
+        decision after that was aimed relative to a direction the rover was
+        not facing.
         """
         decision = self._decide(points, dt)
-        # Integrate the command that is about to be executed, not the one just
-        # finished, so the offset matches where the rover will actually be
-        # pointing when the next scan arrives.
-        self._heading_offset = normalise_angle(
-            self._heading_offset + decision.angular * dt)
-        self._advance(decision, dt)
+        if executed:
+            # Integrate the command that is about to be executed, not the one
+            # just finished, so the offset matches where the rover will
+            # actually be pointing when the next scan arrives.
+            self._heading_offset = normalise_angle(
+                self._heading_offset + decision.angular * dt)
+            self._advance(decision, dt)
+        else:
+            # Time still passes -- commit windows and settling must run -- but
+            # nothing moved, and a rover that is not being allowed to move is
+            # not stuck.
+            self._clock += dt
+            self._clear_stall_history()
         return decision
 
     def _advance(self, decision, dt):
@@ -566,7 +586,7 @@ class LocalPlanner:
                         primitive.name,
                         f'holding {primitive.name} '
                         f'({cfg.commit_time - self._commit_elapsed:.1f}s left)',
-                        front_distance=ahead)
+                        gap=self._last_gap, front_distance=ahead)
 
     def _choose(self, points, ahead, dt=0.1):
         """Evaluate every primitive and commit to the best feasible one."""
@@ -577,6 +597,7 @@ class LocalPlanner:
         gaps = find_gaps(points, self.required_gap_width,
                          max_range=cfg.gap_search_range)
         gap = best_gap(gaps, preferred_heading=self.desired_bearing)
+        self._last_gap = gap
         target_heading = gap.centre_angle if gap is not None else \
             self.desired_bearing
 
