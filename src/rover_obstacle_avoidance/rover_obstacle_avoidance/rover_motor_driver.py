@@ -48,6 +48,11 @@ class MotorDriverNode(Node):
         # pulses at all, which is exactly the quiet state observed when the
         # driver is not running.
         self.declare_parameter('idle_output', 'off')
+        # Whether to ask for SCHED_FIFO. See _request_realtime_scheduling:
+        # combined with the launch file's single-core pinning this is a
+        # suspect in the standstill jitter, so it has to be switchable to be
+        # ruled in or out.
+        self.declare_parameter('realtime_scheduling', True)
         # Prefer the RP1's hardware PWM. lgpio generates pulses in software, so
         # its timing wanders under load and the motors run unevenly; the width
         # is exact in hardware no matter what the CPU is doing.
@@ -183,7 +188,22 @@ class MotorDriverNode(Node):
         rtprio limit to be granted it, and a rover that runs slightly jittery
         is far better than one whose motor driver refuses to start. On failure
         it says so and carries on at normal priority.
+
+        It can also be turned off, because it is not obviously a win. The
+        threads lgpio spawns inherit this policy, and the launch file pins the
+        whole node to one core, so the PWM thread and the ROS executor end up
+        at equal real-time priority on a single CPU. A SCHED_FIFO thread runs
+        until it blocks, so the executor can hold the core across a pulse edge
+        -- and a pulse cut short is a *shorter* pulse, which an ESC reads as
+        reverse. That matches a rover that buzzes and creeps backwards while
+        being commanded to hold still, which a bare lgpio script on the same
+        pins does not do.
         """
+        if not self.get_parameter('realtime_scheduling').value:
+            self.get_logger().warn(
+                'SCHED_FIFO not requested (realtime_scheduling is false); '
+                'running at normal priority')
+            return
         try:
             priority = 40
             os.sched_setscheduler(

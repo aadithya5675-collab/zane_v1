@@ -1,4 +1,4 @@
-"""Bring up the rover.
+r"""Bring up the rover.
 
 Two mutually exclusive driving modes, selected with ``mode``:
 
@@ -33,7 +33,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
@@ -73,6 +73,11 @@ def generate_launch_description():
             'use_camera', default_value='true',
             description='Run the camera node.'),
         DeclareLaunchArgument(
+            'realtime_motor', default_value='true',
+            description='Run the motor driver at SCHED_FIFO pinned to one '
+                        'core. Set false if the motors buzz or creep at a '
+                        'standstill: see _request_realtime_scheduling.'),
+        DeclareLaunchArgument(
             'log_evaluations', default_value='false',
             description='Log every candidate manoeuvre and why it was '
                         'rejected, each time the planner re-plans.'),
@@ -97,14 +102,31 @@ def generate_launch_description():
             'scan_mode': LaunchConfiguration('scan_mode'),
         }], output='screen')
 
+    # The core pinning and the real-time priority travel together: pinning
+    # only matters because the thread is real-time, and a real-time thread
+    # sharing one core with the ROS executor is what makes them suspect. Both
+    # are switched by the same argument so a test cannot half-apply them.
+    realtime_motor = LaunchConfiguration('realtime_motor')
     motor_driver_node = Node(
         package='rover_obstacle_avoidance', executable='rover_motor_driver',
         name='rover_motor_driver',
         parameters=[config_file,
                     {'enable_motor_output':
-                     LaunchConfiguration('enable_motor_output')}],
+                     LaunchConfiguration('enable_motor_output'),
+                     'realtime_scheduling': realtime_motor}],
         output='screen',
-        prefix=['taskset -c 3'])
+        prefix=['taskset -c 3'],
+        condition=IfCondition(realtime_motor))
+
+    motor_driver_node_plain = Node(
+        package='rover_obstacle_avoidance', executable='rover_motor_driver',
+        name='rover_motor_driver',
+        parameters=[config_file,
+                    {'enable_motor_output':
+                     LaunchConfiguration('enable_motor_output'),
+                     'realtime_scheduling': False}],
+        output='screen',
+        condition=UnlessCondition(realtime_motor))
 
     navigator_node = Node(
         package='rover_obstacle_avoidance', executable='lidar_navigator_node',
@@ -134,6 +156,6 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('use_camera')))
 
     return LaunchDescription(arguments + [
-        tf_laser_node, lidar_node, motor_driver_node,
+        tf_laser_node, lidar_node, motor_driver_node, motor_driver_node_plain,
         navigator_node, avoidance_node, teleop_node, image_node,
     ])
