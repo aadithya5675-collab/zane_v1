@@ -72,6 +72,12 @@ class LidarNavigatorNode(Node):
         self.declare_parameter('stop_on_hand', True)
         self.declare_parameter('status_period', 0.5)
         self.declare_parameter('log_period', 1.0)
+        # Log why every manoeuvre was rejected, each time the planner
+        # re-plans. Off by default because it is a line per decision, but it
+        # is the only thing that answers "why did it back off instead of
+        # turning?" without guessing -- the choice is only as good as the
+        # options, and the rejections say what the options were.
+        self.declare_parameter('log_evaluations', False)
 
         self.planner = LocalPlanner(self._planner_config())
         self.shadow_mode = bool(self.get_parameter('shadow_mode').value)
@@ -79,6 +85,7 @@ class LidarNavigatorNode(Node):
             float(self.get_parameter('laser_yaw_offset_deg').value))
         self.scan_timeout = float(self.get_parameter('scan_timeout').value)
         self.stop_on_hand = bool(self.get_parameter('stop_on_hand').value)
+        self.log_evaluations = bool(self.get_parameter('log_evaluations').value)
 
         self.hand_detected = False
         self.enabled = True
@@ -166,6 +173,10 @@ class LidarNavigatorNode(Node):
                       or (self.hand_detected and self.stop_on_hand))
         decision = self.planner.plan(points, dt=dt, executed=not suppressed)
         self.last_decision = decision
+        # evaluations are only attached when the planner actually re-planned,
+        # so this stays quiet while a manoeuvre is being held.
+        if self.log_evaluations and decision.evaluations:
+            self._log_evaluations(decision)
 
         if self.hand_detected and self.stop_on_hand:
             self._publish(0.0, 0.0, decision, 'HAND DETECTED: holding still')
@@ -180,6 +191,21 @@ class LidarNavigatorNode(Node):
             return
         self._publish(decision.linear, decision.angular, decision,
                       decision.reason)
+
+    def _log_evaluations(self, decision):
+        """Say what every candidate manoeuvre offered, and why it lost."""
+        parts = []
+        for evaluation in decision.evaluations:
+            name = evaluation.primitive.name
+            if evaluation.feasible:
+                parts.append(f'{name}=OK[score {evaluation.score:.2f} '
+                             f'd{evaluation.free_distance:.2f} '
+                             f'clr{evaluation.min_clearance:.2f}]')
+            else:
+                parts.append(f'{name}=no[{evaluation.reason}]')
+        self.get_logger().info(
+            f'CHOSE {decision.action} ({decision.state}) from: '
+            + ' '.join(parts))
 
     def _watchdog(self):
         """Stop the rover when the LiDAR goes quiet."""
