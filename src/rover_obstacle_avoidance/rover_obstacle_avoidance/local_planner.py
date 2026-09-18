@@ -119,12 +119,19 @@ class PlannerConfig:
         # percent harder than cruising forward does -- the rover shot
         # backwards on what the planner thought was a gentle nudge. 0.04 is
         # 40 percent of the band, comfortably gentler than forward's 48.
-        self.reverse_speed = 0.04          # m/s backing off
+        self.reverse_speed = 0.025         # m/s backing off
         self.pivot_speed = 0.6             # rad/s turning on the spot
         self.max_arc_angular = 0.9         # rad/s cap on curved driving
 
-        self.stop_distance = 0.45          # halt when the lane ahead is this short
-        self.clear_distance = 0.90         # resume cruising past this much room
+        # Stopping distance is really turning room. At 0.45 m the rover had
+        # enough space to turn only where the sides were clear as well; in a
+        # room of chairs it repeatedly arrived somewhere every arc was blocked
+        # and both pivots were stopped within twenty degrees, leaving reverse
+        # as the only option. Backing off then bought exactly the room it
+        # should not have given up in the first place. Stopping earlier costs
+        # nothing and keeps the turns available.
+        self.stop_distance = 0.60          # halt when the lane ahead is this short
+        self.clear_distance = 1.10         # resume cruising past this much room
         self.horizon = 3.0                 # s of trajectory swept per primitive
         self.sample_dt = 0.10              # s between swept poses
         self.min_progress = 0.22           # m a forward move must buy to count
@@ -185,7 +192,14 @@ class PlannerConfig:
         # back round to point at the closed end simply because that is the way
         # it set off. The old course has to offer at least this fraction of
         # the room the current heading does before it is taken.
-        self.realign_room_ratio = 0.6
+        self.realign_room_ratio = 0.8
+        # How long the lane must have stayed clear before steering back onto
+        # course. Immediately after an avoidance the rover is still alongside
+        # what it went round, so correcting then turns it back towards the
+        # obstacle, it finds no room, and it turns away again -- from the
+        # outside it looks like the rover glancing left, thinking better of it,
+        # and going right.
+        self.realign_settle = 1.5          # s of clear lane before correcting
         # Past this much error, going back to the old course is not a
         # correction -- it is a U-turn. The rover only gets that far off
         # course by turning away from something deliberately, and hauling it
@@ -277,6 +291,8 @@ class LocalPlanner:
         # that oscillation.
         self._commit_rotation = 0.0
         self._commit_rotation_goal = float('inf')
+        #: Seconds the lane ahead has been continuously clear.
+        self._clear_for = 0.0
 
     @property
     def required_gap_width(self):
@@ -584,6 +600,12 @@ class LocalPlanner:
 
         ahead = free_distance(points, self.footprint, heading=0.0,
                               limit=cfg.max_consider_range)
+        # Used to hold off the course correction until the rover is properly
+        # past whatever it went round, rather than still beside it.
+        if ahead >= cfg.clear_distance:
+            self._clear_for += dt
+        else:
+            self._clear_for = 0.0
 
         if self.state == MANEUVER:
             self._commit_elapsed += dt
@@ -659,7 +681,7 @@ class LocalPlanner:
         # Only correct with room to spare. Immediately past an obstacle there
         # is always a little space in its direction, and correcting into it
         # hauls the rover back into the thing it has just got round.
-        if ahead < cfg.clear_distance:
+        if ahead < cfg.clear_distance or self._clear_for < cfg.realign_settle:
             self._last_angular = 0.0
             return straight
 

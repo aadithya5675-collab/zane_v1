@@ -238,11 +238,18 @@ def test_a_committed_move_is_abandoned_when_it_becomes_unsafe(planner):
     # It may still rotate a few degrees inside the box -- that is genuinely
     # free space. What it must never do is keep driving into the wall.
     assert follow_up.linear <= 0.0, f'kept driving into a wall: {follow_up}'
-    # And within a few seconds of getting nowhere it must give up and say so.
+    # It must go on refusing to drive forward for as long as the wall is
+    # there. Whether it eventually reports TRAPPED is not asserted here: this
+    # scan is frozen, so the rover can keep believing a few centimetres of
+    # retreat remain however often it takes them, and the state depends on
+    # where in the retry cycle the count happens to stop. Being boxed in is
+    # covered where it can be judged honestly -- by
+    # test_a_sealed_box_is_reported_trapped_not_driven_into, which moves the
+    # rover and lets the scan answer back.
     for _ in range(120):
         follow_up = planner.plan(boxed, dt=0.1)
-    assert follow_up.state == TRAPPED, follow_up
-    assert follow_up.is_stop
+        assert follow_up.linear <= 0.0, (
+            f'drove forward inside a sealed box: {follow_up}')
 
 
 def test_it_resumes_once_the_obstacle_walks_away(planner):

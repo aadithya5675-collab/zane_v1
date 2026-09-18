@@ -30,30 +30,18 @@ from rover_obstacle_avoidance.scan_geometry import prepare_scan
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, String
 
-#: Planner settings that are exposed one-for-one as ROS parameters.
-_PLANNER_PARAMS = (
-    ('length', 0.55), ('width', 0.50), ('margin', 0.06),
-    ('forward_speed', 0.12), ('maneuver_speed', 0.10),
-    ('reverse_speed', 0.08), ('pivot_speed', 0.6),
-    ('max_arc_angular', 0.9),
-    ('stop_distance', 0.45), ('clear_distance', 0.90),
-    ('horizon', 3.0), ('sample_dt', 0.10),
-    ('min_progress', 0.22), ('min_pivot_rotation', 0.35),
-    ('settle_time', 0.35), ('commit_time', 1.2),
-    ('max_consider_range', 5.0), ('gap_search_range', 4.0),
-    ('gap_clearance', 0.08),
-    ('weight_progress', 1.0), ('weight_clearance', 0.8),
-    ('weight_alignment', 1.4), ('weight_turn', 0.25),
-    ('weight_reverse', 1.1), ('weight_switch', 0.30),
-    ('restore_heading', True), ('restore_gain', 0.8),
-    ('max_restore_angular', 0.35), ('heading_deadband', 0.09),
-    ('stuck_window', 4.0), ('stuck_distance', 0.08),
-    ('max_search_rotation', 7.5), ('min_search_rotation', 0.30),
-    ('max_backoff', 0.30),
-    ('realign_threshold', 0.17), ('realign_room_ratio', 0.6),
-    ('gap_reach_weight', 1.0), ('gap_width_weight', 0.4),
-    ('gap_heading_weight', 0.9), ('gap_forward_arc', 1.92),
-)
+#: Every PlannerConfig setting, exposed as a ROS parameter with the planner's
+#: own default. Derived rather than written out, because listing them by hand
+#: meant three copies of every number -- here, in PlannerConfig, and in
+#: rover_params.yaml -- and the copies drifted. reverse_speed was lowered in
+#: PlannerConfig to stop the rover lurching backwards, while this list and the
+#: yaml both still said 0.08, so the rover never saw the change and kept
+#: reversing hard. A derived list cannot disagree with the planner, and any
+#: setting added to PlannerConfig becomes tunable without being remembered.
+_CONFIG_DEFAULTS = PlannerConfig()
+_PLANNER_PARAMS = tuple(
+    (name, value) for name, value in sorted(vars(_CONFIG_DEFAULTS).items())
+    if not name.startswith('_') and not isinstance(value, (tuple, list)))
 
 
 class LidarNavigatorNode(Node):

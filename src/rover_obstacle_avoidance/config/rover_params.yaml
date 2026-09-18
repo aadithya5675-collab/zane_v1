@@ -168,6 +168,12 @@
 # simulated rooms; changing a number here changes what those tests exercise,
 # so re-run them after tuning:  colcon test --packages-select
 # rover_obstacle_avoidance
+#
+# A value set here OVERRIDES the node's default, which is itself taken from
+# PlannerConfig. That is worth remembering: reverse_speed was lowered in the
+# planner and the rover went on reversing hard for two runs, because this file
+# still carried the old number. If a setting is not being deliberately tuned,
+# prefer to delete it here and let the planner's default show through.
 # ---------------------------------------------------------------------------
 lidar_navigator:
   ros__parameters:
@@ -194,7 +200,7 @@ lidar_navigator:
     # arcing past something, reverse while backing out of a dead end.
     forward_speed: 0.12
     maneuver_speed: 0.10
-    reverse_speed: 0.08
+    reverse_speed: 0.025
     pivot_speed: 0.6
     max_arc_angular: 0.9
 
@@ -202,8 +208,8 @@ lidar_navigator:
     # cruising once it is longer than clear_distance. The two differ on
     # purpose: a single threshold makes the rover stutter on and off at
     # exactly the distance it decided to stop at.
-    stop_distance: 0.45
-    clear_distance: 0.90
+    stop_distance: 0.60
+    clear_distance: 1.10
 
     # How far ahead each candidate manoeuvre is swept, and how finely. At
     # 0.12 m/s a 3 s horizon looks 36 cm ahead; shortening it below
@@ -268,7 +274,8 @@ lidar_navigator:
     #                        taken, so returning to course can never undo an
     #                        escape from a dead end
     realign_threshold: 0.17
-    realign_room_ratio: 0.6
+    realign_room_ratio: 0.8
+    realign_settle: 1.5
 
     # How openings are ranked. reach -- how far the body could actually travel
     # along an opening's bearing -- dominates, because an opening that leads
