@@ -22,6 +22,15 @@ Two ways to use it:
 
       python3 verify_laser_offset.py --object-in-front
 
+  Let it work it out in a cluttered room.  The check above believes the
+  nearest return is the object you placed, which is wrong the moment a wall
+  or a table leg is closer -- and then it confidently reports the bearing of
+  the wall. This one takes a scan of the room as it stands, waits for you to
+  put the object down, takes another, and looks only at what changed. Nothing
+  else in the room can confuse it, however close it is.
+
+      python3 verify_laser_offset.py --compare
+
 Run it before the first drive, and again any time the LiDAR is unbolted.
 """
 import argparse
@@ -148,6 +157,89 @@ def deduce_offset(raw, near_band=(0.3, 2.0)):
     return math.degrees(-bearing) % 360.0, len(cluster), closest
 
 
+def bin_medians(raw, bin_deg=1.0):
+    """Median range per angular bin, keyed by bin index."""
+    buckets = {}
+    for angle, value in raw:
+        key = int(math.floor(math.degrees(angle) / bin_deg))
+        buckets.setdefault(key, []).append(value)
+    return {key: float(np.median(values)) for key, values in buckets.items()}
+
+
+def compare_mode(args, bin_deg=1.0, min_drop=0.30):
+    """Deduce the offset from what changes when an object is put in front.
+
+    Immune to clutter, because a wall that was already there is in both scans
+    and cancels out. Only bins that got markedly closer are considered, which
+    is exactly the object that was added and nothing else.
+    """
+    print('Step 1: scanning the room as it is now. '
+          'Keep clear of the rover.')
+    input('       Press Enter when ready... ')
+    _, _, before_raw, scans = collect(args.seconds, 0.0)
+    if not scans:
+        print('NO SCANS RECEIVED -- is the LiDAR running?', file=sys.stderr)
+        return 1
+    before = bin_medians(before_raw, bin_deg)
+    print(f'       captured {scans} scans, {len(before)} bearings.')
+    print()
+
+    print('Step 2: now put an object about a metre DIRECTLY IN FRONT of the '
+          'rover.')
+    print('       A box or a chair is ideal. Then step out of the way.')
+    input('       Press Enter when it is placed... ')
+    _, _, after_raw, scans = collect(args.seconds, 0.0)
+    after = bin_medians(after_raw, bin_deg)
+    print(f'       captured {scans} scans, {len(after)} bearings.')
+    print()
+
+    changed = []
+    for key, new_range in after.items():
+        old_range = before.get(key)
+        if old_range is None:
+            # A bearing that returned nothing before and something now is a
+            # new object too, as long as it is in the plausible band.
+            if 0.25 <= new_range <= 2.5:
+                changed.append((key, new_range, float('inf')))
+            continue
+        if old_range - new_range >= min_drop and new_range <= 2.5:
+            changed.append((key, new_range, old_range))
+
+    if not changed:
+        print('Nothing moved closer between the two scans.')
+        print('Either the object was not placed, or it sits outside the '
+              'scan plane -- the LiDAR only sees a horizontal slice about '
+              '15 cm up. Try something taller.')
+        return 1
+
+    angles = [math.radians((key + 0.5) * bin_deg) for key, _, _ in changed]
+    mean_x = float(np.mean([math.cos(a) for a in angles]))
+    mean_y = float(np.mean([math.sin(a) for a in angles]))
+    spread = math.hypot(mean_x, mean_y)
+    bearing = math.atan2(mean_y, mean_x)
+    offset = math.degrees(-bearing) % 360.0
+    distance = float(np.median([r for _, r, _ in changed]))
+
+    print(f'{len(changed)} bearings got closer; the object sits at '
+          f'{distance:.2f} m.')
+    if spread < 0.85:
+        print('WARNING: those bearings are scattered rather than forming one '
+              'object. Something else in the room moved, or the object is '
+              'very close. Re-run with the room settled.')
+    print(f'To put it straight ahead, laser_yaw_offset_deg = {offset:.0f}')
+
+    difference = abs((offset - args.offset_deg + 180) % 360 - 180)
+    if difference <= 15.0:
+        print(f'This MATCHES the configured {args.offset_deg:.0f} '
+              f'(off by {difference:.0f} deg). Good -- safe to drive.')
+        return 0
+    print(f'*** MISMATCH: configured {args.offset_deg:.0f}, measured '
+          f'{offset:.0f}, {difference:.0f} deg apart. ***')
+    print('*** Do not drive. Set laser_yaw_offset_deg in rover_params.yaml '
+          'to the measured value and re-run this check. ***')
+    return 2
+
+
 def main():
     """Print the scan in the rover's frame, and optionally deduce the offset."""
     parser = argparse.ArgumentParser(
@@ -162,7 +254,14 @@ def main():
     parser.add_argument('--object-in-front', action='store_true',
                         help='a single object is about a metre dead ahead; '
                              'deduce the offset from it')
+    parser.add_argument('--compare', action='store_true',
+                        help='scan the room, wait for you to place an object '
+                             'in front, scan again, and use only what changed '
+                             '(reliable in a cluttered room)')
     args = parser.parse_args()
+
+    if args.compare:
+        return compare_mode(args)
 
     points, by_sector, raw, scans = collect(args.seconds,
                                             math.radians(args.offset_deg))
