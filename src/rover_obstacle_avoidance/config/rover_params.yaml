@@ -1,0 +1,152 @@
+/**:
+  ros__parameters:
+    # Footprint definitions
+    footprint: "[[0.16, 0.10], [0.16, -0.10], [-0.16, -0.10], [-0.16, 0.10]]"
+    footprint_padding: 0.02
+
+    # Obstacle avoidance thresholds
+    obstacle_threshold: 0.60     # metres — stop if obstacle closer than this
+    scan_angle_deg: 30.0         # half-width of front/back safety cones (degrees)
+
+    # Drive speeds (used by obstacle_avoidance_node to build Twist output)
+    linear_speed: 0.25           # m/s  — forward / backward speed
+    angular_speed: 1.0           # rad/s — left / right rotation speed
+
+    # Motor configuration
+    pwm_frequency: 50.0
+    # Operator-verified on the bench, wheels raised, both channels identical.
+    # Neutral re-confirmed 2026-09-10 on pwmchip1 channel 0: 7.5 percent
+    # (1.5 ms at 50 Hz) held both sides still, with no creep and no sound.
+    # Forward runs 7.8 to 8.2 and reverse 7.2 down to 6.8 on both channels.
+    neutral_duty: 7.5
+    min_forward_duty: 7.8
+    max_forward_duty: 8.2
+    min_reverse_duty: 7.2
+    max_reverse_duty: 6.8
+    allow_reverse: true
+    slew_rate_limit: 0.1
+    left_trim: 0.0
+    right_trim: 0.0
+
+    # Watchdogs (seconds)
+    motor_cmd_timeout: 0.30
+
+    # 'off' holds the PWM lines low when stopped, so no pulses are sent at all.
+    # lgpio's software PWM wanders by tens of microseconds, and this ESC's
+    # deadband is only about +/-20us, so a transmitted neutral made the motors
+    # twitch at a standstill. Set to 'neutral' only if an ESC needs a constant
+    # signal to stay armed.
+    # The original working driver held both pins at neutral continuously, and
+    # the wheels-raised retest on 2026-09-10 only responded after ~4 s of
+    # steady neutral. 'off' sends no pulses at all, which leaves the
+    # controller unarmed. Revisit if standstill jitter returns.
+    idle_output: 'neutral'
+
+    # Software PWM, because hardware PWM cannot work on this board.
+    #
+    # The dtoverlay pwm-2chan,pin=12,func=4,pin2=13,func2=4 muxes GPIO 12 and
+    # 13 to ALT4, handing them to the RP1 PWM peripheral. That peripheral
+    # comes up without a clock - dmesg shows "rpi-pwm 1f00098000.pwm: failed
+    # to get clock rate" - and rejects every period write from 20 ms down to
+    # 100 ns. So the pins were owned by a dead block: sysfs writes succeeded
+    # and read back correctly while nothing reached the motor controller, and
+    # lgpio could not drive the pins either. Wheels-raised proof on
+    # 2026-09-10: with the overlay commented out, GPIO 12 at 8.0 percent ran
+    # the right motor forward on the first try.
+    #
+    # The overlay is disabled in /boot/firmware/config.txt (backup at
+    # config.txt.bak-pwm). Re-enable hardware PWM only once the RP1 clock
+    # problem is solved, and re-test raised before trusting it.
+    #
+    # Software timing does wander by tens of microseconds under load, which is
+    # what motivated the hardware-PWM attempt. That trade-off is real, but a
+    # jittery pulse beats no pulse at all.
+    use_hardware_pwm: false
+    allow_software_pwm_fallback: true
+    pwm_channel_right: 0
+    pwm_channel_left: 1
+
+    # Command arbiter: hard bounds enforced in the backend, never only in the
+    # browser. max_reverse_linear stays at 0.0 (forward only) until the
+    # wheels-raised reverse calibration gate is signed off.
+    max_linear: 0.25
+    max_angular: 1.0
+    max_linear_accel: 0.5
+    max_angular_accel: 2.0
+    command_timeout: 0.30
+    sensor_timeout: 0.30
+    # The local costmap publishes at local_map_frequency (4 Hz, a 0.25 s
+    # period), so sensor_timeout's 0.30 s left only one period of slack and a
+    # single late publish stopped the planner with a good map in hand. Three
+    # periods is a freshness window; 1.2 periods is a race with the scheduler.
+    costmap_timeout: 0.75
+    # Raspberry Pi firmware power flags: require repeated active readings to
+    # fault, then repeated healthy readings before automatic power recovery.
+    power_fault_debounce_readings: 2
+    power_recovery_healthy_readings: 5
+    arbiter_start_timeout: 4.0
+    manual_command_max_duration: 5.0
+    # Reverse is calibrated, and deliberately slower than forward.
+    max_reverse_linear: 0.10
+    
+    # Local Planner configuration
+    min_passage_width: 0.24
+    min_rotation_clearance: 0.42
+    
+    # Cost weights
+    weight_target_progress: 1.0
+    weight_obstacle_clearance: 1.5
+    weight_heading_error: 0.5
+    weight_crosstrack_error: 0.8
+    weight_steering_mag: 0.2
+    weight_steering_change: 0.3
+    weight_unknown_space: 2.0
+    
+    # TF Offsets (base_link to laser)
+    laser_offset_x: 0.16
+    laser_offset_y: 0.0
+    laser_offset_z: 0.15 # Approx 15cm height, please verify physically
+    laser_yaw: 3.14159265359 # 180 degree rotation
+
+    # Rolling safety map (map frame, robot-centred window)
+    local_map_size: 10.0
+    local_map_resolution: 0.05
+    # Safety margin around obstacles, not the robot radius. The planner checks
+    # the whole oriented footprint against the map, so inflating by the radius
+    # as well demands the clearance twice and rejects clear ground.
+    inflation_radius: 0.08
+    # A LiDAR beam that returns nothing has not failed: it has proved that its
+    # ray is clear. 85 percent of this sensor's beams come back inf, and
+    # ignoring them left the map 97 percent unknown on an open floor. Trace
+    # them as free, but only this far - distant emptiness is weaker evidence
+    # because the beams spread apart and a thin obstacle can slip between them.
+    free_ray_range: 4.0
+    dynamic_obstacle_decay: 1.0
+    local_map_frequency: 4.0
+    map_timeout: 2.0
+
+    # Shadow mode lifted 2026-09-10 by operator decision, for the first
+    # supervised autonomous run, after wheels-raised calibration and the manual
+    # stop chain were signed off (e-stop 23 ms, watchdog 254 ms, authority loss
+    # 18 ms, each holding against a source still commanding motion).
+    #
+    # The node itself still defaults to true, so this line is the only thing
+    # granting the planner authority to move the rover. Set it back to true to
+    # return to plan-and-publish-zero.
+    planner_shadow_mode: false
+    planner_frequency: 8.0
+    planner_diagnostics_frequency: 3.0
+    trajectory_horizon: 1.5
+    trajectory_sample_dt: 0.10
+    # Half speed for first autonomous runs: more time to react, less energy
+    # if a sparse LiDAR beam missed something. Raise deliberately.
+    planner_linear_speed: 0.05
+    planner_reverse_speed: 0.05
+    weight_reverse: 1.0
+    weight_return_to_heading: 1.0
+    planner_hysteresis: 0.12
+    stuck_window: 2.0
+    stuck_distance: 0.04
+    recovery_stop_time: 0.4
+    recovery_action_time: 1.2
+    recovery_attempts: 3
