@@ -21,6 +21,12 @@ Examples:
       mode:=autonomous
   ros2 launch rover_obstacle_avoidance rover_navigation.launch.py \\
       mode:=autonomous shadow_mode:=false enable_motor_output:=true
+  ros2 launch rover_obstacle_avoidance rover_navigation.launch.py \\
+      mode:=autonomous log_evaluations:=true
+
+Launch arguments are passed as ``name:=value``. ``ros2 launch`` has no ``-p``
+flag -- that belongs to ``ros2 run`` -- and passing one here launches the
+defaults instead of what was asked for.
 """
 import os
 
@@ -66,6 +72,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'use_camera', default_value='true',
             description='Run the camera node.'),
+        DeclareLaunchArgument(
+            'log_evaluations', default_value='false',
+            description='Log every candidate manoeuvre and why it was '
+                        'rejected, each time the planner re-plans.'),
     ]
 
     # The LiDAR sits at the centre of the deck, so the only transform between
@@ -100,7 +110,9 @@ def generate_launch_description():
         package='rover_obstacle_avoidance', executable='lidar_navigator_node',
         name='lidar_navigator',
         parameters=[config_file,
-                    {'shadow_mode': LaunchConfiguration('shadow_mode')}],
+                    {'shadow_mode': LaunchConfiguration('shadow_mode'),
+                     'log_evaluations':
+                         LaunchConfiguration('log_evaluations')}],
         output='screen',
         condition=IfCondition(autonomous))
 

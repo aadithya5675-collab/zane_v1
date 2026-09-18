@@ -171,10 +171,17 @@
 # ---------------------------------------------------------------------------
 lidar_navigator:
   ros__parameters:
-    # Plan but publish zero. Left ON by default: clearing it is the single
-    # act that gives the planner authority to move the rover, and that should
-    # be a decision somebody makes, not a default they inherit.
-    shadow_mode: true
+    # shadow_mode is deliberately NOT set here.
+    #
+    # A parameter listed in this file overrides the one the launch file passes
+    # for it, so with `shadow_mode: true` present, `shadow_mode:=false` on the
+    # command line was silently ignored and the rover planned in shadow while
+    # reporting that it had been told to drive. The node itself defaults to
+    # true and the launch argument defaults to 'true', so leaving it out costs
+    # nothing in safety and makes the command line mean what it says.
+    #
+    # Same applies to anything else meant to be settable at launch: declare it
+    # in the node, expose it as a launch argument, and leave it out of here.
 
     # Body geometry. margin is the safety skin added on every side, so the
     # planner reasons about a 0.67 x 0.62 m rectangle.
