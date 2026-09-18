@@ -180,3 +180,56 @@ def test_speed_limits_hold_across_a_whole_run(planner):
         assert -config.reverse_speed - 1e-9 <= decision.linear <= \
             config.forward_speed + 1e-9, decision
         assert abs(decision.angular) <= config.pivot_speed + 1e-9, decision
+
+
+# ------------------------------------------- obstacle ahead, sides open
+# The scenario the rover was specified against: something blocking the way
+# forward with clear floor to the left and right. It must pick a side, go
+# round, and carry on -- not stall in front of it, and not clip it.
+def test_obstacle_ahead_with_both_sides_open_it_goes_round_and_continues(planner):
+    """Blocked ahead, open both sides: either way round is correct."""
+    room = rectangle_room(-3.0, -4.0, 9.0, 4.0)
+    room += box_obstacle(3.0, 0.0, 0.4, 0.6)      # 0.8 x 1.2 m, dead ahead
+    run = drive(planner, room, steps=700)
+    assert_no_collision(run)
+    assert max(pose[0] for pose in run.poses) > 4.2, (
+        f'never got past an obstacle with clear floor on both sides: '
+        f'{run.summary()}')
+
+
+def test_obstacle_ahead_with_only_the_left_open_it_goes_left(planner):
+    """Blocked ahead and walled off to the right: it must go left."""
+    room = rectangle_room(-3.0, -4.0, 9.0, 6.0)
+    room += box_obstacle(3.0, 0.0, 0.4, 0.6)
+    room += [(-3.0, -1.0, 9.0, -1.0)]             # wall down the right side
+    run = drive(planner, room, steps=700)
+    assert_no_collision(run)
+    past = [p for p in run.poses if p[0] > 3.6]
+    assert past, f'never got past the obstacle: {run.summary()}'
+    assert all(p[1] > 0.0 for p in past), (
+        f'went round the blocked side: {run.summary()}')
+
+
+def test_obstacle_ahead_with_only_the_right_open_it_goes_right(planner):
+    """Mirror image: blocked ahead and walled off to the left."""
+    room = rectangle_room(-3.0, -6.0, 9.0, 4.0)
+    room += box_obstacle(3.0, 0.0, 0.4, 0.6)
+    room += [(-3.0, 1.0, 9.0, 1.0)]               # wall down the left side
+    run = drive(planner, room, steps=700)
+    assert_no_collision(run)
+    past = [p for p in run.poses if p[0] > 3.6]
+    assert past, f'never got past the obstacle: {run.summary()}'
+    assert all(p[1] < 0.0 for p in past), (
+        f'went round the blocked side: {run.summary()}')
+
+
+def test_a_wall_right_across_the_room_with_one_way_round(planner):
+    """A long wall ahead reaching past one edge: it must find the open end."""
+    room = rectangle_room(-3.0, -4.0, 9.0, 4.0)
+    room += [(3.0, -4.0, 3.0, 1.5)]               # wall from the right edge up
+    run = drive(planner, room, steps=900)
+    assert_no_collision(run)
+    past = [p for p in run.poses if p[0] > 3.4]
+    if past:
+        assert all(p[1] > 1.4 for p in past), (
+            f'got past on the wrong side of a solid wall: {run.summary()}')
