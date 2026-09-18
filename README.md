@@ -61,13 +61,13 @@ is. Each candidate opening is scored by how far the body could actually travel
 along its bearing, then by aperture, then by how far it is off course. Ranking
 on aperture alone once picked a 1.09 m opening with 0.54 m of drivable lane
 behind it. Openings behind the rover are only considered when nothing ahead
-will do — in a cluttered room the roomiest direction is almost always the one
+will do â€” in a cluttered room the roomiest direction is almost always the one
 it came from, and a planner that aims at it whenever a chair appears spends
 the afternoon reversing.
 
 **Reversing is a short retreat, not a journey.** Backing off buys room to swing
 the body round. Once `max_backoff` (0.30 m) has been given up without forward
-progress, reverse stops being offered and the rover has to find a turn —
+progress, reverse stops being offered and the rover has to find a turn â€”
 unless nothing else at all is possible.
 
 **It comes back onto course.** Going round an obstacle leaves the rover
@@ -95,9 +95,10 @@ source /opt/ros/jazzy/setup.bash && source ~/rover_ws/install/setup.bash && cd ~
 
 The planner is driven through simulated rooms by a 2-D simulator in
 `test/sim_world.py`, which ray-casts a synthetic LiDAR and feeds the real
-planner. 134 tests cover geometry, gap analysis, named scenarios (doorways,
-slots too narrow, dead ends, corridors too tight to turn in, sealed boxes) and
-24 randomised cluttered rooms.
+planner. 146 tests cover geometry, gap analysis, named scenarios (doorways,
+slots too narrow, dead ends, corridors too tight to turn in, sealed boxes,
+picking the roomier side, bounded retreat, returning to course) and 24
+randomised cluttered rooms.
 
 ```bash
 cd ~/zane_v1/src/rover_obstacle_avoidance && python3 -m pytest test/ -q
