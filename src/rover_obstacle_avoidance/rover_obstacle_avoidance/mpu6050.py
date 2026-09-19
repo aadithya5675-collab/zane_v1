@@ -88,12 +88,36 @@ class MPU6050:
                 f'0x{who:02x}). Check wiring and i2cdetect -y {bus}.')
         self.who_am_i = who
 
-        # Reset, then wake on the X-gyro PLL rather than the internal
-        # oscillator: the PLL is the more stable clock and costs nothing.
+        # Reset, then wake on the internal 8 MHz oscillator (CLKSEL 0).
+        #
+        # NOT the X-gyro PLL, which is what this driver tried first and what
+        # cost most of a bench session. CLKSEL 1 clocks the chip from a PLL
+        # locked to the X gyro -- but immediately after a reset the gyro is in
+        # standby, so that reference does not exist yet. The chip is then
+        # running from a clock that never starts, and it stops answering I2C
+        # completely and permanently: no NAK recovery, no timeout, nothing but
+        # removing its power brings it back.
+        #
+        # The failure is brutally misleading. i2cdetect still shows the device
+        # -- the address phase is handled without the internal clock -- while
+        # every transfer fails with EREMOTEIO, which looks exactly like a
+        # broken SDA line. It sent us to change jumper wires and lower the bus
+        # speed, and the "fixes" appeared to work only because unplugging
+        # things cut the module's power and cleared the hang.
+        #
+        # The internal oscillator is always available, which is the entire
+        # point. Its ~1 percent accuracy costs nothing here: the heading is
+        # integrated against dt measured on the host, so the chip's own
+        # timebase is never used for anything.
         self._write(_PWR_MGMT_1, 0x80)
         self._wait_for_reset()
-        self._write(_PWR_MGMT_1, 0x01)
-        time.sleep(0.01)
+        self._write(_PWR_MGMT_1, 0x00)
+        time.sleep(0.05)
+        awake = self._read(_PWR_MGMT_1, 1)[0]
+        if awake & 0x40:
+            raise RuntimeError(
+                f'MPU6050 at 0x{self.address:02x} is still asleep after being '
+                f'woken (PWR_MGMT_1=0x{awake:02x})')
 
         self._write(_CONFIG, _DLPF[bandwidth])
         gyro_bits, self._gyro_lsb = _GYRO_RANGES[gyro_range]
