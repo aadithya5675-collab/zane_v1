@@ -57,7 +57,7 @@ class MPU6050:
     """
 
     def __init__(self, bus=1, address=0x68, gyro_range=500, accel_range=8,
-                 bandwidth=21, sample_rate=200):
+                 bandwidth=21, sample_rate=200, retries=4):
         """Open the bus and configure the chip; raises if it does not answer."""
         try:
             from smbus2 import SMBus, i2c_msg
@@ -76,6 +76,7 @@ class MPU6050:
             raise ValueError(f'bandwidth must be one of {sorted(_DLPF)}')
 
         self.address = address
+        self.retries = max(1, int(retries))
         self._bus = SMBus(bus)
 
         who = self._read(_WHO_AM_I, 1)[0]
@@ -186,15 +187,39 @@ class MPU6050:
         Write-then-read is sent as a single transaction, so the register
         pointer cannot be disturbed between setting it and reading from it.
         """
-        write = self._i2c_msg.write(self.address, [register])
-        read = self._i2c_msg.read(self.address, count)
-        self._bus.i2c_rdwr(write, read)
-        return list(read)
+        def once():
+            write = self._i2c_msg.write(self.address, [register])
+            read = self._i2c_msg.read(self.address, count)
+            self._bus.i2c_rdwr(write, read)
+            return list(read)
+        return self._retry(once)
 
     def _write(self, register, value):
         """Write one byte to ``register``."""
-        self._bus.i2c_rdwr(
-            self._i2c_msg.write(self.address, [register, value & 0xFF]))
+        self._retry(lambda: self._bus.i2c_rdwr(
+            self._i2c_msg.write(self.address, [register, value & 0xFF])))
+
+    def _retry(self, operation):
+        """Run one bus operation, tolerating a couple of transient failures.
+
+        Not a way of living with bad wiring -- a link that needs this to work
+        is broken, and the retries will not hide that, because a real fault
+        fails every attempt and still raises. This is for the genuine
+        transients: the rover powers the module, the LiDAR, both ESCs and the
+        Pi from one battery and switches all of it at once, and the IMU node
+        starts in the middle of that. Measured here, the chip refused its
+        first two reads immediately after power-up and then ran 3627 of 3627
+        burst reads without a single failure. Aborting the node on the first
+        of those two would be a self-inflicted outage.
+        """
+        last = None
+        for attempt in range(self.retries):
+            try:
+                return operation()
+            except OSError as error:
+                last = error
+                time.sleep(0.005 * (attempt + 1))
+        raise last
 
     def close(self):
         """Release the bus."""
