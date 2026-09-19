@@ -9,55 +9,63 @@ part that cannot be tested without hardware.
 pure arithmetic, so the part that actually decides where the rover thinks it
 is pointing can be tested on a laptop.
 
-The chip is configured to match the settings already proven on this rover's
-Arduino code: +/-500 deg/s on the gyro, +/-8 g on the accelerometer, and the
-21 Hz filter. Those are not arbitrary -- 500 deg/s comfortably covers a pivot
-at 0.6 rad/s (34 deg/s) with resolution to spare, and the low-pass keeps motor
-vibration out of the integral.
+**Gyroscope only.** The accelerometer is not read, and is not merely ignored:
+its three axes are put into standby before the chip is ever woken, so the
+analog front end never powers up at all. That is an operator decision and it
+is also the right one here. A planar rover on a floor gets nothing from
+accelerometer data that the gyro does not already give -- tilt correction
+matters on something that pitches and rolls -- and integrating noisy
+accelerations would only add error to a heading. It also cuts the chip's
+supply current, which on this rover is not a small consideration.
+
+The gyro range and filter match the settings already proven on this rover's
+Arduino code: +/-500 deg/s and the 21 Hz low-pass. Those are not arbitrary --
+500 deg/s comfortably covers a pivot at 0.6 rad/s (34 deg/s) with resolution
+to spare, and the low-pass keeps motor vibration out of the integral.
 
 What this cannot do is know true north, and it will drift: a gyro integrated
 open-loop always does. Two things keep that honest. The bias is measured
 before the run rather than assumed, because an uncalibrated MPU6050 walks off
 at degrees per second and will ruin a turn inside ten seconds. And the bias is
-re-estimated whenever the rover is provably still, which is most of the time
-it spends stopped in front of an obstacle.
+re-estimated whenever the rover is known to be standing still.
 """
 import math
 import time
 
 # Register map, from the MPU-6000/6050 register document.
 _PWR_MGMT_1 = 0x6B
+_PWR_MGMT_2 = 0x6C
 _SMPLRT_DIV = 0x19
 _CONFIG = 0x1A
 _GYRO_CONFIG = 0x1B
-_ACCEL_CONFIG = 0x1C
-_ACCEL_XOUT_H = 0x3B
+_GYRO_XOUT_H = 0x43
 _WHO_AM_I = 0x75
 
-#: Full-scale selections, as (register value, LSB per unit).
+#: Put all three accelerometer axes in standby and leave all three gyro axes
+#: running. Written before the chip is woken, so the accelerometer never draws
+#: power.
+_ACCEL_STANDBY = 0x38
+
+#: Full-scale gyro selections, as (register value, LSB per deg/s).
 _GYRO_RANGES = {250: (0x00, 131.0), 500: (0x08, 65.5),
                 1000: (0x10, 32.8), 2000: (0x18, 16.4)}
-_ACCEL_RANGES = {2: (0x00, 16384.0), 4: (0x08, 8192.0),
-                 8: (0x10, 4096.0), 16: (0x18, 2048.0)}
 
 #: Digital low-pass settings, as {gyro bandwidth in Hz: register value}. With
 #: any of these enabled the gyro output rate is 1 kHz, which is what
 #: ``sample_rate`` is divided down from.
 _DLPF = {260: 0, 184: 1, 94: 2, 44: 3, 21: 4, 10: 5, 5: 6}
 
-_GRAVITY = 9.80665
-
 
 class MPU6050:
-    """An MPU6050 on an I2C bus, returning SI units.
+    """An MPU6050 on an I2C bus, reporting angular rate in rad/s.
 
     ``address`` is 0x68 with AD0 tied low (the usual GY-521 wiring) and 0x69
     with AD0 high, which is the escape route if something else on the bus
     already answers to 0x68.
     """
 
-    def __init__(self, bus=1, address=0x68, gyro_range=500, accel_range=8,
-                 bandwidth=21, sample_rate=200, retries=4):
+    def __init__(self, bus=1, address=0x68, gyro_range=500, bandwidth=21,
+                 sample_rate=200, retries=4):
         """Open the bus and configure the chip; raises if it does not answer."""
         try:
             from smbus2 import SMBus, i2c_msg
@@ -69,9 +77,6 @@ class MPU6050:
 
         if gyro_range not in _GYRO_RANGES:
             raise ValueError(f'gyro_range must be one of {sorted(_GYRO_RANGES)}')
-        if accel_range not in _ACCEL_RANGES:
-            raise ValueError(f'accel_range must be one of '
-                             f'{sorted(_ACCEL_RANGES)}')
         if bandwidth not in _DLPF:
             raise ValueError(f'bandwidth must be one of {sorted(_DLPF)}')
 
@@ -89,7 +94,14 @@ class MPU6050:
                 f'0x{who:02x}). Check wiring and i2cdetect -y {bus}.')
         self.who_am_i = who
 
-        # Reset, then wake on the internal 8 MHz oscillator (CLKSEL 0).
+        self._write(_PWR_MGMT_1, 0x80)
+        self._wait_for_reset()
+
+        # Accelerometer axes to standby BEFORE waking, so its analog front end
+        # never powers up even momentarily.
+        self._write(_PWR_MGMT_2, _ACCEL_STANDBY)
+
+        # Wake on the internal 8 MHz oscillator (CLKSEL 0).
         #
         # NOT the X-gyro PLL, which is what this driver tried first and what
         # cost most of a bench session. CLKSEL 1 clocks the chip from a PLL
@@ -102,16 +114,12 @@ class MPU6050:
         # The failure is brutally misleading. i2cdetect still shows the device
         # -- the address phase is handled without the internal clock -- while
         # every transfer fails with EREMOTEIO, which looks exactly like a
-        # broken SDA line. It sent us to change jumper wires and lower the bus
-        # speed, and the "fixes" appeared to work only because unplugging
-        # things cut the module's power and cleared the hang.
+        # broken SDA line.
         #
         # The internal oscillator is always available, which is the entire
         # point. Its ~1 percent accuracy costs nothing here: the heading is
         # integrated against dt measured on the host, so the chip's own
         # timebase is never used for anything.
-        self._write(_PWR_MGMT_1, 0x80)
-        self._wait_for_reset()
         self._write(_PWR_MGMT_1, 0x00)
         time.sleep(0.05)
         awake = self._read(_PWR_MGMT_1, 1)[0]
@@ -122,28 +130,29 @@ class MPU6050:
 
         self._write(_CONFIG, _DLPF[bandwidth])
         gyro_bits, self._gyro_lsb = _GYRO_RANGES[gyro_range]
-        accel_bits, self._accel_lsb = _ACCEL_RANGES[accel_range]
         self._write(_GYRO_CONFIG, gyro_bits)
-        self._write(_ACCEL_CONFIG, accel_bits)
 
         divider = max(0, min(255, int(round(1000.0 / sample_rate)) - 1))
         self._write(_SMPLRT_DIV, divider)
         self.sample_rate = 1000.0 / (divider + 1)
         time.sleep(0.05)
 
-    def read(self):
-        """Return ``(accel, gyro, temperature)`` in m/s^2, rad/s and degrees C.
+        # Prove the accelerometer really is down, rather than trusting the
+        # write. If a clone ignores PWR_MGMT_2 the rover still runs correctly
+        # -- nothing reads the accelerometer either way -- but the operator
+        # asked for it off and is entitled to know if it is not.
+        self.accel_standby = bool(
+            self._read(_PWR_MGMT_2, 1)[0] & _ACCEL_STANDBY == _ACCEL_STANDBY)
 
-        One 14-byte burst, so the accelerometer and gyro samples belong to the
-        same instant. Reading them separately lets the chip update in between,
-        which matters when the stillness test compares the two.
+    def read_gyro(self):
+        """Return angular rate as ``(x, y, z)`` in rad/s, right-handed, z up.
+
+        Six bytes in one burst starting at GYRO_XOUT_H. The accelerometer
+        registers sit below these and are simply never addressed.
         """
-        raw = self._read(_ACCEL_XOUT_H, 14)
-        values = [self._signed(raw[i], raw[i + 1]) for i in range(0, 14, 2)]
-        accel = tuple(v / self._accel_lsb * _GRAVITY for v in values[0:3])
-        temperature = values[3] / 340.0 + 36.53
-        gyro = tuple(math.radians(v / self._gyro_lsb) for v in values[4:7])
-        return accel, gyro, temperature
+        raw = self._read(_GYRO_XOUT_H, 6)
+        values = [self._signed(raw[i], raw[i + 1]) for i in range(0, 6, 2)]
+        return tuple(math.radians(v / self._gyro_lsb) for v in values)
 
     def _wait_for_reset(self, timeout=1.0, interval=0.02):
         """Wait until the chip has finished resetting and will talk again.
@@ -175,17 +184,9 @@ class MPU6050:
     def _read(self, register, count):
         """Read ``count`` bytes starting at ``register``.
 
-        Raw I2C transactions rather than the SMBus helpers, and that is not a
-        style preference. On the Pi 5 the RP1's controller acknowledges the
-        address -- i2cdetect finds the chip perfectly -- and then fails every
-        SMBus read_byte_data with EREMOTEIO, while the identical exchange
-        expressed as an I2C_RDWR transaction works. The bus was fine, the
-        chip was fine, and the driver was using the one path that does not
-        work on this hardware. I2C_RDWR is supported by every Linux adapter
-        worth the name, so there is nothing to fall back to and no reason to.
-
-        Write-then-read is sent as a single transaction, so the register
-        pointer cannot be disturbed between setting it and reading from it.
+        Raw I2C transactions rather than the SMBus helpers. Write-then-read is
+        sent as a single transaction, so the register pointer cannot be
+        disturbed between setting it and reading from it.
         """
         def once():
             write = self._i2c_msg.write(self.address, [register])
@@ -207,10 +208,7 @@ class MPU6050:
         fails every attempt and still raises. This is for the genuine
         transients: the rover powers the module, the LiDAR, both ESCs and the
         Pi from one battery and switches all of it at once, and the IMU node
-        starts in the middle of that. Measured here, the chip refused its
-        first two reads immediately after power-up and then ran 3627 of 3627
-        burst reads without a single failure. Aborting the node on the first
-        of those two would be a self-inflicted outage.
+        starts in the middle of that.
         """
         last = None
         for attempt in range(self.retries):
@@ -243,23 +241,21 @@ class YawTracker:
     be tested.
     """
 
-    def __init__(self, invert=False, still_rate=0.02, still_gravity=0.6,
-                 still_time=0.75, bias_gain=0.05):
+    def __init__(self, invert=False, still_rate=0.02, still_time=0.75,
+                 bias_gain=0.05):
         """Configure the drift handling.
 
         ``invert`` flips the sign, for an IMU mounted upside down. Everything
         downstream is REP-103: z up, yaw positive to the left.
 
-        ``still_rate`` (rad/s) and ``still_gravity`` (m/s^2 away from 1 g) are
-        how "not moving" is recognised; ``still_time`` is how long that must
-        hold before the bias is touched, and ``bias_gain`` how sharply it is
-        pulled towards the reading then. Small on purpose -- correcting the
-        bias during a slow deliberate turn would teach it that turning is
-        standing still.
+        ``still_rate`` (rad/s) is the rate below which the rover might be
+        standing still, ``still_time`` how long that must hold before the bias
+        is touched, and ``bias_gain`` how sharply it is pulled towards the
+        reading then. Deliberately gentle: correcting the bias during a slow
+        deliberate turn would teach it that turning is standing still.
         """
         self.invert = bool(invert)
         self.still_rate = float(still_rate)
-        self.still_gravity = float(still_gravity)
         self.still_time = float(still_time)
         self.bias_gain = float(bias_gain)
         self.bias = 0.0
@@ -285,12 +281,17 @@ class YawTracker:
         self._still_for = 0.0
         return self.bias, spread
 
-    def update(self, gyro_z, dt, gravity=None):
+    def update(self, gyro_z, dt, moving=None):
         """Integrate one sample and return the new heading in radians.
 
-        ``gravity`` is the magnitude of the measured acceleration, used only
-        to corroborate stillness. Pass ``None`` to judge stillness on the gyro
-        alone.
+        ``moving`` is what the rover has been *told* to do -- True when a
+        non-zero twist is being commanded. It is the veto on re-learning the
+        bias, and it replaces the accelerometer that used to corroborate
+        stillness. It is a better witness than the accelerometer ever was: a
+        rover being pushed across a floor at constant speed reads exactly 1 g,
+        so the accelerometer called that standing still, while the command
+        stream knows perfectly well the wheels are turning. Pass ``None`` when
+        no command is known and stillness is judged on the gyro alone.
         """
         dt = float(dt)
         if dt <= 0.0 or dt > 1.0:
@@ -300,9 +301,7 @@ class YawTracker:
         rate = -float(gyro_z) if self.invert else float(gyro_z)
         corrected = rate - self.bias
 
-        still = abs(corrected) < self.still_rate
-        if still and gravity is not None:
-            still = abs(gravity - _GRAVITY) < self.still_gravity
+        still = abs(corrected) < self.still_rate and not moving
         if still:
             self._still_for += dt
             if self._still_for >= self.still_time:

@@ -89,23 +89,28 @@ def test_it_takes_the_wide_door_when_offered_a_choice(planner):
 
 
 # ------------------------------------------------------------ hard scenarios
-@pytest.mark.xfail(reason=(
-    'Known limitation, 2026-09-18. In a corridor sealed at BOTH ends the way '
-    'out lies about 160 degrees round -- further than one planning horizon of '
-    'turn (103 degrees) -- so no single manoeuvre reaches it, and the choice '
-    'of which way to swing alternates between cycles instead of converging. '
-    'The rover is safe throughout: it never touches a wall, and the pivots it '
-    'evaluates are genuinely unobstructed. It matters only where there is no '
-    'exit at all, which is why the rooms this runs in do not hit it. Fixing '
-    'it properly means carrying a turn across several cycles rather than '
-    're-deciding the direction each time.'))
-def test_it_escapes_a_dead_end_corridor(planner):
+@pytest.mark.parametrize('use_imu', [
+    pytest.param(True, id='imu'),
+    pytest.param(False, id='dead-reckoned', marks=pytest.mark.xfail(
+        reason=(
+            'Known limitation of dead-reckoned turning, 2026-09-18. In a '
+            'corridor sealed at BOTH ends the way out lies about 160 degrees '
+            'round -- further than one planning horizon of turn (103 degrees) '
+            '-- so no single manoeuvre reaches it and the choice of which way '
+            'to swing alternates between cycles instead of converging. The '
+            'rover is safe throughout. The note here used to say that fixing '
+            'it meant carrying a turn across several cycles rather than '
+            're-deciding the direction each time; that is exactly what the '
+            'IMU TURN state does, and the imu case above now passes.'))),
+])
+def test_it_escapes_a_dead_end_corridor(planner, use_imu):
     """Driven into a closed corridor, it must get itself out again."""
     room = [(-1.0, 0.75, 4.0, 0.75),     # left wall
             (-1.0, -0.75, 4.0, -0.75),   # right wall
             (4.0, -0.75, 4.0, 0.75),     # the closed end
             (-1.0, -0.75, -1.0, 0.75)]   # behind the rover, leaving it boxed
-    run = drive(planner, room, start=(2.5, 0.0, 0.0), steps=600)
+    run = drive(planner, room, start=(2.5, 0.0, 0.0), steps=600,
+                use_imu=use_imu)
     assert_no_collision(run)
     # A 1.5 m corridor is too tight to turn a 0.74 m diagonal body around in
     # comfortably, so backing away from the closed end is the right answer.
@@ -326,17 +331,21 @@ def test_it_returns_to_its_original_heading_after_a_detour(planner):
         f'{run.summary()}')
 
 
-@pytest.mark.xfail(reason=(
-    'Known limitation, 2026-09-18. In a corridor sealed at BOTH ends the way '
-    'out lies about 160 degrees round -- further than one planning horizon of '
-    'turn (103 degrees) -- so no single manoeuvre reaches it, and the choice '
-    'of which way to swing alternates between cycles instead of converging. '
-    'The rover is safe throughout: it never touches a wall, and the pivots it '
-    'evaluates are genuinely unobstructed. It matters only where there is no '
-    'exit at all, which is why the rooms this runs in do not hit it. Fixing '
-    'it properly means carrying a turn across several cycles rather than '
-    're-deciding the direction each time.'))
-def test_realigning_never_turns_it_back_into_a_dead_end(planner):
+@pytest.mark.parametrize('use_imu', [
+    pytest.param(True, id='imu'),
+    pytest.param(False, id='dead-reckoned', marks=pytest.mark.xfail(
+        reason=(
+            'Known limitation of dead-reckoned turning, 2026-09-18. In a '
+            'corridor sealed at BOTH ends the way out lies about 160 degrees '
+            'round -- further than one planning horizon of turn (103 degrees) '
+            '-- so no single manoeuvre reaches it and the choice of which way '
+            'to swing alternates between cycles instead of converging. The '
+            'rover is safe throughout. The note here used to say that fixing '
+            'it meant carrying a turn across several cycles rather than '
+            're-deciding the direction each time; that is exactly what the '
+            'IMU TURN state does, and the imu case above now passes.'))),
+])
+def test_realigning_never_turns_it_back_into_a_dead_end(planner, use_imu):
     """Coming back onto course must not undo an escape.
 
     Facing out of a dead end with metres of clear floor ahead, the rover was
@@ -345,7 +354,8 @@ def test_realigning_never_turns_it_back_into_a_dead_end(planner):
     """
     room = [(-1.0, 0.75, 4.0, 0.75), (-1.0, -0.75, 4.0, -0.75),
             (4.0, -0.75, 4.0, 0.75), (-1.0, -0.75, -1.0, 0.75)]
-    run = drive(planner, room, start=(2.5, 0.0, 0.0), steps=600)
+    run = drive(planner, room, start=(2.5, 0.0, 0.0), steps=600,
+                use_imu=use_imu)
     assert_no_collision(run)
     assert min(p[0] for p in run.poses) < 2.2, (
         f'never got away from the closed end: {run.summary()}')

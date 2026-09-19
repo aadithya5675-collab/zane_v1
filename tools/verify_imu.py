@@ -36,23 +36,16 @@ def calibrate(imu, tracker, seconds, rate):
     """Measure the gyro zero, with the rover held still."""
     print(f'Calibrating for {seconds:.1f}s -- DO NOT TOUCH THE ROVER')
     samples = []
-    gravity = []
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        accel, gyro, _ = imu.read()
-        samples.append(gyro[2])
-        gravity.append(math.sqrt(sum(a * a for a in accel)))
+        samples.append(imu.read_gyro()[2])
         time.sleep(1.0 / rate)
     bias, spread = tracker.calibrate(samples)
-    mean_gravity = sum(gravity) / len(gravity)
     print(f'  bias    {math.degrees(bias):+8.3f} deg/s '
           f'({len(samples)} samples)')
     print(f'  spread  {math.degrees(spread):8.3f} deg/s')
-    print(f'  gravity {mean_gravity:8.2f} m/s^2 (want ~9.81)')
     if spread > math.radians(3.0):
         print('  WARNING: the rover was not still. Re-run it.')
-    if abs(mean_gravity - 9.81) > 1.5:
-        print('  WARNING: gravity is wrong. Check the accelerometer range.')
     return bias
 
 
@@ -74,7 +67,8 @@ def main():
 
     imu = MPU6050(bus=args.bus, address=args.address)
     print(f'MPU6050 at 0x{args.address:02x}, WHO_AM_I 0x{imu.who_am_i:02x}, '
-          f'sampling {imu.sample_rate:.0f} Hz')
+          f'gyro at {imu.sample_rate:.0f} Hz, accelerometer '
+          f'{"in standby" if imu.accel_standby else "NOT in standby"}')
 
     tracker = YawTracker(invert=args.invert)
     calibrate(imu, tracker, args.calibrate, args.rate)
@@ -86,8 +80,7 @@ def main():
         worst = 0.0
         while time.monotonic() - start < args.drift:
             now = time.monotonic()
-            _, gyro, _ = imu.read()
-            tracker.update(gyro[2], now - last)
+            tracker.update(imu.read_gyro()[2], now - last)
             last = now
             worst = max(worst, abs(tracker.yaw))
             time.sleep(1.0 / args.rate)
@@ -113,9 +106,8 @@ def main():
     try:
         while True:
             now = time.monotonic()
-            accel, gyro, _ = imu.read()
-            gravity = math.sqrt(sum(a * a for a in accel))
-            yaw = tracker.update(gyro[2], now - last, gravity=gravity)
+            gyro = imu.read_gyro()
+            yaw = tracker.update(gyro[2], now - last)
             last = now
             bar = int(max(-30, min(30, math.degrees(yaw) / 6.0)))
             marker = ' ' * (30 + min(bar, 0)) + '#' * abs(bar)

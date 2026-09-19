@@ -271,3 +271,61 @@ def test_turning_off_imu_turns_restores_the_old_behaviour():
     for _ in range(15):
         decision = planner.plan(points, dt=0.1, yaw=0.0)
         assert decision.state != TURN
+
+
+# ------------------------------------------------- turning in a tight corner
+def corner(gap=0.42):
+    """Walls close on the left and straight ahead: a corner to be got out of.
+
+    ``gap`` is chosen so the body -- 0.372 m from centre to corner -- can swing
+    a little way and then meets a wall, which is the situation that used to
+    wedge the rover.
+    """
+    xs = np.arange(-1.5, 1.5, 0.02)
+    points = [(x, gap) for x in xs]                 # wall along the left
+    ys = np.arange(-1.5, 1.5, 0.02)
+    points += [(0.6, y) for y in ys]                # wall across the front
+    return np.asarray(points, dtype=float)
+
+
+def test_a_turn_it_cannot_finish_is_taken_as_far_as_it_goes(planner):
+    """All-or-nothing turning left the rover wedged in corners.
+
+    Refusing a turn the body cannot complete meant falling back on open-loop
+    pivots, which re-choose their direction every cycle: it swung one way, was
+    stopped, swung the other, was stopped, and stayed in the corner for the
+    rest of the run. A committed part of the turn gets it round in stages.
+    """
+    points = corner()
+    yaw = 0.0
+    decision = None
+    for _ in range(12):
+        decision = planner.plan(points, dt=0.1, yaw=yaw)
+        if decision.state == TURN:
+            break
+    assert decision.state == TURN, (
+        f'refused to turn at all in a corner: {decision}')
+    wanted = abs(decision.turn_remaining)
+    assert wanted >= PlannerConfig().turn_min_angle
+    # It must not have committed to sweeping through the wall.
+    assert planner._pivot_clearance(points, decision.turn_remaining) >= wanted, (
+        'committed to a turn that sweeps the body through something')
+
+
+def test_a_partial_turn_still_holds_its_direction(planner):
+    """The whole point of committing: no flip-flopping while it turns."""
+    points = corner()
+    yaw = 0.0
+    for _ in range(12):
+        decision = planner.plan(points, dt=0.1, yaw=yaw)
+        if decision.state == TURN:
+            break
+    assert decision.state == TURN
+    sign = math.copysign(1.0, decision.angular)
+    for _ in range(15):
+        yaw += decision.angular * 0.1
+        decision = planner.plan(points, dt=0.1, yaw=yaw)
+        if decision.state != TURN:
+            break
+        assert math.copysign(1.0, decision.angular) == sign, (
+            'the partial turn reversed direction part-way through')

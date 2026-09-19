@@ -5,7 +5,9 @@ dead sensor announces itself; a gyro with a mis-measured zero reads perfectly
 plausible numbers while the rover's idea of which way it is pointing walks
 steadily away from the truth.
 """
+import ast
 import math
+import os
 
 import pytest
 
@@ -84,7 +86,7 @@ def test_the_bias_is_re_learned_while_standing_still():
     tracker.calibrate([0.0] * 10)
     warmed = math.radians(0.5)                 # the zero has moved a little
     for _ in range(300):
-        tracker.update(warmed, 0.02, gravity=9.81)
+        tracker.update(warmed, 0.02, moving=False)
     assert tracker.bias == pytest.approx(warmed, abs=math.radians(0.05)), (
         'a rover standing still for six seconds should have learnt the new '
         'zero')
@@ -96,19 +98,36 @@ def test_a_deliberate_turn_is_not_mistaken_for_standing_still():
     tracker = YawTracker(still_time=0.5, bias_gain=0.2)
     tracker.calibrate([0.0] * 10)
     for _ in range(100):
-        tracker.update(0.6, 0.02, gravity=9.81)
+        tracker.update(0.6, 0.02, moving=True)
     assert abs(tracker.bias) < math.radians(0.01)
     assert not tracker.stationary
     assert tracker.yaw == pytest.approx(1.2, abs=1e-6)
 
 
-def test_shaking_is_not_stillness_even_when_the_gyro_is_quiet():
-    """A rover being carried can read zero rate; gravity says otherwise."""
-    quiet = YawTracker(still_time=0.2, still_gravity=0.6)
-    quiet.calibrate([0.0])
+def test_driving_straight_is_not_stillness():
+    """The case the accelerometer used to get wrong, and the command gets right.
+
+    Rolling forward at a constant speed reads exactly 1 g and zero rotation,
+    so an accelerometer-and-gyro stillness test calls it stationary. The
+    commanded twist knows the wheels are turning.
+    """
+    tracker = YawTracker(still_time=0.2, bias_gain=0.5)
+    tracker.calibrate([0.0])
+    drift = math.radians(1.0)
+    for _ in range(200):                       # driving straight, gyro quiet
+        tracker.update(drift, 0.02, moving=True)
+    assert not tracker.stationary
+    assert abs(tracker.bias) < math.radians(0.01), (
+        'the bias was re-learnt while the rover was driving')
+
+
+def test_stillness_falls_back_to_the_gyro_when_no_command_is_known():
+    """moving=None must not be read as "definitely moving"."""
+    tracker = YawTracker(still_time=0.2, bias_gain=0.2)
+    tracker.calibrate([0.0])
     for _ in range(50):
-        quiet.update(0.0, 0.02, gravity=13.0)
-    assert not quiet.stationary
+        tracker.update(0.0, 0.02, moving=None)
+    assert tracker.stationary
 
 
 def test_two_bytes_become_a_signed_value():
@@ -124,3 +143,55 @@ def test_two_bytes_become_a_signed_value():
 ])
 def test_angles_wrap_into_a_single_turn(angle, expected):
     assert normalise(angle) == pytest.approx(expected)
+
+
+# --------------------------------------------------- gyroscope only, enforced
+def test_the_driver_never_reads_the_accelerometer():
+    """An operator requirement, so it gets a test rather than a comment.
+
+    The accelerometer registers are 0x3B..0x40. The driver must not name them,
+    must not offer an accel range, and must not expose a method that returns
+    acceleration. This is checked against the source because the alternative
+    is checking it against hardware, and the point is to catch it before then.
+    """
+    source = open(os.path.join(
+        os.path.dirname(__file__), '..', 'rover_obstacle_avoidance',
+        'mpu6050.py')).read()
+    tree = ast.parse(source)
+
+    banned = {'_ACCEL_XOUT_H', '_ACCEL_CONFIG', '_ACCEL_RANGES', 'accel_range'}
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    names |= {node.arg for node in ast.walk(tree) if isinstance(node, ast.arg)}
+    names |= {t.id for node in ast.walk(tree)
+              if isinstance(node, ast.Assign)
+              for t in node.targets if isinstance(t, ast.Name)}
+    leaked = banned & names
+    assert not leaked, f'accelerometer crept back into the driver: {leaked}'
+
+    assert '0x3B' not in source, (
+        'the accelerometer data register is named in the driver')
+    assert not hasattr(MPU6050, 'read'), (
+        'the combined accel+gyro read must not exist; use read_gyro')
+    assert hasattr(MPU6050, 'read_gyro')
+
+
+def test_the_accelerometer_is_put_in_standby_before_waking():
+    """Not reading it is not enough; it should not be powered either."""
+    source = open(os.path.join(
+        os.path.dirname(__file__), '..', 'rover_obstacle_avoidance',
+        'mpu6050.py')).read()
+    standby = source.index('_ACCEL_STANDBY)')
+    wake = source.index('_write(_PWR_MGMT_1, 0x00)')
+    assert standby < wake, (
+        'the accelerometer must be put in standby BEFORE the chip is woken, '
+        'or it powers up for a moment first')
+
+
+def test_the_node_never_reads_the_accelerometer():
+    """Same guard, one level up."""
+    source = open(os.path.join(
+        os.path.dirname(__file__), '..', 'rover_obstacle_avoidance',
+        'imu_node.py')).read()
+    for banned in ('accel_range', '.read()', 'gravity'):
+        assert banned not in source, (
+            f'{banned!r} appears in imu_node.py; the accelerometer is not used')

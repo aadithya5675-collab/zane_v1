@@ -311,6 +311,13 @@ lidar_navigator:
     turn_min_speed: 0.22
     turn_timeout: 10.0
     turn_cooldown: 3.0
+    # Slack between where a turn stops and where the body would touch
+    # something, so a turn taken to its limit is not abandoned next cycle over
+    # scan noise. A turn the body cannot complete is taken as far as it goes
+    # rather than refused: refusing it dropped the rover back onto open-loop
+    # pivots, which re-choose their direction every cycle, and it stayed
+    # wedged in a corner swinging one way then the other.
+    turn_clearance_margin: 0.05
 
     # Radius in metres of each candidate arc, tightest first.
     arc_radii: [0.35, 0.5, 0.8, 1.5]
@@ -354,13 +361,17 @@ lidar_navigator:
 # Arduino code. 500 deg/s covers a 0.6 rad/s pivot (34 deg/s) many times over
 # while keeping resolution, and the 21 Hz low-pass keeps motor vibration out
 # of the integral.
+#
+# GYROSCOPE ONLY. The accelerometer is never read and its axes are held in
+# standby, so it does not even power up. A planar rover on a floor gets
+# nothing from it that the gyro does not already give, and it costs supply
+# current this rover would rather keep.
 # ---------------------------------------------------------------------------
 rover_imu:
   ros__parameters:
     i2c_bus: 1
     i2c_address: 104        # 0x68, the GY-521 default with AD0 low
     gyro_range: 500
-    accel_range: 8
     bandwidth: 21
     sample_rate: 200
     read_rate: 100.0
@@ -386,8 +397,19 @@ rover_imu:
     # gain during a slow deliberate turn would teach it that turning is
     # standing still.
     still_rate: 0.02
-    still_gravity: 0.6
     still_time: 0.75
     bias_gain: 0.05
+    # How long after the last non-zero command the rover still counts as
+    # moving. A command that stopped arriving is not a command to stop, and
+    # the wheels do not halt the instant the topic goes quiet.
+    moving_hold: 0.5
+
+    # Recovering from a module that vanishes. Both failures were seen on the
+    # bench: a module not powered when the node started, and one that hung and
+    # had to be power-cycled. The node retries rather than exiting, so neither
+    # needs ROS restarted -- and the navigator drives on dead reckoning in the
+    # meantime rather than stopping.
+    failures_before_reopen: 20
+    reopen_period: 2.0
 
     status_period: 2.0

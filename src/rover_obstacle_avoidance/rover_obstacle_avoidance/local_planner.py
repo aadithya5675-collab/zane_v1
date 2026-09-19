@@ -258,6 +258,10 @@ class PlannerConfig:
         # A turn that has not finished by now is not going to: a wheel is
         # slipping, or something is against the body that the scan missed.
         self.turn_timeout = 10.0           # s before abandoning a turn
+        # Slack left between where a turn stops and where the body would
+        # actually touch something, so a turn taken right up to its limit is
+        # not abandoned by the next cycle's re-check over scan noise.
+        self.turn_clearance_margin = 0.05  # rad, about 3 degrees
         # After a failed turn, stop offering IMU turns briefly, or the planner
         # proposes the same impossible turn every cycle and the rover sits
         # there restarting it.
@@ -1099,18 +1103,34 @@ class LocalPlanner:
         # still arc, reverse or give up.
         if must_clear and self._turns_available():
             bearing = normalise_angle(target_heading)
-            if (abs(bearing) >= cfg.turn_min_angle
+            wanted = abs(bearing)
+            # Turn as far towards the opening as the body can actually sweep,
+            # not all or nothing. Demanding the whole angle be clear meant
+            # that in a corner -- where the corners of a 55x50 cm body can
+            # only swing twenty-odd degrees before meeting a wall -- the turn
+            # was refused and the rover fell back on the old open-loop pivots.
+            # Those re-decide their direction every cycle, so it swung left,
+            # was stopped, swung right, was stopped, and stayed wedged in the
+            # corner for the rest of the run. A part of the turn, committed
+            # and held, gets the body round in stages: each stage ends facing
+            # nearer the opening than it started, and the direction cannot
+            # flip midway because the turn owns the rover until it finishes.
+            reachable = self._pivot_clearance(points, bearing)
+            goal = min(wanted, max(0.0, reachable - cfg.turn_clearance_margin))
+            if (wanted >= cfg.turn_min_angle
                     and target_reach > cfg.stop_distance
-                    and self._pivot_clearance(points, bearing)
-                    >= abs(bearing) - cfg.turn_tolerance):
+                    and goal >= cfg.turn_min_angle):
+                partial = '' if goal >= wanted - cfg.turn_tolerance else (
+                    f' (as far as {math.degrees(goal):.0f}deg for now)')
                 self._begin_turn(
-                    bearing,
+                    math.copysign(goal, bearing),
                     f'obstacle at {ahead:.2f}m, {target_reach:.2f}m of room '
-                    f'{math.degrees(bearing):+.0f}deg off the nose')
+                    f'{math.degrees(bearing):+.0f}deg off the nose{partial}')
                 return Decision(0.0, self._turn_command(bearing), TURN,
                                 'TURN_LEFT' if bearing > 0.0 else 'TURN_RIGHT',
                                 self._turn_reason, gap=gap,
-                                front_distance=ahead, turn_remaining=bearing)
+                                front_distance=ahead,
+                                turn_remaining=math.copysign(goal, bearing))
 
         def assess(allow_reverse):
             return [self.score(self.evaluate(primitive, points),

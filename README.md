@@ -26,6 +26,16 @@ enough to change what it will and will not attempt.
   handling. The maths half has no I2C in it and is unit-tested.
 * `imu_node.py` — publishes `/imu/yaw` (Float32, radians, positive left).
 
+**Gyroscope only.** The accelerometer is never read, and its axes are put into
+standby before the chip is woken so it does not even power up. A planar rover
+on a floor gets nothing from accelerometer data that the gyro does not already
+give — tilt correction matters on something that pitches and rolls — and it
+costs supply current. Stillness, which is when the gyro's zero may be
+re-measured, is judged from the commanded twist on `/cmd_vel_safe` instead.
+That is a better witness than the accelerometer ever was: a rover rolling at
+constant speed reads exactly 1 g and looks stationary to an accelerometer,
+while the command stream knows the wheels are turning.
+
 ### Existing nodes
 * `obstacle_avoidance_node.py` — teleop mode: vetoes operator commands
   against the scan.
@@ -97,6 +107,16 @@ stops there: bearing from the scan, arrival from the gyro, tolerance about
 if the body's swept path stops being clear, if it stalls (a slipping wheel),
 or if the heading goes stale.
 
+A turn the body **cannot complete is taken as far as it goes**, not refused.
+In a corner the corners of a 55×50 cm body swing only twenty-odd degrees
+before meeting a wall, and demanding the whole angle be clear dropped the
+rover back onto the open-loop pivots — which re-choose their direction every
+cycle, so it swung one way, was stopped, swung the other, and stayed wedged
+there for the rest of the run. A committed part of a turn gets the body round
+in stages, and the direction cannot flip midway because the turn owns the
+rover until it finishes. This is what lets it get out of a sealed corridor,
+which the timed turns never managed.
+
 The whole of this is skipped when `/imu/yaw` is not arriving. The rover falls
 back to the dead-reckoned behaviour it had before the IMU existed, and says
 so in `/nav_status`.
@@ -120,12 +140,16 @@ source /opt/ros/jazzy/setup.bash && source ~/rover_ws/install/setup.bash && cd ~
 
 The planner is driven through simulated rooms by a 2-D simulator in
 `test/sim_world.py`, which ray-casts a synthetic LiDAR and feeds the real
-planner. 183 tests cover geometry, gap analysis, the yaw integration and bias
+planner. 253 tests cover geometry, gap analysis, the yaw integration and bias
 handling, turning to a measured heading, named scenarios (doorways, slots too
 narrow, dead ends, corridors too tight to turn in, sealed boxes, picking the
-roomier side, bounded retreat, returning to course) and 24 randomised
-cluttered rooms. The room runs are driven both with the heading measured and
-without, because the rover has to work either way.
+roomier side, bounded retreat, returning to course), 24 randomised cluttered
+rooms, and `test_arena.py` — 16 obstacle-filled arenas driven in the
+production configuration, with a gyro that drifts and a scan that is noisy,
+asserting that the rover never touches anything, keeps moving, covers ground
+rather than circling, does not end the run given up, and finds the one way
+out of a walled arena. The room runs are driven both with the heading
+measured and without, because the rover has to work either way.
 
 ```bash
 cd ~/zane_v1/src/rover_obstacle_avoidance && python3 -m pytest test/ -q
@@ -354,6 +378,8 @@ touching first:
   between commanding a rate and measuring the result.
 * `turn_min_angle` (0.20 rad) — below this the rover lets an arc absorb the
   correction rather than stopping to turn.
+* `turn_clearance_margin` (0.05 rad) — slack left between where a turn stops
+  and where the body would touch something.
 * `margin` (0.06 m) — safety skin on every side of the body.
 * `gap_clearance` (0.08 m) — slack demanded either side when threading a gap,
   so it needs 0.66 m of aperture.
@@ -372,8 +398,11 @@ Re-run the tests after tuning: the suite exercises whatever is in this file.
   "has it moved at all lately".
 * **The heading is gyro-only, so it drifts.** There is no magnetometer and no
   absolute reference. The bias is measured at startup and re-measured whenever
-  the rover is provably still, which holds it to well under a degree a minute
-  -- irrelevant across a turn that takes seconds, and worth knowing about
+  the rover is standing still, which holds it to well under a degree a minute
+  — irrelevant across a turn that takes seconds, and worth knowing about
   across a long run.
+* **The rover must be still while the gyro calibrates**, for the first couple
+  of seconds after launch. The node says so loudly; nudging it then poisons
+  every turn afterwards, and `/imu/recalibrate` is the way out.
 * **The planner has no goal.** It drives forward, avoids what it meets, and
   eases back onto its original line. It is not navigating to anywhere.
