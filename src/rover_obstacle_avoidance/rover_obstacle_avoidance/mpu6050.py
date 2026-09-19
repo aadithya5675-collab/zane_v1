@@ -60,11 +60,12 @@ class MPU6050:
                  bandwidth=21, sample_rate=200):
         """Open the bus and configure the chip; raises if it does not answer."""
         try:
-            from smbus2 import SMBus
+            from smbus2 import SMBus, i2c_msg
         except ImportError as exc:                      # pragma: no cover
             raise RuntimeError(
                 'smbus2 is needed to talk to the MPU6050: '
                 'pip install smbus2 (or apt install python3-smbus2)') from exc
+        self._i2c_msg = i2c_msg
 
         if gyro_range not in _GYRO_RANGES:
             raise ValueError(f'gyro_range must be one of {sorted(_GYRO_RANGES)}')
@@ -77,7 +78,7 @@ class MPU6050:
         self.address = address
         self._bus = SMBus(bus)
 
-        who = self._bus.read_byte_data(address, _WHO_AM_I)
+        who = self._read(_WHO_AM_I, 1)[0]
         # Genuine parts report 0x68; several clones report 0x70, 0x72 or 0x98
         # and are otherwise identical. Refusing them would fail on hardware
         # that works, so this only checks that something plausible answered.
@@ -89,19 +90,19 @@ class MPU6050:
 
         # Reset, then wake on the X-gyro PLL rather than the internal
         # oscillator: the PLL is the more stable clock and costs nothing.
-        self._bus.write_byte_data(address, _PWR_MGMT_1, 0x80)
+        self._write(_PWR_MGMT_1, 0x80)
         time.sleep(0.1)
-        self._bus.write_byte_data(address, _PWR_MGMT_1, 0x01)
+        self._write(_PWR_MGMT_1, 0x01)
         time.sleep(0.01)
 
-        self._bus.write_byte_data(address, _CONFIG, _DLPF[bandwidth])
+        self._write(_CONFIG, _DLPF[bandwidth])
         gyro_bits, self._gyro_lsb = _GYRO_RANGES[gyro_range]
         accel_bits, self._accel_lsb = _ACCEL_RANGES[accel_range]
-        self._bus.write_byte_data(address, _GYRO_CONFIG, gyro_bits)
-        self._bus.write_byte_data(address, _ACCEL_CONFIG, accel_bits)
+        self._write(_GYRO_CONFIG, gyro_bits)
+        self._write(_ACCEL_CONFIG, accel_bits)
 
         divider = max(0, min(255, int(round(1000.0 / sample_rate)) - 1))
-        self._bus.write_byte_data(address, _SMPLRT_DIV, divider)
+        self._write(_SMPLRT_DIV, divider)
         self.sample_rate = 1000.0 / (divider + 1)
         time.sleep(0.05)
 
@@ -112,12 +113,37 @@ class MPU6050:
         same instant. Reading them separately lets the chip update in between,
         which matters when the stillness test compares the two.
         """
-        raw = self._bus.read_i2c_block_data(self.address, _ACCEL_XOUT_H, 14)
+        raw = self._read(_ACCEL_XOUT_H, 14)
         values = [self._signed(raw[i], raw[i + 1]) for i in range(0, 14, 2)]
         accel = tuple(v / self._accel_lsb * _GRAVITY for v in values[0:3])
         temperature = values[3] / 340.0 + 36.53
         gyro = tuple(math.radians(v / self._gyro_lsb) for v in values[4:7])
         return accel, gyro, temperature
+
+    def _read(self, register, count):
+        """Read ``count`` bytes starting at ``register``.
+
+        Raw I2C transactions rather than the SMBus helpers, and that is not a
+        style preference. On the Pi 5 the RP1's controller acknowledges the
+        address -- i2cdetect finds the chip perfectly -- and then fails every
+        SMBus read_byte_data with EREMOTEIO, while the identical exchange
+        expressed as an I2C_RDWR transaction works. The bus was fine, the
+        chip was fine, and the driver was using the one path that does not
+        work on this hardware. I2C_RDWR is supported by every Linux adapter
+        worth the name, so there is nothing to fall back to and no reason to.
+
+        Write-then-read is sent as a single transaction, so the register
+        pointer cannot be disturbed between setting it and reading from it.
+        """
+        write = self._i2c_msg.write(self.address, [register])
+        read = self._i2c_msg.read(self.address, count)
+        self._bus.i2c_rdwr(write, read)
+        return list(read)
+
+    def _write(self, register, value):
+        """Write one byte to ``register``."""
+        self._bus.i2c_rdwr(
+            self._i2c_msg.write(self.address, [register, value & 0xFF]))
 
     def close(self):
         """Release the bus."""
