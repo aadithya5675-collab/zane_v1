@@ -91,7 +91,7 @@ class MPU6050:
         # Reset, then wake on the X-gyro PLL rather than the internal
         # oscillator: the PLL is the more stable clock and costs nothing.
         self._write(_PWR_MGMT_1, 0x80)
-        time.sleep(0.1)
+        self._wait_for_reset()
         self._write(_PWR_MGMT_1, 0x01)
         time.sleep(0.01)
 
@@ -119,6 +119,33 @@ class MPU6050:
         temperature = values[3] / 340.0 + 36.53
         gyro = tuple(math.radians(v / self._gyro_lsb) for v in values[4:7])
         return accel, gyro, temperature
+
+    def _wait_for_reset(self, timeout=1.0, interval=0.02):
+        """Wait until the chip has finished resetting and will talk again.
+
+        A fixed sleep was wrong. While DEVICE_RESET is in progress the chip
+        does not acknowledge its address at all, and the next write fails with
+        EREMOTEIO -- which looks exactly like a wiring fault and sent a good
+        half hour after one. Measured on this unit: it NAKs at 50 ms and at
+        100 ms, and answers by 150 ms with the reset bit already clear. The
+        old code waited 100 ms, so it failed here every time and would have
+        passed on a slightly quicker part, which is the worst kind of bug.
+
+        Polling instead of guessing means it works on whichever clone is
+        fitted, and takes only as long as that part actually needs.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            time.sleep(interval)
+            try:
+                if not self._read(_PWR_MGMT_1, 1)[0] & 0x80:
+                    return
+            except OSError:
+                # Expected while it is still in reset: it is not answering.
+                continue
+        raise RuntimeError(
+            f'MPU6050 at 0x{self.address:02x} did not come out of reset '
+            f'within {timeout:.1f}s')
 
     def _read(self, register, count):
         """Read ``count`` bytes starting at ``register``.
