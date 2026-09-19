@@ -81,6 +81,15 @@ def generate_launch_description():
             'log_evaluations', default_value='false',
             description='Log every candidate manoeuvre and why it was '
                         'rejected, each time the planner re-plans.'),
+        DeclareLaunchArgument(
+            'use_imu', default_value='true',
+            description='Run the MPU6050 node, so turns are measured rather '
+                        'than dead-reckoned. The rover will start and drive '
+                        'without it; the turns are just less exact.'),
+        DeclareLaunchArgument(
+            'require_imu', default_value='false',
+            description='Hold the rover still unless a fresh IMU heading is '
+                        'arriving. For runs only worth doing measured.'),
     ]
 
     # The LiDAR sits at the centre of the deck, so the only transform between
@@ -128,11 +137,21 @@ def generate_launch_description():
         output='screen',
         condition=UnlessCondition(realtime_motor))
 
+    # The IMU node calibrates the gyro's zero at startup and the rover must be
+    # still while it does, so it is brought up with everything else rather
+    # than started by hand after the rover has been nudged into place.
+    imu_node = Node(
+        package='rover_obstacle_avoidance', executable='imu_node',
+        name='rover_imu',
+        parameters=[config_file], output='screen',
+        condition=IfCondition(LaunchConfiguration('use_imu')))
+
     navigator_node = Node(
         package='rover_obstacle_avoidance', executable='lidar_navigator_node',
         name='lidar_navigator',
         parameters=[config_file,
                     {'shadow_mode': LaunchConfiguration('shadow_mode'),
+                     'require_imu': LaunchConfiguration('require_imu'),
                      'log_evaluations':
                          LaunchConfiguration('log_evaluations')}],
         output='screen',
@@ -157,5 +176,5 @@ def generate_launch_description():
 
     return LaunchDescription(arguments + [
         tf_laser_node, lidar_node, motor_driver_node, motor_driver_node_plain,
-        navigator_node, avoidance_node, teleop_node, image_node,
+        imu_node, navigator_node, avoidance_node, teleop_node, image_node,
     ])

@@ -34,6 +34,7 @@ from rover_obstacle_avoidance.scan_geometry import (best_gap, best_heading,
 CRUISE = 'CRUISE'
 HALT = 'HALT'
 MANEUVER = 'MANEUVER'
+TURN = 'TURN'
 TRAPPED = 'TRAPPED'
 
 
@@ -77,7 +78,8 @@ class Decision:
     """The planner's output for one cycle, with its reasoning attached."""
 
     def __init__(self, linear, angular, state, action, reason,
-                 evaluations=None, gap=None, front_distance=float('inf')):
+                 evaluations=None, gap=None, front_distance=float('inf'),
+                 turn_remaining=None):
         self.linear = float(linear)
         self.angular = float(angular)
         self.state = state
@@ -86,6 +88,8 @@ class Decision:
         self.evaluations = evaluations or []
         self.gap = gap
         self.front_distance = front_distance
+        #: Radians still to go on an IMU-guided turn, or None when not turning.
+        self.turn_remaining = turn_remaining
 
     @property
     def is_stop(self):
@@ -123,15 +127,16 @@ class PlannerConfig:
         self.pivot_speed = 0.6             # rad/s turning on the spot
         self.max_arc_angular = 0.9         # rad/s cap on curved driving
 
-        # Stopping distance is really turning room. At 0.45 m the rover had
-        # enough space to turn only where the sides were clear as well; in a
-        # room of chairs it repeatedly arrived somewhere every arc was blocked
-        # and both pivots were stopped within twenty degrees, leaving reverse
-        # as the only option. Backing off then bought exactly the room it
-        # should not have given up in the first place. Stopping earlier costs
-        # nothing and keeps the turns available.
-        self.stop_distance = 0.60          # halt when the lane ahead is this short
-        self.clear_distance = 1.10         # resume cruising past this much room
+        # Stopping distance is really turning room, and the simulator argued
+        # for more of it: raising these to 0.60/1.10 kept more arcs available
+        # in simulated clutter. On the floor it was worse, and the operator
+        # said so plainly -- the rover stopped further out, in ground where
+        # nothing was actually in its way yet, and re-planned more often.
+        # Reverted to the values the good run used. The simulated room does
+        # not have that room's chairs in it, so where the two disagree the
+        # floor wins.
+        self.stop_distance = 0.45          # halt when the lane ahead is this short
+        self.clear_distance = 0.90         # resume cruising past this much room
         self.horizon = 3.0                 # s of trajectory swept per primitive
         self.sample_dt = 0.10              # s between swept poses
         self.min_progress = 0.22           # m a forward move must buy to count
@@ -192,14 +197,14 @@ class PlannerConfig:
         # back round to point at the closed end simply because that is the way
         # it set off. The old course has to offer at least this fraction of
         # the room the current heading does before it is taken.
-        self.realign_room_ratio = 0.8
+        self.realign_room_ratio = 0.6
         # How long the lane must have stayed clear before steering back onto
-        # course. Immediately after an avoidance the rover is still alongside
-        # what it went round, so correcting then turns it back towards the
-        # obstacle, it finds no room, and it turns away again -- from the
-        # outside it looks like the rover glancing left, thinking better of it,
-        # and going right.
-        self.realign_settle = 1.5          # s of clear lane before correcting
+        # course. Raising this to 1.5 s was meant to stop the rover correcting
+        # while still alongside what it had gone round; on the floor it just
+        # made it slow to come back on line, and the run that was praised had
+        # no such delay. The room ratio above already refuses a correction
+        # that aims at something, which is the check that was doing the work.
+        self.realign_settle = 0.0          # s of clear lane before correcting
         # Past this much error, going back to the old course is not a
         # correction -- it is a U-turn. The rover only gets that far off
         # course by turning away from something deliberately, and hauling it
@@ -221,6 +226,42 @@ class PlannerConfig:
         # is finer than the rover can steer to anyway, and sweeping the
         # whole arc costs about a millisecond.
         self.heading_step = 0.175          # rad, about 10 degrees
+
+        # Turning to a heading, measured by the IMU rather than commanded and
+        # hoped for.
+        #
+        # This is the division of labour the rover was missing. The LiDAR is
+        # very good at answering "what is in the way" and "which bearing is
+        # open", and was also being asked to answer "have I turned far enough
+        # yet" -- from a scan taken while turning, which is the one scan that
+        # is smeared. So a turn ran for a fixed time at a commanded rate and
+        # landed wherever the wheels happened to put it; on carpet that was
+        # short, on smooth floor long, and the planner then re-planned from
+        # the wrong heading and turned again. The gyro measures the turn
+        # itself, so the rover now turns *to a heading* and stops there.
+        #
+        # All of this is skipped, with the old open-loop behaviour intact,
+        # whenever no IMU reading is supplied. The rover must still work with
+        # the board unplugged.
+        self.use_imu_turns = True
+        self.turn_tolerance = 0.05         # rad (~3 deg) counted as arrived
+        # Below this, turning on the spot is not worth stopping for -- the
+        # arcs will absorb it while still making ground.
+        self.turn_min_angle = 0.20         # rad, about 11 degrees
+        self.turn_gain = 1.6               # rad/s per rad of remaining error
+        # A proportional term alone decays to nothing near the target and
+        # leaves the rover creeping inside the ESC deadband, never arriving.
+        # This is the floor it keeps until it is inside the tolerance. At
+        # 0.22 rad/s one 10 Hz cycle of lag overshoots by 1.3 degrees, which
+        # is inside turn_tolerance.
+        self.turn_min_speed = 0.22         # rad/s floor while turning
+        # A turn that has not finished by now is not going to: a wheel is
+        # slipping, or something is against the body that the scan missed.
+        self.turn_timeout = 10.0           # s before abandoning a turn
+        # After a failed turn, stop offering IMU turns briefly, or the planner
+        # proposes the same impossible turn every cycle and the rover sits
+        # there restarting it.
+        self.turn_cooldown = 3.0           # s
 
         # Stuck detection, measured on dead-reckoned displacement rather than
         # on which manoeuvres were feasible. Every cycle can find something
@@ -293,6 +334,24 @@ class LocalPlanner:
         self._commit_rotation_goal = float('inf')
         #: Seconds the lane ahead has been continuously clear.
         self._clear_for = 0.0
+        # Measured heading, and the heading the rover set out on. Both are
+        # None until an IMU reading arrives; everything that uses them falls
+        # back to dead reckoning while they are.
+        self._yaw = None
+        self._yaw_ref = None
+        self._yaw_delta = 0.0
+        # Whether this cycle got a reading. The last known heading is kept
+        # across a dropout -- the gyro's own yaw is continuous, so a gap in
+        # the topic is not a reason to throw away the course the rover set
+        # out on -- but it stops being something to steer by.
+        self._yaw_fresh = False
+        # The turn currently being executed against the IMU: an absolute yaw
+        # to reach, what it was for, and how long it has been running.
+        self._turn_goal = None
+        self._turn_reason = ''
+        self._turn_elapsed = 0.0
+        self._turn_initial = 0.0
+        self._turn_cooldown_until = float('-inf')
 
     @property
     def required_gap_width(self):
@@ -303,6 +362,18 @@ class LocalPlanner:
     def heading_offset(self):
         """How far the rover has turned off its original line, in radians."""
         return self._heading_offset
+
+    @property
+    def has_imu(self):
+        """Report whether a current measured heading is being supplied."""
+        return self._yaw is not None and self._yaw_fresh
+
+    @property
+    def turn_remaining(self):
+        """Radians still to go on the current turn, or None if not turning."""
+        if self._turn_goal is None or not self.has_imu:
+            return None
+        return normalise_angle(self._turn_goal - self._yaw)
 
     @property
     def desired_bearing(self):
@@ -326,8 +397,13 @@ class LocalPlanner:
         self._history.clear()
         self._last_progress_clock = self._clock
         self._rotation_since_progress = 0.0
+        self._turn_goal = None
+        self._turn_elapsed = 0.0
         if not keep_heading:
             self._heading_offset = 0.0
+            # Take wherever the rover is pointing now as the new course,
+            # rather than the direction it was pointing when the node came up.
+            self._yaw_ref = self._yaw
 
     # ------------------------------------------------------------------
     # primitive machinery
@@ -474,7 +550,7 @@ class LocalPlanner:
     # ------------------------------------------------------------------
     # the cycle
     # ------------------------------------------------------------------
-    def plan(self, points, dt=0.1, executed=True):
+    def plan(self, points, dt=0.1, executed=True, yaw=None):
         """Decide what to do about ``points``, an (N, 2) array in the body frame.
 
         Wraps the decision in the bookkeeping that has to happen exactly once
@@ -490,14 +566,24 @@ class LocalPlanner:
         shadow run the dead-reckoned heading drifted 89 degrees, and every
         decision after that was aimed relative to a direction the rover was
         not facing.
+
+        ``yaw`` is the measured heading in radians, from the IMU, positive to
+        the left. When it is supplied the rover turns to measured headings
+        instead of commanding a rate and hoping; when it is not, everything
+        falls back to dead reckoning and behaves as it did before. Passing it
+        only sometimes is fine -- an IMU that drops out mid-run degrades, it
+        does not break.
         """
+        self._ingest_yaw(yaw, dt, executed)
         decision = self._decide(points, dt)
         if executed:
-            # Integrate the command that is about to be executed, not the one
-            # just finished, so the offset matches where the rover will
-            # actually be pointing when the next scan arrives.
-            self._heading_offset = normalise_angle(
-                self._heading_offset + decision.angular * dt)
+            if not self._yaw_fresh:
+                # Integrate the command that is about to be executed, not the
+                # one just finished, so the offset matches where the rover
+                # will actually be pointing when the next scan arrives. With
+                # an IMU this is measured instead, in _ingest_yaw.
+                self._heading_offset = normalise_angle(
+                    self._heading_offset + decision.angular * dt)
             self._advance(decision, dt)
         else:
             # Time still passes -- commit windows and settling must run -- but
@@ -507,6 +593,43 @@ class LocalPlanner:
             self._clear_stall_history()
         return decision
 
+    def _ingest_yaw(self, yaw, dt, executed):
+        """Take the measured heading and derive everything that follows.
+
+        Called before the decision, so the decision is made against where the
+        rover is actually pointing right now rather than where the last
+        command should have left it. That distinction is the whole point of
+        fitting the IMU: the rover used to turn by commanding a rate for a
+        time, and the difference between the turn it asked for and the turn it
+        got was invisible to it.
+        """
+        if yaw is None:
+            self._yaw_delta = 0.0
+            self._yaw_fresh = False
+            return
+        self._yaw_fresh = True
+        yaw = normalise_angle(yaw)
+        if self._yaw_ref is None:
+            # First reading defines the line of travel. The rover has no
+            # compass and does not need one -- everything is relative to the
+            # direction it set out in.
+            self._yaw_ref = yaw
+            self._yaw = yaw
+            self._yaw_delta = 0.0
+            self._heading_offset = 0.0
+            return
+        self._yaw_delta = normalise_angle(yaw - self._yaw)
+        self._yaw = yaw
+        self._heading_offset = normalise_angle(yaw - self._yaw_ref)
+        if not executed:
+            # Nothing is being driven, so nothing should be accumulated
+            # against the commitment or the stuck detector.
+            return
+        rotation = abs(self._yaw_delta)
+        if self.state == MANEUVER:
+            self._commit_rotation += rotation
+        self._rotation_since_progress += rotation
+
     def _advance(self, decision, dt):
         """Dead-reckon where the commanded twist will put the rover.
 
@@ -515,6 +638,13 @@ class LocalPlanner:
         line the rover is, and whether it has moved at all lately.
         """
         x, y, yaw = self._pose
+        if self.has_imu:
+            # With a measured heading the translation is at least integrated
+            # along the direction the body is really pointing, which is the
+            # larger of the two errors here. The distance is still commanded
+            # rather than measured -- there are no encoders -- so this stays
+            # a rough estimate, used only for "has it moved at all lately".
+            yaw = self._heading_offset
         v, w = decision.linear, decision.angular
         if abs(w) < 1e-9:
             x += v * math.cos(yaw) * dt
@@ -530,11 +660,15 @@ class LocalPlanner:
         elif decision.linear > 0.0:
             # Any ground made forwards means the retreat served its purpose.
             self._reversed_distance = 0.0
-        if self.state == MANEUVER:
-            self._commit_rotation += abs(decision.angular) * dt
+        # With an IMU these two are accumulated from the measured turn in
+        # _ingest_yaw instead, so that a commitment ends on the rotation the
+        # rover actually made and the stuck detector counts real turning.
+        if not self._yaw_fresh:
+            if self.state == MANEUVER:
+                self._commit_rotation += abs(decision.angular) * dt
+            self._rotation_since_progress += abs(decision.angular) * dt
         self._pose = [x, y, normalise_angle(yaw)]
         self._clock += dt
-        self._rotation_since_progress += abs(decision.angular) * dt
         self._history.append((self._clock, x, y))
         while (self._history and self._clock - self._history[0][0]
                > self.config.stuck_window):
@@ -559,6 +693,114 @@ class LocalPlanner:
                 normalise_angle(target_heading)) + self.config.heading_deadband
         else:
             self._commit_rotation_goal = float('inf')
+
+    # ------------------------------------------------------------------
+    # turning to a measured heading
+    # ------------------------------------------------------------------
+    def _turns_available(self):
+        """Report whether an IMU turn may be started this cycle."""
+        return (self.config.use_imu_turns and self.has_imu
+                and self._clock >= self._turn_cooldown_until)
+
+    def _pivot_clearance(self, points, bearing, step=0.05):
+        """Return how far the body can turn on the spot towards ``bearing``.
+
+        Turning in place sweeps the corners through a circle of radius 0.372 m
+        while the body is only 0.25 m half-width, so a rover that fits where
+        it stands does not necessarily fit turned forty degrees. Every
+        intermediate angle is checked, not just the destination: what stops a
+        turn is usually something the corner meets on the way round.
+        """
+        bearing = normalise_angle(bearing)
+        if abs(bearing) < 1e-9:
+            return 0.0
+        direction = 1.0 if bearing > 0.0 else -1.0
+        steps = max(1, int(math.ceil(abs(bearing) / step)))
+        cleared = 0.0
+        for index in range(1, steps + 1):
+            angle = direction * min(abs(bearing), index * step)
+            if self.footprint.collides(points, (0.0, 0.0, angle)):
+                return cleared
+            cleared = abs(angle)
+        return cleared
+
+    def _begin_turn(self, bearing, reason):
+        """Commit to turning ``bearing`` radians, measured by the IMU."""
+        self.state = TURN
+        self._committed = None
+        self._turn_goal = normalise_angle(self._yaw + bearing)
+        self._turn_initial = normalise_angle(bearing)
+        self._turn_reason = reason
+        self._turn_elapsed = 0.0
+        self._last_angular = math.copysign(self.config.pivot_speed, bearing)
+
+    def _turn_command(self, error):
+        """Return the angular rate that closes ``error`` without overshooting.
+
+        Proportional, floored so it cannot stall inside the ESC deadband, and
+        capped at the normal pivot speed so a large turn is no more violent
+        than any other manoeuvre.
+        """
+        cfg = self.config
+        magnitude = min(cfg.pivot_speed,
+                        max(cfg.turn_min_speed, cfg.turn_gain * abs(error)))
+        return math.copysign(magnitude, error)
+
+    def _abandon_turn(self, reason, ahead):
+        """Stop turning and go back to planning, without retrying at once."""
+        self._turn_goal = None
+        self.state = HALT
+        self._halt_elapsed = 0.0
+        self._last_angular = 0.0
+        self._turn_cooldown_until = self._clock + self.config.turn_cooldown
+        return Decision(0.0, 0.0, HALT, 'STOP', reason, front_distance=ahead)
+
+    def _continue_turn(self, points, ahead, dt):
+        """Drive the committed turn towards its heading, or end it.
+
+        Returns None once the turn is over, so the caller falls through to
+        planning from a fresh, stationary scan -- which is the whole sequence
+        the rover is meant to follow: stop, decide where, turn exactly there,
+        look again, go.
+        """
+        cfg = self.config
+        self._turn_elapsed += dt
+        error = self.turn_remaining
+        if error is None:
+            # The IMU dropped out mid-turn. Open-loop turning towards a
+            # heading it can no longer measure is exactly the guesswork this
+            # was fitted to remove, so it stops and re-plans from the scan.
+            return self._abandon_turn('IMU lost mid-turn, re-planning', ahead)
+
+        if abs(error) <= cfg.turn_tolerance:
+            self._turn_goal = None
+            self._last_angular = 0.0
+            self.state = HALT
+            self._halt_elapsed = 0.0
+            return None
+
+        if self._turn_elapsed >= cfg.turn_timeout:
+            return self._abandon_turn(
+                f'turn stalled {math.degrees(error):+.0f}deg short after '
+                f'{self._turn_elapsed:.0f}s: wheels slipping or something '
+                f'against the body', ahead)
+
+        # The room is re-checked every cycle, because the turn takes seconds
+        # and people walk about. Only the rotation still to go is checked --
+        # what the body has already swept through, it has already survived.
+        if self._pivot_clearance(points, error) < abs(error) - cfg.turn_tolerance:
+            return self._abandon_turn(
+                f'turn to {math.degrees(self._turn_initial):+.0f}deg blocked '
+                f'with {math.degrees(error):+.0f}deg still to go', ahead)
+
+        angular = self._turn_command(error)
+        return Decision(0.0, angular, TURN,
+                        'TURN_LEFT' if angular > 0.0 else 'TURN_RIGHT',
+                        f'{self._turn_reason}: '
+                        f'{math.degrees(error):+.0f}deg to go of '
+                        f'{math.degrees(self._turn_initial):+.0f}',
+                        gap=self._last_gap, front_distance=ahead,
+                        turn_remaining=error)
 
     def _clear_stall_history(self):
         """Forget the stall, so the next cycle is judged on its own merits."""
@@ -606,6 +848,15 @@ class LocalPlanner:
             self._clear_for += dt
         else:
             self._clear_for = 0.0
+
+        # A turn owns the rover until it reaches its heading, is blocked, or
+        # times out. It comes first because nothing else should be able to
+        # interrupt a half-completed turn: that is precisely the dithering
+        # -- look left, think better of it, go right -- that this replaces.
+        if self.state == TURN:
+            decision = self._continue_turn(points, ahead, dt)
+            if decision is not None:
+                return decision
 
         if self.state == MANEUVER:
             self._commit_elapsed += dt
@@ -672,6 +923,7 @@ class LocalPlanner:
             # as the course; otherwise the rover spends the run turning away
             # from an obstacle and then turning straight back into it.
             self._heading_offset = 0.0
+            self._yaw_ref = self._yaw
             self._last_angular = 0.0
             return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
                             f'lane clear for {ahead:.2f}m; '
@@ -719,6 +971,18 @@ class LocalPlanner:
         if abs(chosen.angular) < 1e-9:
             self._last_angular = 0.0
             return straight
+
+        # If getting back on course means turning on the spot, turn to the
+        # heading rather than spinning for a while. Coming back onto the
+        # original line is the one manoeuvre where the target is known to the
+        # degree, so guessing at it is pure waste.
+        if (chosen.kind == 'pivot' and self._turns_available()
+                and abs(error) >= cfg.turn_min_angle):
+            self._begin_turn(error, f'{ahead:.2f}m clear, returning to course')
+            return Decision(0.0, self._turn_command(error), TURN,
+                            'REALIGN_TURN', self._turn_reason,
+                            evaluations=evaluations, gap=self._last_gap,
+                            front_distance=ahead, turn_remaining=error)
 
         # Commit it like any other manoeuvre. Re-deciding every cycle picked
         # a different arc each time -- five in half a second -- because the
@@ -817,6 +1081,36 @@ class LocalPlanner:
 
         must_clear = ahead <= cfg.stop_distance
         spent = self._reversed_distance >= cfg.max_backoff
+
+        # Stopped in front of something, with the scan reporting a bearing
+        # that genuinely leads somewhere: turn to face it and then drive. This
+        # is the sequence the rover is supposed to follow, and until the IMU
+        # was fitted it could not be expressed -- a turn was a rate held for a
+        # commit window, so "point 47 degrees left" was not something the
+        # planner could ask for. Now it is, and it is preferred over arcing
+        # because an arc towards an opening is a compromise between turning
+        # and making ground, and next to an obstacle the turning is the part
+        # that matters.
+        #
+        # Every condition here is a reason not to: too small a turn is better
+        # absorbed by an arc, a bearing that leads nowhere is not worth facing,
+        # and a turn the body cannot sweep through is not available at all. Any
+        # of them and it falls through to the full evaluation below, which can
+        # still arc, reverse or give up.
+        if must_clear and self._turns_available():
+            bearing = normalise_angle(target_heading)
+            if (abs(bearing) >= cfg.turn_min_angle
+                    and target_reach > cfg.stop_distance
+                    and self._pivot_clearance(points, bearing)
+                    >= abs(bearing) - cfg.turn_tolerance):
+                self._begin_turn(
+                    bearing,
+                    f'obstacle at {ahead:.2f}m, {target_reach:.2f}m of room '
+                    f'{math.degrees(bearing):+.0f}deg off the nose')
+                return Decision(0.0, self._turn_command(bearing), TURN,
+                                'TURN_LEFT' if bearing > 0.0 else 'TURN_RIGHT',
+                                self._turn_reason, gap=gap,
+                                front_distance=ahead, turn_remaining=bearing)
 
         def assess(allow_reverse):
             return [self.score(self.evaluate(primitive, points),

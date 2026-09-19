@@ -139,19 +139,36 @@ class Run:
 
 
 def drive(planner, segments, start=(0.0, 0.0, 0.0), steps=300, dt=0.1,
-          beams=720, noise=0.0, max_range=8.0, stop_on_collision=True):
-    """Run the planner in the room and report what happened."""
+          beams=720, noise=0.0, max_range=8.0, stop_on_collision=True,
+          use_imu=False, yaw_bias=0.0, yaw_noise=0.0):
+    """Run the planner in the room and report what happened.
+
+    ``use_imu`` feeds the rover's true heading back to the planner, standing
+    in for the gyro. It is not a perfect sensor: ``yaw_bias`` (rad/s of
+    uncorrected drift) and ``yaw_noise`` (rad, per reading) exist so a test
+    can ask what happens when the heading is merely good rather than exact,
+    which is the only kind of heading a gyro ever supplies.
+    """
     run = Run()
     pose = tuple(float(v) for v in start)
     run.poses.append(pose)
     rng = np.random.default_rng(12345)
+    measured_yaw = pose[2]
+    elapsed = 0.0
 
     for _ in range(steps):
         ranges, angle_min, increment = cast_scan(
             pose, segments, beams=beams, max_range=max_range, noise=noise,
             rng=rng)
         points = scan_to_body_points(ranges, angle_min, increment, max_range)
-        decision = planner.plan(points, dt=dt)
+        if use_imu:
+            measured_yaw = normalise_angle(
+                pose[2] + yaw_bias * elapsed
+                + (rng.normal(0.0, yaw_noise) if yaw_noise > 0.0 else 0.0))
+            decision = planner.plan(points, dt=dt, yaw=measured_yaw)
+        else:
+            decision = planner.plan(points, dt=dt)
+        elapsed += dt
         run.decisions.append(decision)
 
         x, y, yaw = pose

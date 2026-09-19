@@ -16,6 +16,10 @@
   <depend>diagnostic_msgs</depend>
   <depend>tf2_ros</depend>
   <depend>tf2_msgs</depend>
+  <!-- I2C for the GY-521 (MPU6050) heading sensor. Only imu_node needs it,
+       and it imports lazily, so the rest of the stack builds and runs on a
+       machine with no I2C bus at all. -->
+  <exec_depend>python3-smbus2</exec_depend>
   <exec_depend>python3-aiohttp</exec_depend>
   <exec_depend>cartographer_ros</exec_depend>
   <exec_depend>rosbridge_server</exec_depend>

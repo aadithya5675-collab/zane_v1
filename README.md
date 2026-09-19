@@ -21,6 +21,11 @@ enough to change what it will and will not attempt.
 * `lidar_navigator_node.py` — the ROS wiring, parameters and safety
   interlocks.
 
+### Heading (IMU)
+* `mpu6050.py` — GY-521 I2C driver, and the yaw integration and bias
+  handling. The maths half has no I2C in it and is unit-tested.
+* `imu_node.py` — publishes `/imu/yaw` (Float32, radians, positive left).
+
 ### Existing nodes
 * `obstacle_avoidance_node.py` — teleop mode: vetoes operator commands
   against the scan.
@@ -77,12 +82,32 @@ allows. This is a preference and never an obligation: the old course must
 still be reasonably open (`realign_room_ratio`), so returning to it can never
 drag the rover back round to face a dead end it has just escaped.
 
+**Turns are measured, not timed.** The LiDAR says *which way is open*; the
+gyro says *how far round the body has come*. Those are two different questions
+and the LiDAR was being asked both — the second from a scan that is smeared
+across the turn precisely because the rover is turning. So a turn ran at a
+commanded rate for a commit window and finished wherever the wheels happened
+to put it: short on carpet, long on smooth floor. The rover then re-planned
+from the wrong heading and turned again, which from the outside looks like
+hunting — turn, look, turn back, look again.
+
+Now, having stopped for an obstacle, the rover turns **to a heading** and
+stops there: bearing from the scan, arrival from the gyro, tolerance about
+3°. The turn is not interrupted by re-planning, but it is abandoned at once
+if the body's swept path stops being clear, if it stalls (a slipping wheel),
+or if the heading goes stale.
+
+The whole of this is skipped when `/imu/yaw` is not arriving. The rover falls
+back to the dead-reckoned behaviour it had before the IMU existed, and says
+so in `/nav_status`.
+
 ### States
 | State | Meaning |
 |---|---|
 | `CRUISE` | Driving forward, easing back onto the original heading |
 | `HALT` | Stopped, letting the scan settle before planning |
 | `MANEUVER` | Executing a committed manoeuvre |
+| `TURN` | Turning to a measured heading, under the gyro |
 | `TRAPPED` | No way on; stopped and saying so |
 
 ## Build
@@ -95,10 +120,12 @@ source /opt/ros/jazzy/setup.bash && source ~/rover_ws/install/setup.bash && cd ~
 
 The planner is driven through simulated rooms by a 2-D simulator in
 `test/sim_world.py`, which ray-casts a synthetic LiDAR and feeds the real
-planner. 146 tests cover geometry, gap analysis, named scenarios (doorways,
-slots too narrow, dead ends, corridors too tight to turn in, sealed boxes,
-picking the roomier side, bounded retreat, returning to course) and 24
-randomised cluttered rooms.
+planner. 183 tests cover geometry, gap analysis, the yaw integration and bias
+handling, turning to a measured heading, named scenarios (doorways, slots too
+narrow, dead ends, corridors too tight to turn in, sealed boxes, picking the
+roomier side, bounded retreat, returning to course) and 24 randomised
+cluttered rooms. The room runs are driven both with the heading measured and
+without, because the rover has to work either way.
 
 ```bash
 cd ~/zane_v1/src/rover_obstacle_avoidance && python3 -m pytest test/ -q
@@ -107,6 +134,57 @@ cd ~/zane_v1/src/rover_obstacle_avoidance && python3 -m pytest test/ -q
 This proves the reasoning is self-consistent and does not drive the body
 through a wall. It proves nothing about wheel slip, ESC deadband, scan latency
 or the LiDAR's real noise — only a floor test settles those.
+
+## Wiring
+
+Raspberry Pi 5, 40-pin header. Pin 1 is the corner nearest the SD card, odd
+numbers down the inner row.
+
+| Signal | Goes to | Header pin | GPIO |
+|---|---|---|---|
+| **GY-521 VCC** | 3V3 | **1** | — |
+| **GY-521 GND** | GND | **6** | — |
+| **GY-521 SDA** | I2C1 SDA | **3** | GPIO 2 |
+| **GY-521 SCL** | I2C1 SCL | **5** | GPIO 3 |
+| **GY-521 AD0** | GND | **9** | — |
+| GY-521 INT, XDA, XCL | not connected | — | — |
+| ESC right, signal | PWM | 32 | GPIO 12 |
+| ESC left, signal | PWM | 33 | GPIO 13 |
+| ESC grounds | GND | 34 (or any GND) | — |
+
+Three things about that table are deliberate, and each of them is a way to
+destroy something or lose a day:
+
+* **VCC on 3V3 (pin 1), not 5V.** The MPU6050 die runs at 3.3 V. Most GY-521
+  boards carry a regulator and will accept 5 V, but on many of the clones the
+  SDA/SCL pull-up resistors go straight to VCC — and 5 V on the Pi's 3.3 V-only
+  I2C pins is how a GPIO gets damaged. 3V3 is correct on every version of the
+  board, so there is no reason to take the risk.
+* **AD0 to GND (pin 9)** selects address 0x68. Tie it to 3V3 for 0x69 instead,
+  and set `i2c_address: 105` in the config, if something else already answers
+  at 0x68.
+* **The ESCs keep their own power.** Only the signal wire and a common ground
+  go to the Pi. The Pi does not feed the motors, and the 5 A buck stays where
+  it is.
+
+Mount the board **flat and screwed down**, not resting on its own wires. A
+gyro reads what it is bolted to; a board that can rock reports turns that did
+not happen.
+
+Enable the bus once, then reboot:
+
+```bash
+sudo raspi-config nonint do_i2c 0 && sudo sed -i 's/^dtparam=i2c_arm=on.*/dtparam=i2c_arm=on,i2c_arm_baudrate=400000/' /boot/firmware/config.txt && sudo reboot
+```
+
+400 kHz rather than the default 100 kHz: at 100 kHz a 14-byte burst takes
+about 1.5 ms, which is a sixth of the read loop spent waiting on the bus.
+
+Then confirm the chip answers — `68` must appear in the grid:
+
+```bash
+sudo apt install -y i2c-tools python3-smbus2 && i2cdetect -y 1
+```
 
 ## Run
 
@@ -127,9 +205,40 @@ It prints the room as the planner sees it and reports the offset that puts
 that object at the front. It must agree with `laser_yaw_offset_deg` in
 `config/rover_params.yaml` (currently 180).
 
-**2. Put the rover on the floor**, in a clear space, not on a bench. LiDAR
+**2. Verify which way the IMU thinks left is.** Same class of error as the
+LiDAR offset, and just as invisible downstream: if the sign is wrong, every
+turn runs away from the heading it wants, the error grows, and the rover
+turns harder until the turn times out.
+
+```bash
+python3 ~/zane_v1/tools/verify_imu.py
+```
+
+Turn the rover **left** by hand. The number must go **up**. Turn it a known
+90° and it should read about +90. If left makes it go down, set
+`invert_yaw: true` under `rover_imu:` in `config/rover_params.yaml`.
+
+Then check it does not wander while sitting still:
+
+```bash
+python3 ~/zane_v1/tools/verify_imu.py --drift 60
+```
+
+Under a degree a minute is fine — a turn takes seconds, so that is
+irrelevant over one. Much more than that and the bias was measured while
+something was moving, or the board is not properly fixed down.
+
+**3. Put the rover on the floor**, in a clear space, not on a bench. LiDAR
 cannot see a table edge or a stair nosing: to a planar scanner a drop is
 simply open floor.
+
+Keep it still for the first few seconds after launch: the IMU node measures
+the gyro's zero at startup and will say so, loudly, in the log. Nudging the
+rover during that measurement poisons every turn afterwards. If it happens:
+
+```bash
+ros2 topic pub --once /imu/recalibrate std_msgs/Bool "{data: true}"
+```
 
 ### Teleop (default)
 
@@ -153,6 +262,22 @@ ros2 topic echo /nav_status
 
 ```bash
 ros2 launch rover_obstacle_avoidance rover_navigation.launch.py mode:=autonomous shadow_mode:=false enable_motor_output:=true
+```
+
+The IMU node comes up with everything else. To run without it — board not
+wired yet, or to compare against the old behaviour:
+
+```bash
+ros2 launch rover_obstacle_avoidance rover_navigation.launch.py mode:=autonomous shadow_mode:=false enable_motor_output:=true use_imu:=false
+```
+
+And to refuse to move unless the heading is being measured, pass
+`require_imu:=true`.
+
+Watch the heading on its own:
+
+```bash
+ros2 topic echo /imu/status
 ```
 
 `mode:=teleop` and `mode:=autonomous` are mutually exclusive by design. Both
@@ -205,6 +330,7 @@ Measured on the Pi 5 against recorded scans of ~580 points: 15 ms mean and
 | Tool | Purpose |
 |---|---|
 | `tools/verify_laser_offset.py` | Check/deduce the LiDAR's forward direction |
+| `tools/verify_imu.py` | Check the gyro's sign, zero and drift |
 | `tools/capture_scan.py` | Record scans to JSON for offline work |
 | `tools/scan_density.py` | Report valid beams per scan |
 | `tools/try_modes.sh` | Compare every LiDAR scan mode |
@@ -220,7 +346,14 @@ touching first:
 * `forward_speed` (0.12 m/s) — deliberately slow for early runs.
 * `stop_distance` (0.45 m) / `clear_distance` (0.90 m) — when it halts and
   when it resumes. They differ on purpose; a single threshold makes the rover
-  stutter.
+  stutter. Raising these to 0.60/1.10 looked better in simulation and was
+  worse on the floor; they were put back. Where the two disagree, the floor
+  wins.
+* `turn_tolerance` (0.05 rad) — how close to the chosen heading counts as
+  arrived. Tightening it below about 0.04 starts to fight the one-cycle lag
+  between commanding a rate and measuring the result.
+* `turn_min_angle` (0.20 rad) — below this the rover lets an arc absorb the
+  correction rather than stopping to turn.
 * `margin` (0.06 m) — safety skin on every side of the body.
 * `gap_clearance` (0.08 m) — slack demanded either side when threading a gap,
   so it needs 0.66 m of aperture.
@@ -233,8 +366,14 @@ Re-run the tests after tuning: the suite exercises whatever is in this file.
   kerbs. Never start the rover on a raised surface.
 * **Obstacles below or above the scan plane are invisible** — a low cable, a
   cat, an overhanging shelf.
-* **Heading restoration is dead-reckoned from commanded velocity**, with no
-  encoders, so it drifts. It is only ever used as a preference, never as a
-  position estimate.
+* **Position is still dead-reckoned from commanded velocity**, with no
+  encoders. The *heading* is now measured, but how far the rover has travelled
+  is not, so its idea of where it is remains a rough estimate used only for
+  "has it moved at all lately".
+* **The heading is gyro-only, so it drifts.** There is no magnetometer and no
+  absolute reference. The bias is measured at startup and re-measured whenever
+  the rover is provably still, which holds it to well under a degree a minute
+  -- irrelevant across a turn that takes seconds, and worth knowing about
+  across a long run.
 * **The planner has no goal.** It drives forward, avoids what it meets, and
   eases back onto its original line. It is not navigating to anywhere.

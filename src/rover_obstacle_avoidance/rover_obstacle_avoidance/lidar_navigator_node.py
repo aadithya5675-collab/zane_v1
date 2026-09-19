@@ -3,6 +3,7 @@
 
 Data flow:
   sllidar_node  -->  /scan        (LaserScan) --> this node
+  rover_imu     -->  /imu/yaw     (Float32)   --> this node
   this node     -->  /cmd_vel_safe (Twist)    --> rover_motor_driver
   this node     -->  /rover_cmd    (String)   --> dashboards (compatibility)
   this node     -->  /nav_status   (String)   --> whatever wants to watch it
@@ -17,6 +18,14 @@ Two defaults are deliberately inconvenient. ``shadow_mode`` starts true, so a
 fresh launch plans and publishes zero until somebody decides otherwise; and
 the scan watchdog stops the rover when /scan goes quiet, because a planner
 steering on a stale scan is worse than one that is not steering at all.
+
+The IMU is optional and stays that way. With /imu/yaw arriving the planner
+turns to measured headings; without it, or if the topic goes stale mid-run,
+the planner falls back to dead reckoning exactly as it did before there was
+an IMU. A rover that refuses to move because one sensor is unplugged is not
+safer than one that moves more carefully, and the LiDAR remains the authority
+on what is in the way either way. Set ``require_imu`` if a run is only worth
+doing with the heading measured.
 """
 import math
 
@@ -28,7 +37,7 @@ from rover_obstacle_avoidance.local_planner import (LocalPlanner,
                                                     PlannerConfig)
 from rover_obstacle_avoidance.scan_geometry import prepare_scan
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Float32, String
 
 #: Every PlannerConfig setting, exposed as a ROS parameter with the planner's
 #: own default. Derived rather than written out, because listing them by hand
@@ -70,6 +79,14 @@ class LidarNavigatorNode(Node):
         # turning?" without guessing -- the choice is only as good as the
         # options, and the rejections say what the options were.
         self.declare_parameter('log_evaluations', False)
+        # A heading older than this is not a heading. It is deliberately
+        # tighter than the scan watchdog: the IMU publishes at 100 Hz, so
+        # half a second of silence is fifty missed samples, and a turn driven
+        # against a stale heading overshoots for as long as it is believed.
+        self.declare_parameter('imu_timeout', 0.5)
+        # Refuse to drive at all without a measured heading. Off by default:
+        # the planner degrades to dead reckoning rather than failing.
+        self.declare_parameter('require_imu', False)
 
         self.planner = LocalPlanner(self._planner_config())
         self.shadow_mode = bool(self.get_parameter('shadow_mode').value)
@@ -78,14 +95,21 @@ class LidarNavigatorNode(Node):
         self.scan_timeout = float(self.get_parameter('scan_timeout').value)
         self.stop_on_hand = bool(self.get_parameter('stop_on_hand').value)
         self.log_evaluations = bool(self.get_parameter('log_evaluations').value)
+        self.imu_timeout = float(self.get_parameter('imu_timeout').value)
+        self.require_imu = bool(self.get_parameter('require_imu').value)
 
         self.hand_detected = False
         self.enabled = True
         self.last_scan_time = None
         self.last_decision = None
+        self.last_yaw = None
+        self.last_yaw_time = None
+        self._imu_seen = False
         self._last_log = self.get_clock().now()
 
         self.create_subscription(LaserScan, '/scan', self._scan_cb,
+                                 qos_profile_sensor_data)
+        self.create_subscription(Float32, '/imu/yaw', self._yaw_cb,
                                  qos_profile_sensor_data)
         self.create_subscription(Bool, '/hand_detected', self._hand_cb, 10)
         self.create_subscription(Bool, '/nav_enable', self._enable_cb, 10)
@@ -107,6 +131,9 @@ class LidarNavigatorNode(Node):
             f'turning circle {footprint.rotation_radius * 2:.2f}m, '
             f'needs a {self.planner.required_gap_width:.2f}m opening. '
             f'Laser yaw offset {math.degrees(self.yaw_offset):.0f}deg.')
+        self.get_logger().info(
+            'Waiting for /imu/yaw. Until it arrives, turns are dead-reckoned '
+            f'from the commanded rate. require_imu={self.require_imu}.')
         if self.shadow_mode:
             self.get_logger().warn(
                 'SHADOW MODE: planning normally but publishing zero. '
@@ -126,6 +153,28 @@ class LidarNavigatorNode(Node):
     def _hand_cb(self, msg):
         """Cache hand detection; the camera pairing builds on this."""
         self.hand_detected = bool(msg.data)
+
+    def _yaw_cb(self, msg):
+        """Cache the measured heading and when it arrived."""
+        self.last_yaw = float(msg.data)
+        self.last_yaw_time = self.get_clock().now()
+        if not self._imu_seen:
+            self._imu_seen = True
+            self.get_logger().info(
+                'IMU heading received: turns will be measured, not guessed.')
+
+    def _fresh_yaw(self):
+        """Return the heading if it can still be trusted, else None."""
+        if self.last_yaw_time is None:
+            return None
+        age = (self.get_clock().now() - self.last_yaw_time).nanoseconds / 1e9
+        if age > self.imu_timeout:
+            self.get_logger().error(
+                f'no IMU heading for {age:.2f}s: falling back to dead '
+                f'reckoning, turns will be approximate',
+                throttle_duration_sec=5.0)
+            return None
+        return self.last_yaw
 
     def _enable_cb(self, msg):
         """Allow anything to pause the rover without killing the node."""
@@ -161,9 +210,12 @@ class LidarNavigatorNode(Node):
         # Anything that will swallow the command has to be known before
         # planning, so the planner is told whether its decision will actually
         # reach the wheels rather than assuming it did.
-        suppressed = (self.shadow_mode or not self.enabled
+        yaw = self._fresh_yaw()
+        blocked_by_imu = self.require_imu and yaw is None
+        suppressed = (self.shadow_mode or not self.enabled or blocked_by_imu
                       or (self.hand_detected and self.stop_on_hand))
-        decision = self.planner.plan(points, dt=dt, executed=not suppressed)
+        decision = self.planner.plan(points, dt=dt, executed=not suppressed,
+                                     yaw=yaw)
         self.last_decision = decision
         # evaluations are only attached when the planner actually re-planned,
         # so this stays quiet while a manoeuvre is being held.
@@ -172,6 +224,10 @@ class LidarNavigatorNode(Node):
 
         if self.hand_detected and self.stop_on_hand:
             self._publish(0.0, 0.0, decision, 'HAND DETECTED: holding still')
+            return
+        if blocked_by_imu:
+            self._publish(0.0, 0.0, decision,
+                          'require_imu is set and no fresh heading: holding')
             return
         if not self.enabled:
             self._publish(0.0, 0.0, decision, 'paused by /nav_enable')
@@ -247,11 +303,15 @@ class LidarNavigatorNode(Node):
         gap = decision.gap
         gap_text = ('none' if gap is None else
                     f'{gap.width:.2f}m@{math.degrees(gap.centre_angle):+.0f}deg')
+        turn_text = ('-' if decision.turn_remaining is None else
+                     f'{math.degrees(decision.turn_remaining):+.0f}deg')
         self._status_pub.publish(String(
             data=(f'state={decision.state} action={decision.action} '
                   f'v={decision.linear:.3f} w={decision.angular:.3f} '
                   f'front={decision.front_distance:.2f} gap={gap_text} '
                   f'heading_off={math.degrees(self.planner.heading_offset):+.0f}deg '
+                  f'imu={"yes" if self.planner.has_imu else "no"} '
+                  f'turn_left={turn_text} '
                   f'shadow={self.shadow_mode} hand={self.hand_detected} '
                   f'reason={decision.reason}')))
 

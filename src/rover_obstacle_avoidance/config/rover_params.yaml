@@ -208,8 +208,8 @@ lidar_navigator:
     # cruising once it is longer than clear_distance. The two differ on
     # purpose: a single threshold makes the rover stutter on and off at
     # exactly the distance it decided to stop at.
-    stop_distance: 0.60
-    clear_distance: 1.10
+    stop_distance: 0.45
+    clear_distance: 0.90
 
     # How far ahead each candidate manoeuvre is swept, and how finely. At
     # 0.12 m/s a 3 s horizon looks 36 cm ahead; shortening it below
@@ -274,8 +274,8 @@ lidar_navigator:
     #                        taken, so returning to course can never undo an
     #                        escape from a dead end
     realign_threshold: 0.17
-    realign_room_ratio: 0.8
-    realign_settle: 1.5
+    realign_room_ratio: 0.6
+    realign_settle: 0.0
 
     # How openings are ranked. reach -- how far the body could actually travel
     # along an opening's bearing -- dominates, because an opening that leads
@@ -288,6 +288,29 @@ lidar_navigator:
     gap_width_weight: 0.4
     gap_heading_weight: 0.9
     gap_forward_arc: 1.92        # rad, about 110 degrees
+
+    # Turning to a measured heading, using the IMU.
+    #
+    # The LiDAR says which way is open; the gyro says how far round the body
+    # has actually come. Before the IMU was fitted the planner could only
+    # command a turn rate for a commit window and hope, so "point 47 degrees
+    # left" was not a thing it could ask for -- it turned for a while, looked,
+    # and turned again, which is the hunting the operator saw on the floor.
+    #
+    #   use_imu_turns   - set false to go back to timed, open-loop turns
+    #   turn_tolerance  - how close counts as arrived (rad)
+    #   turn_min_angle  - below this, let an arc absorb it instead of stopping
+    #   turn_gain       - rad/s of turn per rad still to go
+    #   turn_min_speed  - floor, so it cannot stall inside the ESC deadband
+    #   turn_timeout    - give up and re-plan; a wheel is slipping
+    #   turn_cooldown   - how long before the same turn may be tried again
+    use_imu_turns: true
+    turn_tolerance: 0.05
+    turn_min_angle: 0.20
+    turn_gain: 1.6
+    turn_min_speed: 0.22
+    turn_timeout: 10.0
+    turn_cooldown: 3.0
 
     # Radius in metres of each candidate arc, tightest first.
     arc_radii: [0.35, 0.5, 0.8, 1.5]
@@ -313,3 +336,58 @@ lidar_navigator:
 
     status_period: 0.5
     log_period: 1.0
+
+# ---------------------------------------------------------------------------
+# Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).
+#
+# Wiring, Raspberry Pi 5 40-pin header:
+#   VCC -> pin 1  (3V3)     SDA -> pin 3  (GPIO 2)
+#   GND -> pin 6  (GND)     SCL -> pin 5  (GPIO 3)
+#   AD0 -> GND (address 0x68; tie high for 0x69 if 0x68 is taken)
+#   INT  not connected
+#
+# 3V3 rather than 5V on purpose. The MPU6050 die runs at 3.3 V, and on many
+# GY-521 clones the SDA/SCL pull-ups go straight to VCC -- on 5 V that puts
+# 5 V on the Pi's 3.3 V-only I2C pins.
+#
+# The gyro range and filter match the settings already proven on this rover's
+# Arduino code. 500 deg/s covers a 0.6 rad/s pivot (34 deg/s) many times over
+# while keeping resolution, and the 21 Hz low-pass keeps motor vibration out
+# of the integral.
+# ---------------------------------------------------------------------------
+rover_imu:
+  ros__parameters:
+    i2c_bus: 1
+    i2c_address: 104        # 0x68, the GY-521 default with AD0 low
+    gyro_range: 500
+    accel_range: 8
+    bandwidth: 21
+    sample_rate: 200
+    read_rate: 100.0
+
+    # Set true only if the board is mounted upside down. VERIFY WITH
+    # tools/verify_imu.py BEFORE THE FIRST DRIVE: turning the rover left by
+    # hand must make the reported yaw go up. A sign error here makes every
+    # correction a turn the wrong way, and the rover will chase its own
+    # heading until the turn times out.
+    invert_yaw: false
+
+    # The gyro's zero, measured at startup with the rover held still. An
+    # uncalibrated MPU6050 reads one to three degrees a second with nothing
+    # moving, which is twenty degrees of invented turn in the time it takes
+    # to plan a way past a chair. 500 samples is about 2.5 s.
+    calibration_samples: 500
+
+    # Re-measuring that zero during the run, whenever the rover is provably
+    # still -- which is most of the time it spends stopped in front of
+    # something. still_rate (rad/s) and still_gravity (m/s^2 from 1 g) are how
+    # "not moving" is recognised, still_time how long that must hold, and
+    # bias_gain how hard the estimate is pulled. Deliberately gentle: a large
+    # gain during a slow deliberate turn would teach it that turning is
+    # standing still.
+    still_rate: 0.02
+    still_gravity: 0.6
+    still_time: 0.75
+    bias_gain: 0.05
+
+    status_period: 2.0
