@@ -7,3 +7,6 @@ __pycache__/
 /build/
 /install/
 /log/
+
+# generated sand textures (tens of MB, rebuilt on demand)
+sim/assets/textures/
