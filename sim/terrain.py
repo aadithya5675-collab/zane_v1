@@ -27,6 +27,7 @@ import math
 import numpy as np
 
 from arena import LENGTH, WIDTH
+from msand import MSAND
 
 RES = 1.0 / 64.0
 NCOL = int(round(LENGTH / RES)) + 1          # 577, along x
@@ -38,9 +39,9 @@ CELL_AREA = RES * RES
 Z_FLOOR = -0.30
 Z_TOP = 0.50
 
-#: Loose dry sand. 34 deg is typical of dry silica sand poured into a heap.
-REPOSE_DEG = 34.0
-BULK_DENSITY = 1600.0                        # kg/m^3, loose
+#: The arena's sand is M-sand (msand.py): angular grains stand at 38 deg.
+REPOSE_DEG = MSAND.repose_deg
+BULK_DENSITY = MSAND.bulk_density            # kg/m^3, loose
 
 
 def _smooth_noise(rng, shape, cells, octaves=1, persistence=0.5):
@@ -156,14 +157,14 @@ class SandTerrain:
     @staticmethod
     def index(x, y):
         """Nearest (row, col) to arena point (x, y), clipped to the grid."""
-        j = int(np.clip(round(x / RES), 0, NCOL - 1))
-        i = int(np.clip(round(y / RES), 0, NROW - 1))
+        j = min(max(int(round(x / RES)), 0), NCOL - 1)
+        i = min(max(int(round(y / RES)), 0), NROW - 1)
         return i, j
 
     def height_at(self, x, y):
         """Bilinear sand height at (x, y)."""
-        fx = float(np.clip(x / RES, 0, NCOL - 1.001))
-        fy = float(np.clip(y / RES, 0, NROW - 1.001))
+        fx = min(max(x / RES, 0.0), NCOL - 1.001)
+        fy = min(max(y / RES, 0.0), NROW - 1.001)
         j, i = int(fx), int(fy)
         tx, ty = fx - j, fy - i
         h = self.h
@@ -184,10 +185,10 @@ class SandTerrain:
 
     def window(self, x0, x1, y0, y1, pad=0):
         """Row and column slices covering an arena rectangle (+pad cells)."""
-        j0 = int(np.clip(math.floor(x0 / RES) - pad, 0, NCOL - 1))
-        j1 = int(np.clip(math.ceil(x1 / RES) + pad + 1, 1, NCOL))
-        i0 = int(np.clip(math.floor(y0 / RES) - pad, 0, NROW - 1))
-        i1 = int(np.clip(math.ceil(y1 / RES) + pad + 1, 1, NROW))
+        j0 = min(max(math.floor(x0 / RES) - pad, 0), NCOL - 1)
+        j1 = min(max(math.ceil(x1 / RES) + pad + 1, 1), NCOL)
+        i0 = min(max(math.floor(y0 / RES) - pad, 0), NROW - 1)
+        i1 = min(max(math.ceil(y1 / RES) + pad + 1, 1), NROW)
         return slice(i0, i1), slice(j0, j1)
 
     def volume_above_laid(self, zone):
@@ -252,6 +253,28 @@ class SandTerrain:
         self.h[rows, cols] += add
         self.deposited += float(add.sum() * CELL_AREA)
         self._touch(rows, cols)
+
+    def deposit_many(self, xs, ys, volume):
+        """Add ``volume`` m^3 at each of the points (xs, ys), splatted
+        bilinearly onto the four surrounding cells; the next relax spreads
+        it to the angle of repose. Returns the window touched, or None."""
+        xs = np.clip(np.asarray(xs, float), 0.0, LENGTH)
+        ys = np.clip(np.asarray(ys, float), 0.0, WIDTH)
+        if xs.size == 0 or volume <= 0.0:
+            return None
+        fx = np.clip(xs / RES, 0, NCOL - 1.001)
+        fy = np.clip(ys / RES, 0, NROW - 1.001)
+        j, i = fx.astype(int), fy.astype(int)
+        tx, ty = fx - j, fy - i
+        dh = volume / CELL_AREA
+        for di, dj, w in ((0, 0, (1 - tx) * (1 - ty)), (0, 1, tx * (1 - ty)),
+                          (1, 0, (1 - tx) * ty), (1, 1, tx * ty)):
+            np.add.at(self.h, (i + di, j + dj), w * dh)
+        np.clip(self.h, Z_FLOOR + 1e-3, Z_TOP - 1e-3, out=self.h)
+        self.deposited += volume * xs.size
+        window = self.window(xs.min(), xs.max(), ys.min(), ys.max(), pad=2)
+        self._touch(*window)
+        return window
 
     def compact(self, rows, cols, floor, limit=0.012):
         """Press ruts: lower cells toward ``floor`` by at most ``limit`` in

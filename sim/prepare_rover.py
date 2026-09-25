@@ -8,7 +8,8 @@ than one welded triangle soup.
 What comes out, in sim/assets/rover_v2/:
 
   chassis_*.stl   everything bolted to the deck, one mesh per material
-  wheel_<n>.stl   tyre + rim + adaptor, centred on its own axle (fl fr rl rr)
+  wheel_<n>.stl   the tyre, centred on its own axle (fl fr rl rr)
+  hub_<n>.stl     its rim and 6 mm coupling, same frame
   bucket.stl      the scoop, in a frame whose origin is the servo shaft
   plate_<s>.stl   the bucket's two end plates as convex prisms (collision)
   rover.json      every number measured off the model
@@ -214,7 +215,10 @@ def main():
     for w in g['wheel'].values():
         centre = to_body([w['tire'].bounds.mean(axis=0)], ground_z)[0]
         name = ('f' if centre[0] > 0 else 'r') + ('l' if centre[1] > 0 else 'r')
-        export(list(w.values()), f'wheel_{name}.stl', origin=centre)
+        # tyre and hub apart, so each can be drawn in its own material (the
+        # wheel is Robocraze's 125 mm black tyre on a blue rim)
+        export([w['tire']], f'wheel_{name}.stl', origin=centre)
+        export([p for k, p in w.items() if k != 'tire'], f'hub_{name}.stl', origin=centre)
         wheels[name] = [float(c) for c in centre]
     radius = float(np.mean([t.extents[1] / 2 for t in tyres]))
     width = float(np.mean([t.extents[0] for t in tyres]))
