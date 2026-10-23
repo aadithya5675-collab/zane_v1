@@ -80,23 +80,25 @@ def _clear_grid(keys, start, count):
         count[keys[k]] = 0
 
 
-@nb.njit(cache=True)
-def _pairs(pos, idx, radius, start, count):
-    """Every pair of live particles closer than 2.2 radius."""
+@nb.njit(cache=True, parallel=True)
+def _neighbour_lists(pos, idx, radius, start, count):
+    """Each live particle's neighbours closer than 2.2 radius, as CSR over
+    positions in ``idx`` (first[k]..first[k + 1] index ``nbr``, which holds
+    particle ids). Two parallel passes over the spatial hash -- count, then
+    fill -- so each particle writes only its own run: no pair list, no races.
+    (The serial pair search this replaces was two thirds of a step.)"""
     cell = 2.0 * radius
     mask = start.shape[0] - 1
     order, keys = _build_grid(pos, idx, cell, start, count)
     n = idx.shape[0]
     reach2 = (2.2 * radius) ** 2
-    cap = n * 16 + 16
-    pa = np.empty(cap, np.int64)
-    pb = np.empty(cap, np.int64)
-    m = 0
-    for k in range(n):
+    first = np.zeros(n + 1, np.int64)
+    for k in nb.prange(n):
         i = idx[k]
         cx = int(math.floor(pos[i, 0] / cell))
         cy = int(math.floor(pos[i, 1] / cell))
         cz = int(math.floor(pos[i, 2] / cell))
+        m = 0
         for dx in range(-1, 2):
             for dy in range(-1, 2):
                 for dz in range(-1, 2):
@@ -106,38 +108,42 @@ def _pairs(pos, idx, radius, start, count):
                         continue
                     for q in range(s, s + count[key]):
                         j = idx[order[q]]
-                        if j <= i:
+                        if j == i:
                             continue
                         d0 = pos[j, 0] - pos[i, 0]
                         d1 = pos[j, 1] - pos[i, 1]
                         d2 = pos[j, 2] - pos[i, 2]
-                        if d0 * d0 + d1 * d1 + d2 * d2 < reach2 and m < cap:
-                            pa[m] = i
-                            pb[m] = j
+                        if d0 * d0 + d1 * d1 + d2 * d2 < reach2:
                             m += 1
+        first[k + 1] = m
+    for k in range(n):
+        first[k + 1] += first[k]
+    nbr = np.empty(first[n], np.int64)
+    for k in nb.prange(n):
+        i = idx[k]
+        cx = int(math.floor(pos[i, 0] / cell))
+        cy = int(math.floor(pos[i, 1] / cell))
+        cz = int(math.floor(pos[i, 2] / cell))
+        at = first[k]
+        for dx in range(-1, 2):
+            for dy in range(-1, 2):
+                for dz in range(-1, 2):
+                    key = _hash(cx + dx, cy + dy, cz + dz, mask)
+                    s = start[key]
+                    if s < 0:
+                        continue
+                    for q in range(s, s + count[key]):
+                        j = idx[order[q]]
+                        if j == i:
+                            continue
+                        d0 = pos[j, 0] - pos[i, 0]
+                        d1 = pos[j, 1] - pos[i, 1]
+                        d2 = pos[j, 2] - pos[i, 2]
+                        if d0 * d0 + d1 * d1 + d2 * d2 < reach2:
+                            nbr[at] = j
+                            at += 1
     _clear_grid(keys, start, count)
-    return pa[:m], pb[:m]
-
-
-@nb.njit(cache=True)
-def _neighbours(pa, pb, n_total):
-    """Per-particle neighbour lists (CSR) from a pair list, both directions,
-    so each particle can gather its own corrections without races."""
-    deg = np.zeros(n_total + 1, np.int64)
-    for q in range(pa.shape[0]):
-        deg[pa[q] + 1] += 1
-        deg[pb[q] + 1] += 1
-    for i in range(n_total):
-        deg[i + 1] += deg[i]
-    nbr = np.empty(2 * pa.shape[0], np.int64)
-    fill = deg[:-1].copy()
-    for q in range(pa.shape[0]):
-        i, j = pa[q], pb[q]
-        nbr[fill[i]] = j
-        fill[i] += 1
-        nbr[fill[j]] = i
-        fill[j] += 1
-    return deg, nbr
+    return first, nbr
 
 
 @nb.njit(cache=True, inline='always')
@@ -186,9 +192,7 @@ def _step(pos, vel, prev, idx, dt, radius, iters, gravity,
             prev[i, a] = pos[i, a]
             pos[i, a] += vel[i, a] * dt
         contact[i] = 0
-    pa, pb = _pairs(pos, idx, r, start, count)
-    npairs = pa.shape[0]
-    first, nbr = _neighbours(pa, pb, pos.shape[0])
+    first, nbr = _neighbour_lists(pos, idx, r, start, count)
     r_in, r_out, a_lo, a_span = shell[0], shell[1], shell[2], shell[3]
     y_lo, y_hi, half_t = shell[4], shell[5], shell[6]
     r_mid = 0.5 * (r_in + r_out)
@@ -207,7 +211,7 @@ def _step(pos, vel, prev, idx, dt, radius, iters, gravity,
             dy_ = 0.0
             dz_ = 0.0
             c = 0.0
-            for q in range(first[i], first[i + 1]):
+            for q in range(first[k], first[k + 1]):
                 j = nbr[q]
                 d0 = pos[i, 0] - pos[j, 0]
                 d1 = pos[i, 1] - pos[j, 1]
@@ -339,7 +343,7 @@ def _step(pos, vel, prev, idx, dt, radius, iters, gravity,
         i = idx[k]
         for a in range(3):
             vel[i, a] = (pos[i, a] - prev[i, a]) / dt
-    return npairs
+    return nbr.shape[0] // 2          # pairs in contact range
 
 
 @nb.njit(cache=True)
@@ -530,6 +534,24 @@ class Sand:
         self.pos[k] = world[order[:m]]
         self.prev[k] = self.pos[k]
         self.vel[k] = velocity
+        self.active[k] = True
+        self.still[k] = 0.0
+        self.contact[k] = 0
+        return m
+
+    def emit(self, points, velocities):
+        """Create particles at ``points`` moving at ``velocities`` -- sand
+        thrown clear of the bed. Returns how many were made (fewer if the
+        pool is short)."""
+        points = np.asarray(points, float).reshape(-1, 3)
+        idle = np.flatnonzero(~self.active)
+        m = min(len(points), len(idle))
+        if m == 0:
+            return 0
+        k = idle[:m]
+        self.pos[k] = points[:m]
+        self.prev[k] = points[:m]
+        self.vel[k] = np.asarray(velocities, float).reshape(-1, 3)[:m]
         self.active[k] = True
         self.still[k] = 0.0
         self.contact[k] = 0

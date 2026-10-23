@@ -32,7 +32,7 @@ python sim/view3d.py --seed 1234                         # a particular arena ag
 python sim/view3d.py --lite                              # Raspberry Pi 5 (4 GB) settings
 python sim/view3d.py --cells 3                           # a 3S drive pack instead of 6S
 python sim/view3d.py --snapshot out.png                  # render views, no window
-python -m pytest sim/test_arena3d.py -q                  # 17 checks, ~40 s
+python -m pytest sim/test_arena3d.py sim/test_driver.py -q   # 24 checks, ~1.5 min
 ```
 
 Keys in the viewer work the ESC like a transmitter: Up/Down throttle (2 % of
@@ -42,16 +42,22 @@ shows speed, slip and sinkage, the PWM duty, battery volts/amps/Wh, motor
 currents, servo torque as a share of its 60 kg-cm, and the payload against
 the 1 kg target.
 
+**Photoreal view:** `python sim/view_unreal.py` runs the same physics and
+has Unreal Engine 5.8 draw it (Lumen, sky and sun, the rover's webcam view,
+same keys). Build the Unreal side once with `python sim/unreal/build.py`;
+see [unreal/README.md](unreal/README.md).
+
 ### What is modelled
 
 | | |
 |---|---|
 | **Forward** | the bucket end; the webcam sits over the bucket on a short mast facing the same way (the CAD has no camera part; move it in `rover_xml`) |
-| **Sand** | M-sand (`msand.py`): crushed granite, 1550 kg/m³ loose, repose 38°, φ 40°, c 0.7 kPa, grey-beige. Typical published values — each is a parameter with the bench test that would replace it |
+| **Sand** | M-sand as IS 383 defines it (`msand.py`): a fine aggregate crushed from granite (default) or basalt (`--rock basalt`), every grain under 4.75 mm, graded to Zone II -- a typical crushed-sand curve, FM 2.67, D50 0.65 mm, 8 % fines. Granite: 1550 kg/m³ loose, repose 38°, φ 40°, c 0.7 kPa, salt-and-pepper grey-beige from its minerals; basalt: 1680 kg/m³, dark grey. Typical published values -- each is a parameter with the bench test that would replace it |
 | **Bed** | a 15.6 mm deformable heightfield (`terrain.py`) that the bucket cuts, low chassis parts plough, tyres rut, and that avalanches to its angle of repose |
-| **Loose sand** | 8 mm particles (11 mm on `--lite`) in a numba position-based solver (`granular.py`), up to 2600 of them, two-way coupled to the bucket: they ride in it and pour out of it, and the servo carries their real weight (the force on the bucket matches the load's weight to 1 %). Landed particles merge back into the heightfield; volume is conserved exactly (a test checks it) |
-| **Wheels** | terramechanics per tyre, from its load and slip: Bekker sinkage and compaction drag, Mohr-Coulomb shear with Janosi-Hanamoto slip. The tyre sits in the sand as deep as it sinks and leaves a rut that deep |
-| **Digging** | the cut resists the bucket with the Reece/McKyes force for M-sand at the depth and width being cut; sand enters the drum only through its mouth, anything else is shoved aside |
+| **Loose sand** | 8 mm parcels (11 mm on `--lite`) -- each stands for ~1800 real grains, since simulating every grain would take millions -- in a numba position-based solver (`granular.py`), up to 2600 of them, two-way coupled to the bucket: they ride in it and pour out of it, and the servo carries their real weight (the force on the bucket matches the load's weight to 1 %). Landed particles merge back into the heightfield; volume is conserved exactly (a test checks it) |
+| **Wheels** | the CAD tyre (131 mm, lugged) and rim, tessellated from the STEP's exact surfaces at 0.12 mm (33k faces a tyre, no decimation: decimating the STEP's patchwork tears the tread). Terramechanics per tyre, from its load and slip: Bekker sinkage and compaction drag, Mohr-Coulomb shear with Janosi-Hanamoto slip. The tyre sits in the sand as deep as it sinks and leaves a rut that deep. It stands on the bed averaged over its contact patch (`terrain.PATCH_SIGMA`, 2.3 cm): loose furrows give way under a tyre, where a rigid grid held it like a rail (a pivot stalled at 0.2 deg/s; now ~59 deg/s) |
+| **Roost** | a tyre turning faster than it travels throws sand off its lugs -- 5 % of the layer it shears, carved from under its trailing edge -- so a spinning tyre sprays sand back and digs itself in; the sand lands and rejoins the bed (volume conserved) |
+| **Digging** | the cut resists the bucket with the Reece/McKyes force for M-sand at the depth and width being cut; sand enters the drum only through its mouth, with the lip in the sand; anything else is shoved aside |
 | **Drive** | electrical (`powertrain.py`): PWM duty → ESC (1.5 ms neutral, 2.0 ms full, drag brake) → OG555 12 V 500 RPM gearmotor with back-EMF → wheel torque. 125 mm wheels, black tyre, blue hub |
 | **Battery** | 3500 mAh LiPo, 6S assumed, with voltage sag and a watt-hour meter (the berm score divides by Wh) plus 10 W for the Pi 5, LiDAR and camera |
 | **Servo** | 60 kg-cm, 270° travel centred on the CAD pose, its own position loop limited by its motor's torque-speed line |
@@ -64,6 +70,7 @@ the 1 kg target.
 | Servo | holding 1 kg curled uses ~1 % of its torque; curling the lip up *through* the heap saturates it (5.88 N m) — back out a few cm first |
 | Wheels in loose M-sand | ~11–16 mm sinkage, rolling resistance ≈ 0.23 of weight, 15–60 % slip; driving into a heap at 10 % throttle the rover stalls once the cut is ~4 cm deep |
 | Duty → speed on 6S | 7.72 % does not move the rover, 7.84 % ≈ 0.11 m/s, 8.08 % ≈ 0.66 m/s. The 500 RPM motors and 125 mm wheels make 3.3 m/s at 12 V unloaded; on 6S the calibrated band 7.8–8.2 % is up to ~2 m/s unloaded, and full duty would put 25 V on 12 V motors |
+| Ground clearance | the bucket's drum and side plates clear hard ground by only **~1.2 cm, at any curl** (they are round about the pivot). In loose M-sand the tyres sink ~12 mm, so the bucket drags through the bed even when carrying, shoving ~0.8 L aside per metre driven. Raising the pivot 2–3 cm (or trimming the plates' lower corners) would stop it |
 | Dumping | the pivot is 60 mm up, and 0.7 L poured makes a 7 cm cone, so a bucket tipped in place buries its own mouth: dump while backing off |
 | Energy | one dig–carry–dump cycle (~14 s) ≈ 0.1 Wh, ~40 % of it the electronics |
 | Wheels' rating | Robocraze rates the 125 mm wheel for 3 kg on four wheels; the estimated rover is ~3.7 kg before sand |
@@ -85,7 +92,9 @@ Honest limits of the 3D arena:
 - The LiDAR, gyro and marker perception from stage 1 are not wired into this
   world yet.
 
-Speed on the laptop: ~2× real time driving, ~1× with a full bucket.
+Speed on the laptop: ~2.4× real time driving, 1.6-2.2× while digging and
+carrying (the particle solver's neighbour lists are built in parallel;
+ploughing, ruts and roost run at 50 Hz).
 Memory: 520 MB headless, 1.5 GB rendering (`high`); 450 MB / 0.9 GB `--lite`.
 On a Pi 5 run `--lite`; the simulator is meant for the laptop, the rover's
 own code for the Pi.

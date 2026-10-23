@@ -131,12 +131,14 @@ def main():
     parser.add_argument('--lite', action='store_true', help='Raspberry Pi 5 settings')
     parser.add_argument('--plain', action='store_true', help='no zone markings on the sand')
     parser.add_argument('--cells', type=int, default=6, help='LiPo cells (default 6S)')
+    parser.add_argument('--rock', choices=('granite', 'basalt'), default='granite',
+                        help='what the M-sand was crushed from')
     parser.add_argument('--snapshot', metavar='PNG', help='render views to a file and exit')
     args = parser.parse_args()
 
     t0 = time.perf_counter()
     arena = Arena3D(seed=args.seed, markings=not args.plain,
-                    quality='lite' if args.lite else 'high', cells=args.cells)
+                    quality='lite' if args.lite else 'high', cells=args.cells, rock=args.rock)
     print(f'arena seed {arena.seed}: {len(arena.rocks)} rocks, {len(arena.piles)} sand heaps, '
           f'{arena.quality} quality (built in {time.perf_counter() - t0:.1f} s)', flush=True)
     for rock in arena.rocks:

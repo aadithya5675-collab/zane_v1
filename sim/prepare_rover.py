@@ -40,9 +40,16 @@ from scipy.spatial import ConvexHull
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'assets', 'rover_v2')
 
-#: Face budgets. The tyres arrive at 200k faces each, over MuJoCo's per-mesh
-#: limit and far more than a render needs.
-BUDGET = {'tire': 14000, 'rim': 7000, 'motor': 5000, 'servo': 6000}
+#: How finely the wheels' exact surfaces are turned into triangles (file
+#: units, mm; radians). The default tessellation (0.01 mm) makes 200k faces
+#: per tyre; decimating that afterwards tears the tread apart, because a STEP
+#: tessellation is a patchwork of separate faces, not one closed mesh.
+#: Tessellating the wheels coarser from the exact geometry instead gives
+#: clean lugs and lettering at ~33k faces per tyre. Everything else keeps the
+#: fine default: the bucket's drum and the LiDAR are measured off their mesh.
+WHEEL_TOL_LINEAR = 0.12
+WHEEL_TOL_ANGULAR = 0.35
+WHEEL_PARTS = ('tire', 'rim', '6mm_adaptor')
 
 
 def to_body(v, ground_z):
@@ -52,22 +59,20 @@ def to_body(v, ground_z):
 
 
 def load_parts(path):
-    """{node name: mesh in CAD metres} for every solid in the assembly."""
-    scene = trimesh.load(path)
+    """{node name: mesh in CAD metres} for every solid in the assembly, the
+    wheels from a coarser tessellation (see WHEEL_TOL_LINEAR)."""
+    fine = trimesh.load(path)
+    coarse = trimesh.load(path, tol_linear=WHEEL_TOL_LINEAR, tol_angular=WHEEL_TOL_ANGULAR)
     parts = {}
-    for node in scene.graph.nodes_geometry:
-        transform, name = scene.graph[node]
-        mesh = scene.geometry[name].copy()
-        mesh.apply_transform(transform)
-        parts[node] = mesh
+    for scene, wheels in ((fine, False), (coarse, True)):
+        for node in scene.graph.nodes_geometry:
+            if (node.split(':')[0] in WHEEL_PARTS) != wheels:
+                continue
+            transform, name = scene.graph[node]
+            mesh = scene.geometry[name].copy()
+            mesh.apply_transform(transform)
+            parts[node] = mesh
     return parts
-
-
-def decimate(mesh, faces):
-    """Quadric decimation down to ``faces`` if the mesh is bigger."""
-    if len(mesh.faces) <= faces:
-        return mesh
-    return mesh.simplify_quadric_decimation(face_count=faces)
 
 
 def classify(parts):
@@ -78,16 +83,14 @@ def classify(parts):
         if name.startswith('Bucket'):
             groups['bucket'].append(mesh)
         elif 'Servo' in name:
-            groups['servo'].append(decimate(mesh, BUDGET['servo']))
+            groups['servo'].append(mesh)
         elif name.startswith('Lidar'):
             groups['lidar'].append(mesh)
         elif 'Motor' in name:
-            groups['motor'].append(decimate(mesh, BUDGET['motor']))
+            groups['motor'].append(mesh)
         elif name.split(':')[0] in ('tire', 'rim', '6mm_adaptor'):
             kind = name.split(':')[0]
             key = name.split(':', 1)[1]            # '1', '1_1', ...
-            if kind in BUDGET:
-                mesh = decimate(mesh, BUDGET[kind])
             groups['wheel'].setdefault(key, {})[kind] = mesh
         elif name.startswith('=>') and mesh.extents[0] > 0.2:
             groups['frame'].append(mesh)           # the deck and brackets

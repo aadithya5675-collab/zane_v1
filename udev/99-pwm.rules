@@ -1,0 +1,4 @@
+# PWM device discovery only. File ownership is deliberately handled by the
+# root zane-pwm-setup.service after channels are exported; never chmod sysfs
+# recursively from udev.
+ACTION=="add", SUBSYSTEM=="pwm", TAG+="systemd", ENV{SYSTEMD_WANTS}+="zane-pwm-setup.service"

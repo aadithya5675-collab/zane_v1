@@ -24,6 +24,8 @@ it is the limit on digging.
 """
 import math
 
+import cv2
+
 import numpy as np
 
 from arena import LENGTH, WIDTH
@@ -33,6 +35,15 @@ RES = 1.0 / 64.0
 NCOL = int(round(LENGTH / RES)) + 1          # 577, along x
 NROW = int(round(WIDTH / RES)) + 1           # 321, along y
 CELL_AREA = RES * RES
+#: What the tyres stand on is the bed averaged over a contact patch (6-8 cm),
+#: not the grain-scale crests: loose sand's ridges give way under a tyre, and
+#: its sinkage is the soil model's business. A rigid grid with every rake
+#: furrow and grain bump in it holds a sunk tyre like a rail -- a pivot on the
+#: raked bed stalled at 0.2 deg/s. So MuJoCo gets the bed smoothed with this
+#: Gaussian (in cells, 2.3 cm); the renderer, the bucket and the particles
+#: keep every detail.
+PATCH_SIGMA = 1.5
+_PATCH_PAD = 5
 
 #: Elevation range the hfield can represent. The bottom is the concrete under
 #: 30 cm of sand; the top leaves room for a dumped pile and a tall berm.
@@ -197,9 +208,21 @@ class SandTerrain:
         d = self.h[rows, cols] - self.h0[rows, cols]
         return float(np.clip(d, 0.0, None).sum() * CELL_AREA)
 
+    def support(self, rows=slice(None), cols=slice(None)):
+        """The surface a tyre stands on over ``rows``, ``cols`` (see
+        PATCH_SIGMA), metres."""
+        r0, r1, _ = rows.indices(NROW)
+        c0, c1, _ = cols.indices(NCOL)
+        a0, a1 = max(0, r0 - _PATCH_PAD), min(NROW, r1 + _PATCH_PAD)
+        b0, b1 = max(0, c0 - _PATCH_PAD), min(NCOL, c1 + _PATCH_PAD)
+        smooth = cv2.GaussianBlur(self.h[a0:a1, b0:b1], (0, 0), PATCH_SIGMA,
+                                  borderType=cv2.BORDER_REFLECT)
+        return smooth[r0 - a0:r1 - a0, c0 - b0:c1 - b0]
+
     def data(self):
-        """Elevations normalised to the 0..1 an hfield stores, row-major."""
-        return ((self.h - Z_FLOOR) / (Z_TOP - Z_FLOOR)).astype(np.float32).ravel()
+        """What the hfield stores: the tyres' support surface, normalised
+        to 0..1, row-major."""
+        return ((self.support() - Z_FLOOR) / (Z_TOP - Z_FLOOR)).astype(np.float32).ravel()
 
     def flush(self, hfield_data):
         """Copy every changed window into a model's hfield (1-D view).
@@ -211,7 +234,12 @@ class SandTerrain:
             return
         grid = hfield_data.reshape(NROW, NCOL)
         for rows, cols in self._changed:
-            grid[rows, cols] = (self.h[rows, cols] - Z_FLOOR) / (Z_TOP - Z_FLOOR)
+            # the smoothing reaches a few cells past a change
+            r0, r1, _ = rows.indices(NROW)
+            c0, c1, _ = cols.indices(NCOL)
+            rows = slice(max(0, r0 - 3), min(NROW, r1 + 3))
+            cols = slice(max(0, c0 - 3), min(NCOL, c1 + 3))
+            grid[rows, cols] = (self.support(rows, cols) - Z_FLOOR) / (Z_TOP - Z_FLOOR)
         self._changed = []
         self.dirty = True
 
@@ -272,6 +300,27 @@ class SandTerrain:
             np.add.at(self.h, (i + di, j + dj), w * dh)
         np.clip(self.h, Z_FLOOR + 1e-3, Z_TOP - 1e-3, out=self.h)
         self.deposited += volume * xs.size
+        window = self.window(xs.min(), xs.max(), ys.min(), ys.max(), pad=2)
+        self._touch(*window)
+        return window
+
+    def take(self, xs, ys, volume):
+        """Remove ``volume`` m^3 at each of the points (xs, ys), bilinearly --
+        the sand a spinning tyre throws up. Counted as carved, so the sand's
+        volume balance holds. Returns the window touched, or None."""
+        xs = np.clip(np.asarray(xs, float), 0.0, LENGTH)
+        ys = np.clip(np.asarray(ys, float), 0.0, WIDTH)
+        if xs.size == 0 or volume <= 0.0:
+            return None
+        fx = np.clip(xs / RES, 0, NCOL - 1.001)
+        fy = np.clip(ys / RES, 0, NROW - 1.001)
+        j, i = fx.astype(int), fy.astype(int)
+        tx, ty = fx - j, fy - i
+        dh = volume / CELL_AREA
+        for di, dj, w in ((0, 0, (1 - tx) * (1 - ty)), (0, 1, tx * (1 - ty)),
+                          (1, 0, (1 - tx) * ty), (1, 1, tx * ty)):
+            np.add.at(self.h, (i + di, j + dj), -w * dh)
+        self.carved += volume * xs.size
         window = self.window(xs.min(), xs.max(), ys.min(), ys.max(), pad=2)
         self._touch(*window)
         return window

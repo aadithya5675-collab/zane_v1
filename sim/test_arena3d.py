@@ -214,6 +214,34 @@ def test_curled_bucket_holds_its_load_while_driving():
     assert a.grains_in_bucket() >= 0.95 * before
 
 
+def test_a_dragging_drum_shoves_sand_aside_instead_of_scooping():
+    # The drum clears hard ground by ~1.2 cm at any curl, so once the tyres
+    # sink into loose M-sand it drags through the bed even when carrying.
+    # With the lip clear of the sand, what it cuts is pushed aside.
+    a = Arena3D(seed=5)
+    a.set_bucket(CARRY)
+    a.advance(0.3)
+    a.set_throttle(0.12, 0.12)
+    a.advance(2.0)
+    assert a.dug > 1e-4                                # it does drag
+    assert a.spawned == 0                              # but none of it is scooped
+    assert abs(sand_budget(a)) < 1e-9
+
+
+def test_spinning_tyres_throw_sand_and_conserve_it():
+    # A full-throttle start in loose M-sand spins the tyres; their lugs
+    # throw sand back, carved from the bed, and it lands again.
+    a = Arena3D(seed=3)
+    a.advance(0.3)
+    a.set_duty(8.2, 8.2)
+    a.advance(1.0)
+    assert a.thrown > 50
+    assert abs(sand_budget(a)) < 1e-9
+    a.set_duty(7.5, 7.5)
+    a.advance(2.0)
+    assert a.sand.count == 0 and abs(sand_budget(a)) < 1e-9
+
+
 def test_digging_fills_the_bucket_and_conserves_sand():
     # Drive into the middle heap, bucket down, then curl it and back off.
     a = Arena3D(seed=1, start=(7.0, 2.1, 0.0))

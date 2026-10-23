@@ -66,7 +66,7 @@ import terrain as T
 from arena import LENGTH, WIDTH, Layout, default_markers
 from drive import duty_profile
 from granular import Sand
-from msand import MSAND, cutting_force, wheel_state
+from msand import MSAND, SOILS, cutting_force, wheel_state
 from powertrain import (ELECTRONICS_W, PAYLOAD_TARGET_KG, Battery, DcMotor, Esc,
                         Servo)
 from rocks import KINDS, rock_mesh, rock_obj, rock_texture
@@ -89,6 +89,9 @@ SAND_EVERY = 5                  # physics steps per heightfield update (100 Hz)
 GRAIN_EVERY = 2                 # physics steps per particle step (250 Hz)
 CARRY = math.radians(65.0)      # a bucket pose that holds its load
 MAX_SINKAGE = 0.035             # no tyre sinks past half its radius here
+ROOST = 0.05                    # share of a slipping tyre's sheared layer thrown clear
+ROOST_MIN_SLIP = 0.15           # m/s of slip before the lugs throw sand at all
+ROOST_RESERVE = 300             # particles kept free for the bucket
 
 #: Mass budget (kg). The CAD carries no masses; these are itemised estimates:
 #: Pi 5 + cooler 0.06, RPLIDAR A1 0.19, webcam 0.04, 6S 3500 mAh LiPo 0.56,
@@ -96,6 +99,18 @@ MAX_SINKAGE = 0.035             # no tyre sinks past half its radius here
 #: 0.18, deck and brackets 0.80 -> chassis 2.96; wheels 0.15 each; bucket 0.15.
 #: About 3.7 kg in all. Weigh the rover and replace these.
 MASS = dict(chassis=2.96, wheel=0.15, bucket=0.15)
+
+
+def _merge_windows(windows, limit=40000):
+    """The changed windows as few as possible: one box around them all when
+    that box is small (they cluster round the rover), else as they are."""
+    r0 = min(w[0].start for w in windows)
+    r1 = max(w[0].stop for w in windows)
+    c0 = min(w[1].start for w in windows)
+    c1 = max(w[1].stop for w in windows)
+    if (r1 - r0) * (c1 - c0) <= limit:
+        return [(slice(r0, r1), slice(c0, c1))]
+    return windows
 
 
 def _cross(a, b):
@@ -126,24 +141,25 @@ def _noise(rng, h, w, cells, octaves=4, persistence=0.55):
     return out / total
 
 
-def sand_texture(layout, markings=True, px_per_m=512):
+def sand_texture(layout, markings=True, px_per_m=512, soil=MSAND):
     """The arena floor's albedo, RGB uint8, rows from +y (north) to -y.
 
-    M-sand as a camera 15 cm off the ground sees it: the grey-beige of crushed
-    granite, tone drifting over metres and blotches over decimetres, and the
-    minerals of the parent rock -- black biotite and hornblende, white
-    feldspar and quartz, the odd pink K-feldspar chip -- plus angular
-    fragments a few millimetres across. With ``markings`` the zone lines,
-    the berm target and the corner reference are sprayed on. Cached on disk.
+    M-sand seen from a metre or so: tone drifting over metres and blotches
+    over decimetres, and the minerals of the crushed rock as salt and pepper
+    -- at 2 mm a pixel each pixel is a dozen grains of the 0.65 mm median, so
+    a pixel is a mix of mineral colours, and the few grains near 4.75 mm show
+    as specks of one. (Unreal adds the grains themselves close up, from
+    unreal_link.grain_mosaic.) With ``markings`` the zone lines, the berm
+    target and the corner reference are sprayed on. Cached on disk.
     """
     os.makedirs(TEX_DIR, exist_ok=True)
-    path = os.path.join(TEX_DIR, f'msand_v1_{"marked" if markings else "plain"}_{px_per_m}'
-                                 f'_{layout.berm.x_min:.3f}_{layout.berm.y_min:.3f}.npy')
+    path = os.path.join(TEX_DIR, f'msand_v2_{soil.rock}_{"marked" if markings else "plain"}'
+                                 f'_{px_per_m}_{layout.berm.x_min:.3f}_{layout.berm.y_min:.3f}.npy')
     if os.path.exists(path):
         return np.load(path)
     rng = np.random.default_rng(20260925)
     w, h = int(LENGTH * px_per_m), int(WIDTH * px_per_m)
-    base = np.array(MSAND.colour, np.float32)
+    base = np.array(soil.colour, np.float32)
     scale = px_per_m / 512.0
     tone = (0.05 * _noise(rng, h, w, 900 * scale, 3) + 0.035 * _noise(rng, h, w, 110 * scale, 3))
     warm = 0.025 * _noise(rng, h, w, 700 * scale, 2)
@@ -151,23 +167,19 @@ def sand_texture(layout, markings=True, px_per_m=512):
     img[..., 0] = base[0] * (1 + tone + warm)
     img[..., 1] = base[1] * (1 + tone + 0.4 * warm)
     img[..., 2] = base[2] * (1 + tone - 0.5 * warm)
+    # Salt and pepper: each pixel takes a mineral's colour in part -- more
+    # where a coarse grain happens to fill it -- in bands, to spare memory.
+    cols = np.array([c for c, _ in soil.minerals], np.float32)
+    share = np.array([s for _, s in soil.minerals], np.float64)
+    tint = cols / cols.mean(axis=0) / (share @ (cols / cols.mean(axis=0)))
+    for r0 in range(0, h, 512):
+        r1 = min(h, r0 + 512)
+        pick = rng.choice(len(cols), size=(r1 - r0, w), p=share / share.sum())
+        coarse = rng.random((r1 - r0, w), dtype=np.float32) ** 3
+        mix = (0.25 + 0.6 * coarse)[..., None]
+        img[r0:r1] *= 1.0 + mix * (tint[pick] - 1.0)
     grain = rng.standard_normal((h, w)).astype(np.float32)
-    grain = cv2.GaussianBlur(grain, (0, 0), 0.6) * 0.11
-    img *= (1 + grain)[..., None]
-    speck = rng.random((h, w), dtype=np.float32)
-    img[speck < 0.030] = np.array([0.20, 0.19, 0.18], np.float32) * (0.8 + 0.4 * speck[speck < 0.030, None] / 0.03)
-    img[speck > 0.972] *= np.array([1.30, 1.30, 1.28], np.float32)
-    img[(speck > 0.5) & (speck < 0.507)] *= np.array([1.18, 1.02, 0.98], np.float32)
-    # angular chips, 2-6 mm
-    for _ in range(int(9000 * scale * scale)):
-        x, y = int(rng.integers(0, w)), int(rng.integers(0, h))
-        r = max(1.0, float(rng.uniform(1.0, 3.2)) * scale)
-        n = int(rng.integers(3, 6))
-        ang = np.sort(rng.uniform(0, 2 * math.pi, n))
-        pts = np.stack([x + r * np.cos(ang) * rng.uniform(0.6, 1.0, n),
-                        y + r * np.sin(ang) * rng.uniform(0.6, 1.0, n)], 1).astype(np.int32)
-        g = float(rng.uniform(0.55, 1.2))
-        cv2.fillPoly(img, [pts], tuple(float(c) * g for c in base), cv2.LINE_AA)
+    img *= (1 + cv2.GaussianBlur(grain, (0, 0), 0.6) * 0.06)[..., None]
     if markings:
         _spray_markings(img, layout, px_per_m, rng)
     img = np.clip(img, 0.0, 1.0)
@@ -515,22 +527,10 @@ def chip_shapes(radius, variants=6, seed=31):
     return out
 
 
-def sand_palette():
-    """Colours of M-sand grains as a 64 x 1 texture: grey-beige crushed
-    granite, some paler feldspar and quartz, some dark biotite."""
-    rng = np.random.default_rng(8)
-    base = np.array(MSAND.colour)
-    cols = []
-    for _ in range(64):
-        u = rng.random()
-        if u < 0.08:
-            c = np.array([0.20, 0.19, 0.18]) * rng.uniform(0.8, 1.2)
-        elif u < 0.18:
-            c = np.array([0.86, 0.84, 0.80]) * rng.uniform(0.9, 1.05)
-        else:
-            c = base * rng.uniform(0.72, 1.15)
-        cols.append(np.clip(c, 0, 1))
-    img = (np.array(cols)[None, :, :] * 255 + 0.5).astype(np.uint8)
+def sand_palette(soil=MSAND):
+    """Colours of the rock's grains as a 64 x 1 texture (its minerals)."""
+    cols = soil.grain_colours(np.random.default_rng(8), 64)
+    img = (cols[None, :, :] * 255 + 0.5).astype(np.uint8)
     return cv2.imencode('.png', cv2.cvtColor(img, cv2.COLOR_RGB2BGR))[1].tobytes()
 
 
@@ -560,7 +560,7 @@ def chip_mesh(count, radius):
 
 
 def build_xml(layout, terrain, rocks, markers, start, quality, grain_pool, grain_radius,
-              motor, servo):
+              motor, servo, soil=MSAND):
     """MJCF for one arena, and the in-memory assets it references."""
     q = QUALITY[quality]
     r = load_rover()
@@ -649,7 +649,7 @@ def build_xml(layout, terrain, rocks, markers, start, quality, grain_pool, grain
     # ---- particles: ONE mesh of chips, moved every frame (granular.py
     # solves them; MuJoCo only draws them, so they cost the physics nothing)
     cverts, cfaces, cuvs, _, _ = chip_mesh(grain_pool, grain_radius)
-    assets['palette.png'] = sand_palette()
+    assets['palette.png'] = sand_palette(soil)
     face_list = ' '.join(str(int(i)) for i in cfaces.ravel())
     chips = (f'<mesh name="sandchips" inertia="shell" vertex="{_fmt(cverts.ravel())}" '
              f'face="{face_list}" texcoord="{_fmt(cuvs.ravel())}"/>'
@@ -657,7 +657,7 @@ def build_xml(layout, terrain, rocks, markers, start, quality, grain_pool, grain
              '<material name="chips" texture="palette" specular="0.15" shininess="0.1"/>')
 
     rows, cols = terrain.h.shape
-    tex_h, tex_w = sand_texture(layout, px_per_m=q['tex_ppm']).shape[:2]
+    tex_h, tex_w = sand_texture(layout, px_per_m=q['tex_ppm'], soil=soil).shape[:2]
     sand_z = terrain.height_at(start[0], start[1])
     wheel_names = ('fl', 'rl', 'fr', 'rr')
     xml = f"""
@@ -757,10 +757,12 @@ class Arena3D:
     """
 
     def __init__(self, seed=None, start=None, markings=True, quality='high', piles=None,
-                 cells=6):
+                 cells=6, rock='granite'):
         """Lay the sand, scatter the rocks, build and settle the world."""
         self.seed = int(time.time() * 1000) % (2 ** 31) if seed is None else int(seed)
         self.quality = quality
+        self.soil = SOILS[rock]          # M-sand crushed from granite or basalt
+        self.markings = markings
         q = QUALITY[quality]
         numba.set_num_threads(max(1, min(q['threads'], numba.config.NUMBA_NUM_THREADS)))
         rng = np.random.default_rng(self.seed)
@@ -784,11 +786,11 @@ class Arena3D:
         self.duty = [self.profile.neutral, self.profile.neutral]    # left, right
 
         # the loose sand
-        self.sand = Sand(q['grain_pool'], q['grain_radius'], r, MSAND, LENGTH, WIDTH)
+        self.sand = Sand(q['grain_pool'], q['grain_radius'], r, self.soil, LENGTH, WIDTH)
 
         xml, assets = build_xml(self.layout, self.terrain, self.rocks, self.markers,
                                 self.start, quality, q['grain_pool'], q['grain_radius'],
-                                self.motors['fl'], self.servo)
+                                self.motors['fl'], self.servo, self.soil)
         self.xml = xml
         self.model = m = mujoco.MjModel.from_xml_string(xml, assets)
         self.data = d = mujoco.MjData(m)
@@ -796,7 +798,7 @@ class Arena3D:
         m.hfield_data[:] = self.terrain.data()
         tex = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_TEXTURE, 'sand')
         self.sand_texture_id = tex
-        texture = sand_texture(self.layout, markings, q['tex_ppm'])
+        texture = sand_texture(self.layout, markings, q['tex_ppm'], self.soil)
         adr, n = m.tex_adr[tex], m.tex_width[tex] * m.tex_height[tex] * m.tex_nchannel[tex]
         # Row 0 of a 2D texture maps to the hfield's +y edge, like the image.
         m.tex_data[adr:adr + n] = texture.reshape(-1)
@@ -836,6 +838,9 @@ class Arena3D:
                                       np.full(q['grain_pool'], WIDTH / 2),
                                       np.full(q['grain_pool'], T.Z_FLOOR - 1.0)))
         self.particles_dirty = True
+        # MuJoCo's own renderer draws the particles as one chip mesh, moved
+        # every advance(); a renderer that reads sand.pos (Unreal) turns it off
+        self.draw_chips = True
         low = [(np.array(c), np.maximum(np.array(h), 0.0015))
                for c, h in r['brackets'] + r['motors'] + r['mounts'] + [r['servo']]]
         self._plough_boxes = [(c, h) for c, h in low if c[2] - h[2] < 0.06]
@@ -845,14 +850,17 @@ class Arena3D:
         lo, hi = min(a0, a1), max(a0, a1)
         centre = math.radians((hi + lo + 360.0) / 2.0)
         self._mouth = np.array([math.cos(centre), 0.0, math.sin(centre)])
+        self._lip_site = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, 'bucket_lip')
 
         # soil state per wheel, for the HUD and the ruts
-        self.wheel = [dict(load=0.0, sinkage=0.0, slip=0.0, mu=0.5, drag=0.0)
+        self.wheel = [dict(load=0.0, sinkage=0.0, slip=0.0, mu=0.5, drag=0.0, roost=0.0)
                       for _ in self.wheel_names]
         self._contact_force = np.zeros(6)
         self._credit = 0.0               # carved volume not yet turned into particles
         self.dug = 0.0                   # m^3 the bucket has cut, lifetime
         self.spawned = 0                 # particles created, lifetime
+        self.thrown = 0                  # particles the tyres have thrown, lifetime
+        self._rng = np.random.default_rng(self.seed + 7)
         self.overflow = 0.0              # m^3 shoved ahead because it did not fit
         self.dumped_in_berm = 0.0        # m^3 of particles that landed in the target
         self._cut_force = np.zeros(3)
@@ -1036,7 +1044,8 @@ class Arena3D:
     def advance(self, seconds):
         """Advance by ``seconds`` of simulated time."""
         self.step(max(1, int(round(seconds / self.model.opt.timestep))))
-        self._sync_particles()
+        if self.draw_chips:
+            self._sync_particles()
 
     def _sync_particles(self):
         """Move the chips to where the particles are (idle ones out of sight).
@@ -1060,11 +1069,16 @@ class Arena3D:
         must be cut before physics sees it."""
         self._wheels()
         if self._substep % (SAND_EVERY * 4) == 0 and self._dirty_windows:
-            for rows, cols in self._dirty_windows:
+            for rows, cols in _merge_windows(self._dirty_windows):
                 self.terrain.relax(rows, cols)
             self._dirty_windows = []
-        self._plough(dt)
-        self._ruts()
+        # Ploughing, ruts and roost move sand by the centimetre: at 50 Hz a
+        # rover at 1 m/s moves 2 cm, about a cell, between them -- and they
+        # were a quarter of a dig's cost at 100 Hz.
+        if self._substep % (SAND_EVERY * 2) == 0:
+            self._plough(2.0 * dt)
+            self._ruts()
+            self._roost(2.0 * dt)
         self._land()
         self._contacts()
         self._dig(dt)
@@ -1117,7 +1131,7 @@ class Arena3D:
             if w['load'] < 0.3:
                 w['slip'] = 0.0
                 continue
-            s = wheel_state(w['load'], along, surface, WHEEL_RADIUS, width, MSAND)
+            s = wheel_state(w['load'], along, surface, WHEEL_RADIUS, width, self.soil)
             i, j = self.terrain.index(d.xpos[body][0], d.xpos[body][1])
             done = self.terrain.compaction[i, j]
             z = min(max(s['sinkage'] - done, 0.0), MAX_SINKAGE)
@@ -1130,6 +1144,54 @@ class Arena3D:
             fresh = z / max(s['sinkage'], 1e-6)
             m.geom_friction[tyre] = (s['mu'], s['spin_arm'], s['roll_arm'] * fresh)
             w.update(sinkage=s['sinkage'], slip=s['slip'], mu=s['mu'], drag=s['drag'] * fresh)
+
+    def _roost(self, dt):
+        """A tyre turning faster than it travels throws sand off its lugs,
+        backwards and up. The layer the lugs shear -- as deep as the tyre has
+        sunk, as wide as it is -- moves at the slip speed; a share ROOST of it
+        leaves the bed as particles, carved from under the tyre's trailing
+        edge, so a spinning tyre digs itself in as a real one does."""
+        sand = self.sand
+        if sand.count > sand.capacity - ROOST_RESERVE:
+            return
+        d = self.data
+        rot = d.xmat[self.rover_body].reshape(3, 3)
+        omega = rot @ d.qvel[3:6]
+        fwd = np.array([rot[0, 0], rot[1, 0], 0.0])
+        fwd /= max(float(np.linalg.norm(fwd)), 1e-9)
+        side = np.array([-fwd[1], fwd[0], 0.0])
+        width = self.rover_geometry['wheel_width']
+        up = np.array([0.0, 0.0, 1.0])
+        for k, body in enumerate(self.wheel_bodies):
+            w = self.wheel[k]
+            c = d.xpos[body]
+            v = d.qvel[0:3] + _cross(omega, c - d.xpos[self.rover_body])
+            slip = float(d.qvel[self.wheel_dadr[k]]) * WHEEL_RADIUS - float(v @ fwd)
+            if w['load'] < 0.3 or abs(slip) < ROOST_MIN_SLIP:
+                w['roost'] = 0.0
+                continue
+            w['roost'] += ROOST * width * max(w['sinkage'], 0.004) * abs(slip) * dt
+            n = min(int(w['roost'] / sand.volume), 4)
+            if n == 0:
+                continue
+            back = -math.copysign(1.0, slip) * fwd
+            across = self._rng.uniform(-0.4, 0.4, n) * width
+            pts = c + back * (0.8 * WHEEL_RADIUS) + across[:, None] * side
+            pts[:, 2] = self.terrain.heights_at(pts[:, 0], pts[:, 1]) + sand.radius + 0.004
+            s = abs(slip)
+            vel = (v + back * (s * self._rng.uniform(0.4, 0.8, n))[:, None]
+                   + up * (s * self._rng.uniform(0.3, 0.7, n))[:, None]
+                   + side * (0.15 * s * self._rng.standard_normal(n))[:, None])
+            made = sand.emit(pts, vel)
+            if made == 0:
+                return
+            under = c + back * (0.3 * WHEEL_RADIUS) + across[:made, None] * side
+            if self.terrain.take(under[:, 0], under[:, 1], sand.volume) is not None:
+                self._dirty_windows.append(self.terrain.window(
+                    under[:, 0].min(), under[:, 0].max(), under[:, 1].min(),
+                    under[:, 1].max(), pad=6))
+            w['roost'] -= made * sand.volume
+            self.thrown += made
 
     def _ruts(self):
         """Tyres leave ruts behind them as deep as they sank."""
@@ -1284,19 +1346,23 @@ class Arena3D:
         v = v + _cross(w, centre - pos)
         speed = float(np.linalg.norm(v))
         if speed > 1e-3:
-            target = -v / speed * min(cutting_force(depth, width, speed, MSAND), 200.0)
+            target = -v / speed * min(cutting_force(depth, width, speed, self.soil), 200.0)
         else:
             target = np.zeros(3)
         self._cut_force = 0.6 * self._cut_force + 0.4 * target
         self._cut_point = centre
         self.dug += volume
-        # Sand enters the drum only through its mouth: when the bucket moves
-        # into the cut with its opening leading (driving in, or curling the
-        # lip up through it). Dragged the other way -- reversing curled, or
-        # pressed straight down -- its back or underside is doing the cutting
-        # and the sand is shoved aside, not scooped.
+        # Sand enters the drum only through its mouth: when the lip is in the
+        # sand and the bucket moves into the cut with its opening leading
+        # (driving in, or curling the lip up through it). Otherwise its back
+        # or underside is doing the cutting -- reversing curled, or the drum
+        # dragging through the bed in the carry pose once the tyres have sunk
+        # (it clears hard ground by only ~1 cm) -- and the sand is shoved
+        # aside, not scooped.
         mouth = rot @ self._mouth
-        scooping = speed < 1e-3 or float(v @ mouth) > 0.1 * speed
+        lip = self.data.site_xpos[self._lip_site]
+        lip_in = lip[2] < self.terrain.height_at(lip[0], lip[1]) + 0.003
+        scooping = lip_in and (speed < 1e-3 or float(v @ mouth) > 0.1 * speed)
         if scooping:
             self._credit += volume
         else:
@@ -1359,7 +1425,7 @@ class Arena3D:
                 across = 2.0 * (half[1] if abs(v[:2] @ rot[:2, 0]) > abs(v[:2] @ rot[:2, 1])
                                 else half[0])
                 f = -v / max(np.linalg.norm(v), 1e-6) * min(
-                    cutting_force(depth, across, speed, MSAND, rake_deg=90.0), 60.0)
+                    cutting_force(depth, across, speed, self.soil, rake_deg=90.0), 60.0)
                 force += f
                 torque += _cross(centre - com, f)
             else:
