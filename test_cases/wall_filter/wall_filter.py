@@ -44,19 +44,29 @@ import numpy as np
 class Arena:
     """The competition arena as a rectangle in the arena frame.
 
-    x runs the 9 m length away from the starting zone, y across the 5 m
-    width. The origin sits at the middle of the starting-zone edge, matching
-    the marker map in test_cases/localization.
+    ARENA FRAME -- the one convention, shared with sim/arena.py, planning.py
+    and autonomy.py: origin at a corner, x along the 9 m length from 0 to 9,
+    y across the 5 m width from 0 to 5, z up. See CHANGES.md.
+
+    An earlier version centred y on zero (-2.5 to 2.5). That frame is still
+    available as :meth:`centred` for code and tests written in it, but the
+    two must never be mixed: a pose in one and an arena in the other is
+    2.5 m wrong, and the filter would quietly discard half the field.
     """
 
-    def __init__(self, length=9.0, width=5.0, x_origin=0.0):
+    def __init__(self, length=9.0, width=5.0, x_origin=0.0, y_origin=0.0):
         """Describe the rectangle the rover must stay inside."""
         self.length = float(length)
         self.width = float(width)
         self.x_min = float(x_origin)
         self.x_max = float(x_origin) + self.length
-        self.y_min = -self.width / 2.0
-        self.y_max = self.width / 2.0
+        self.y_min = float(y_origin)
+        self.y_max = float(y_origin) + self.width
+
+    @classmethod
+    def centred(cls, length=9.0, width=5.0):
+        """The legacy frame, with y running from -width/2 to +width/2."""
+        return cls(length, width, 0.0, -width / 2.0)
 
     def distance_to_boundary(self, x, y):
         """Signed distance to the nearest wall; positive means inside.
@@ -82,7 +92,8 @@ class WallFilter:
     """
 
     def __init__(self, arena, base_tolerance=0.15, uncertainty_gain=0.05,
-                 max_tolerance=0.60):
+                 max_tolerance=0.60, fit_walls=True, line_tolerance=0.06,
+                 min_fit_points=8):
         """Configure how close to a wall a return must be to count as wall.
 
         ``base_tolerance`` covers scanner noise and the wall not being
@@ -96,6 +107,15 @@ class WallFilter:
         self.base_tolerance = float(base_tolerance)
         self.uncertainty_gain = float(uncertainty_gain)
         self.max_tolerance = float(max_tolerance)
+        # Fit each wall from its own returns, and call wall only what lies on
+        # that line (within line_tolerance) or beyond it. Without this,
+        # everything inside the band was wall, and the band grows to 60 cm
+        # on a stale pose -- so a rock 30 cm from the wall was discarded.
+        # Pose error shifts and tilts a whole wall together, which a line
+        # fit absorbs; a rock stands proud of the line and is kept.
+        self.fit_walls = bool(fit_walls)
+        self.line_tolerance = float(line_tolerance)
+        self.min_fit_points = int(min_fit_points)
 
     def tolerance_for(self, since_fix):
         """Wall band width given how stale the pose is."""
@@ -126,7 +146,49 @@ class WallFilter:
         # Wall: on the boundary, or beyond it. Anything further inside than
         # the tolerance is an obstacle, whatever else is true of it.
         is_wall = inside <= tolerance
+        if self.fit_walls and is_wall.any():
+            is_wall = self._refine(world_x, world_y, inside, is_wall)
         return points[~is_wall], points[is_wall]
+
+    def _refine(self, world_x, world_y, inside, in_band):
+        """Narrow the band to the line each wall's returns actually trace."""
+        arena = self.arena
+        # Distance inward from each wall, and the coordinate along it.
+        sides = ((world_y - arena.y_min, world_x),
+                 (arena.y_max - world_y, world_x),
+                 (world_x - arena.x_min, world_y),
+                 (arena.x_max - world_x, world_y))
+        nearest = np.argmin(np.column_stack([d for d, _ in sides]), axis=1)
+        is_wall = in_band & (inside < 0.0)     # beyond the wall: always wall
+        for side, (offset, along) in enumerate(sides):
+            band = in_band & (nearest == side) & (inside >= 0.0)
+            line = None
+            if band.sum() >= self.min_fit_points:
+                line = self._fit_line(along[band], offset[band])
+            if line is None:
+                # Too little of this wall in view to fit -- so there is
+                # little wall to leak. Only the base band counts: the
+                # widened one would eat a rock up to 60 cm from a wall the
+                # sensor is not even seeing (glass, or out of view).
+                is_wall |= band & (offset <= self.base_tolerance)
+                continue
+            a, b = line
+            residual = offset - (a + b * along)
+            is_wall |= band & (residual <= self.line_tolerance)
+        return is_wall
+
+    def _fit_line(self, along, offset, rounds=3):
+        """Robust ``offset = a + b * along``, seeded from the median."""
+        a, b = float(np.median(offset)), 0.0
+        for _ in range(rounds):
+            keep = np.abs(offset - (a + b * along)) <= 2.0 * self.line_tolerance
+            if keep.sum() < self.min_fit_points:
+                return None
+            if np.ptp(along[keep]) > 0.3:
+                b, a = np.polyfit(along[keep], offset[keep], 1)
+            else:
+                a, b = float(np.median(offset[keep])), 0.0
+        return float(a), float(b)
 
     def obstacles(self, points, pose, since_fix=0.0):
         """Just the obstacles, for feeding the planner."""

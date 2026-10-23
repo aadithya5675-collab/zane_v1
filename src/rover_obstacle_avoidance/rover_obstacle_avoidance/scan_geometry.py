@@ -120,7 +120,34 @@ def drop_self_returns(points, footprint, extra=0.02):
     return points[~inside]
 
 
-def despeckle(points, radius=0.12, min_neighbours=1, protect_within=1.0):
+def _grid_buckets(points, cell):
+    """Hash ``points`` into square cells ``cell`` wide: {(i, j): [index]}."""
+    keys = np.floor(points / cell).astype(np.int64)
+    buckets = {}
+    for index, key in enumerate(map(tuple, keys.tolist())):
+        buckets.setdefault(key, []).append(index)
+    return buckets
+
+
+def _count_within(buckets, cloud, px, py, cell, radius_sq, skip, enough):
+    """Count points of ``cloud`` within the radius of (px, py), up to enough."""
+    cx, cy = int(math.floor(px / cell)), int(math.floor(py / cell))
+    found = 0
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for other in buckets.get((cx + dx, cy + dy), ()):
+                if other == skip:
+                    continue
+                ox, oy = cloud[other]
+                if (ox - px) * (ox - px) + (oy - py) * (oy - py) <= radius_sq:
+                    found += 1
+                    if found >= enough:
+                        return found
+    return found
+
+
+def despeckle(points, radius=0.12, min_neighbours=1, protect_within=1.0,
+              method='grid'):
     """Drop isolated far returns, which on this sensor are usually noise.
 
     Beams diverge with distance, so a lone return at 6 m is far more likely to
@@ -128,6 +155,12 @@ def despeckle(points, radius=0.12, min_neighbours=1, protect_within=1.0):
     may be a chair leg the rover is about to hit. Points closer than
     ``protect_within`` are therefore kept regardless: dropping a real near
     obstacle is a collision, dropping a real far one only costs a re-plan.
+
+    ``method`` only changes how neighbours are counted; both give identical
+    results. ``'matrix'`` is the original all-pairs distance matrix, N x N
+    every scan. ``'grid'`` hashes the points into cells one ``radius`` wide,
+    so each point is compared only with its own and the eight adjacent
+    cells, and protected near points are never tested at all.
     """
     points = np.asarray(points, dtype=float).reshape(-1, 2)
     count = points.shape[0]
@@ -135,28 +168,102 @@ def despeckle(points, radius=0.12, min_neighbours=1, protect_within=1.0):
         return points
     ranges = np.hypot(points[:, 0], points[:, 1])
     near = ranges <= protect_within
-    # Pairwise distances: the scan is a few hundred points, so the square
-    # matrix is cheaper than building a spatial index every frame.
-    deltas = points[:, None, :] - points[None, :, :]
-    dists = np.hypot(deltas[:, :, 0], deltas[:, :, 1])
-    np.fill_diagonal(dists, np.inf)
-    neighbours = (dists <= radius).sum(axis=1)
-    return points[near | (neighbours >= min_neighbours)]
+    if method == 'matrix':
+        deltas = points[:, None, :] - points[None, :, :]
+        dists = np.hypot(deltas[:, :, 0], deltas[:, :, 1])
+        np.fill_diagonal(dists, np.inf)
+        neighbours = (dists <= radius).sum(axis=1)
+        return points[near | (neighbours >= min_neighbours)]
+    if method != 'grid':
+        raise ValueError(f'unknown despeckle method: {method!r}')
+    keep = near.copy()
+    candidates = np.nonzero(~near)[0]
+    if candidates.size == 0 or radius <= 0.0:
+        return points[keep]
+    buckets = _grid_buckets(points, radius)
+    cloud = points.tolist()
+    radius_sq = radius * radius
+    for index in candidates.tolist():
+        px, py = cloud[index]
+        keep[index] = _count_within(buckets, cloud, px, py, radius, radius_sq,
+                                    index, min_neighbours) >= min_neighbours
+    return points[keep]
+
+
+class ScanFilter:
+    """Require a far return to persist across two consecutive scans.
+
+    A glint or a speck of dust shows up in one scan and is gone the next; a
+    rock is in both. Points within ``protect_within`` pass immediately,
+    whatever the history says, because a near obstacle seen once is worth
+    stopping for. A far point survives only if the previous scan had a
+    return within ``radius`` of it, after rotating the previous scan by
+    however far the body turned in between.
+
+    The first scan, and the first after :meth:`reset`, passes unfiltered:
+    with no history there is nothing to confirm against, and refusing
+    everything would blind the rover for a cycle at start-up.
+    """
+
+    def __init__(self, radius=0.15, protect_within=1.0):
+        self.radius = float(radius)
+        self.protect_within = float(protect_within)
+        self._previous = None
+
+    def reset(self):
+        """Forget the history, e.g. after a scan dropout."""
+        self._previous = None
+
+    def apply(self, points, rotation=0.0):
+        """Filter ``points``; ``rotation`` is the body yaw change since the
+        previous scan, positive left."""
+        points = np.asarray(points, dtype=float).reshape(-1, 2)
+        previous = self._previous
+        self._previous = points
+        if previous is None or points.shape[0] == 0:
+            return points
+        near = np.hypot(points[:, 0], points[:, 1]) <= self.protect_within
+        if previous.shape[0] == 0:
+            return points[near]
+        # The body turned by +rotation, so the previous scan's points sit at
+        # -rotation in the current body frame.
+        c, s = math.cos(rotation), math.sin(rotation)
+        prev = np.column_stack((c * previous[:, 0] + s * previous[:, 1],
+                                -s * previous[:, 0] + c * previous[:, 1]))
+        keep = near.copy()
+        far_idx = np.nonzero(~near)[0]
+        if far_idx.size:
+            buckets = _grid_buckets(prev, self.radius)
+            cloud = prev.tolist()
+            radius_sq = self.radius * self.radius
+            for slot in far_idx.tolist():
+                px, py = points[slot]
+                keep[slot] = _count_within(buckets, cloud, px, py, self.radius,
+                                           radius_sq, -1, 1) >= 1
+        return points[keep]
 
 
 def prepare_scan(ranges, angle_min, angle_increment, range_min, range_max,
                  footprint, yaw_offset=0.0, max_range=None, despeckle_radius=0.12,
-                 protect_within=1.0):
-    """Full scan pipeline: raw ranges to trustworthy obstacle points."""
+                 protect_within=1.0, despeckle_method='grid', scan_filter=None,
+                 rotation=0.0, self_extra=0.02):
+    """Full scan pipeline: raw ranges to trustworthy obstacle points.
+
+    ``scan_filter`` is an optional :class:`ScanFilter`; it runs last, on the
+    despeckled points, with ``rotation`` the yaw change since the last scan.
+    """
     points = scan_to_points(ranges, angle_min, angle_increment, range_min,
                             range_max, yaw_offset)
-    points = drop_self_returns(points, footprint)
+    points = drop_self_returns(points, footprint, extra=self_extra)
     if max_range is not None and points.size:
         keep = np.hypot(points[:, 0], points[:, 1]) <= max_range
         points = points[keep]
     if despeckle_radius > 0.0:
         points = despeckle(points, radius=despeckle_radius,
-                           protect_within=protect_within)
+                           protect_within=protect_within,
+                           method=despeckle_method)
+    if scan_filter is not None:
+        points = scan_filter.apply(points, rotation=rotation)
     return points
 
 

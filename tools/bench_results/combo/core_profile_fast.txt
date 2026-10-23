@@ -1,0 +1,12 @@
+scenario         ok  coll   time  replan stops  rot_deg  near halt  turn trap  clr   cpu_ms
+single_box       Y  .     44.8     8     5      185     0  1.5   3.0  0.0  0.13   1.50
+offset_box       Y  .     37.5     4     2       63     0  0.6   1.0  0.0  0.15   1.50
+slalom           Y  .     80.6    12     7      331     0  2.1   7.7  0.0  0.08   2.02
+doorway          Y  .     31.6     3     2       26     0  0.6   0.8  0.0  0.11   2.20
+wall_left_gap    Y  .     42.8     6     7      129     0  2.2   3.1  0.0  0.07   2.40
+corner_start     Y  .     92.8    26    41      749     0 12.7  14.9  0.0  0.09   3.16
+clutter_0        Y  .     97.9    18    21      485     0  6.4  10.2  0.0  0.10   2.81
+clutter_1        Y  .     74.3     8     4      102     0  1.2   1.5  0.0  0.12   2.39
+clutter_2        Y  .     71.8     4     2       50     0  0.6   1.1  0.0  0.11   1.72
+clutter_3        Y  .     70.0     3     2       26     0  0.6   0.8  0.0  0.19   1.44
+SUMMARY {"reached": "10/10", "collisions": 0, "total_time": 644.1, "replans": 92, "stops": 93, "rotation_deg": 2145.061, "near_miss_steps": 0, "min_clear": 0.066, "halt_s": 28.5, "turn_s": 44.1, "trapped_s": 0.0, "cpu_mean_ms": 2.113, "cpu_max_ms": 59.308}

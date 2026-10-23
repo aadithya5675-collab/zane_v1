@@ -47,7 +47,13 @@ PKG = os.path.join(os.path.dirname(HERE), 'src', 'rover_obstacle_avoidance')
 if PKG not in sys.path:
     sys.path.insert(0, PKG)
 
+WALL_FILTER_DIR = os.path.join(os.path.dirname(HERE), 'test_cases',
+                               'wall_filter')
+if WALL_FILTER_DIR not in sys.path:
+    sys.path.insert(0, WALL_FILTER_DIR)
+
 from arena import LENGTH, WIDTH, Layout  # noqa: E402
+from wall_filter import Arena as WallArena, WallFilter  # noqa: E402
 from drive import Esc, load_params  # noqa: E402
 from planning import ObstacleMap, lookahead, plan_route  # noqa: E402
 from rover_obstacle_avoidance.local_planner import (LocalPlanner,  # noqa: E402
@@ -90,6 +96,10 @@ class GoalPlanner(LocalPlanner):
         """Start with no goal preference."""
         super().__init__(config)
         self.goal_bearing = 0.0
+        # desired_bearing is a goal, not the start line: a goal behind the
+        # rover is turned towards rather than adopted-away (see
+        # PlannerConfig.goal_turn_when_behind).
+        self.course_is_goal = True
 
     @property
     def desired_bearing(self):
@@ -205,7 +215,7 @@ class Stage1:
     def __init__(self, localizer, layout=None, config=None, cycles=2,
                  excavate_time=8.0, dump_time=6.0, fence=True,
                  look_every=0.4, yaw_offset=math.pi, use_routes=True,
-                 recover=True):
+                 recover=True, wall_filter=True):
         """``localizer`` turns a camera frame into a MarkerFix, or None."""
         self.layout = layout or Layout()
         self.planner = GoalPlanner(config or planner_config())
@@ -244,6 +254,16 @@ class Stage1:
         self._recovering = 0.0
         self.recoveries = 0
         self.target = None
+        # Arena walls are removed from every scan before anything -- map,
+        # recovery or planner -- sees it: using them is a disqualification
+        # rule. Same corner frame as arena.py. The fence below keeps the
+        # rover off the walls from the pose alone.
+        self.wall_filter = (WallFilter(WallArena(LENGTH, WIDTH))
+                            if wall_filter else None)
+        #: Metres driven since the last accepted marker fix; widens the
+        #: wall band as the pose goes stale.
+        self.since_fix_m = 0.0
+        self.walls_discarded = 0
 
     # ------------------------------------------------------------ helpers
     def _enter(self, phase):
@@ -286,6 +306,7 @@ class Stage1:
         if used:
             self.last_fix = fix
             self.last_fix_time = self.clock
+            self.since_fix_m = 0.0
         return fix if used else None
 
     # ------------------------------------------------------------ the loop
@@ -321,6 +342,7 @@ class Stage1:
             twist = (0.0, 0.0)
 
         self.estimator.predict(twist[0], twist[1], gyro_yaw, dt)
+        self.since_fix_m += abs(twist[0]) * dt
         self._last_twist = twist
         return twist
 
@@ -368,7 +390,11 @@ class Stage1:
             max_range=cfg.max_consider_range,
             despeckle_radius=float(self.params.get('despeckle_radius', 0.12)),
             protect_within=float(self.params.get('protect_within', 1.0)))
-        self.map.add_scan(points, pose)
+        if self.wall_filter is not None and points.size:
+            points, wall = self.wall_filter.split(points, pose,
+                                                  since_fix=self.since_fix_m)
+            self.walls_discarded += len(wall)
+        self.map.add_scan(points, pose, t=self.clock)
 
         if self.recover:
             twist = self._recovery(points, pose, dt)

@@ -75,6 +75,9 @@ def test_the_shipped_config_matches_the_planner_defaults():
         if isinstance(default, bool):
             if bool(value) != default:
                 drifted.append((name, value, default))
+        elif isinstance(default, str):
+            if str(value) != default:
+                drifted.append((name, value, default))
         elif abs(float(value) - float(default)) > 1e-9:
             drifted.append((name, value, default))
     assert not drifted, 'rover_params.yaml disagrees with PlannerConfig: ' + \

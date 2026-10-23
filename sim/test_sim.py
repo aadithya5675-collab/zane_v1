@@ -151,6 +151,91 @@ def test_routes_go_round_a_known_wall_of_rocks():
     assert max(p[1] for p in route) > 3.8, 'the route went through the rocks'
 
 
+def test_one_glint_held_for_three_scans_does_not_make_a_rock():
+    """Three hits 0.1 s apart from the same spot are one observation."""
+    grid = ObstacleMap()
+    glint = np.array([[2.0, 0.0]])
+    for k in range(3):
+        grid.add_scan(glint, (1.0, 1.0, 0.0), t=0.1 * k)
+    assert not grid.occupied.any()
+    for k in range(3):
+        grid.add_scan(glint, (1.0, 1.0, 0.0), t=1.0 + 0.3 * k)
+    assert grid.occupied.any(), 'independent hits should still count'
+
+
+def test_moving_counts_as_an_independent_look():
+    grid = ObstacleMap()
+    for k in range(3):
+        x = 1.0 + 0.12 * k
+        grid.add_scan(np.array([[3.0 - 0.12 * k, 0.0]]), (x, 1.0, 0.0),
+                      t=0.1 * k)
+    assert grid.occupied.any()
+
+
+def test_seeing_through_a_cell_clears_it():
+    grid = ObstacleMap(hits_to_occupy=1, clear_rays=True)
+    grid.add_scan(np.array([[1.0, 0.0]]), (1.0, 1.0, 0.0), t=0.0)
+    i, j = grid.cell(2.0, 1.0)
+    assert grid.occupied[i, j]
+    for k in range(3):
+        grid.add_scan(np.array([[3.0, 0.0]]), (1.0, 1.0, 0.0), t=1.0 + k)
+    assert not grid.occupied[i, j], 'a ray through it should have cleared it'
+    far = grid.cell(4.0, 1.0)
+    assert grid.occupied[far]
+
+
+def test_a_ray_grazing_a_rock_does_not_erode_it():
+    grid = ObstacleMap(hits_to_occupy=1, clear_rays=True)
+    rock = np.array([[2.0, 0.0], [2.0, 0.05]])
+    grid.add_scan(rock, (1.0, 1.0, 0.0), t=0.0)
+    i, j = grid.cell(3.0, 1.0)
+    for k in range(5):
+        grid.add_scan(np.vstack((rock, [[3.0, 0.1]])), (1.0, 1.0, 0.0),
+                      t=1.0 + k)
+    assert grid.occupied[grid.cell(3.0, 1.0)]
+
+
+def test_ray_clearing_is_off_by_default():
+    grid = ObstacleMap(hits_to_occupy=1)
+    grid.add_scan(np.array([[1.0, 0.0]]), (1.0, 1.0, 0.0), t=0.0)
+    for k in range(3):
+        grid.add_scan(np.array([[3.0, 0.0]]), (1.0, 1.0, 0.0), t=1.0 + k)
+    assert grid.occupied[grid.cell(2.0, 1.0)]
+
+
+def test_optional_decay_forgets_unconfirmed_cells():
+    grid = ObstacleMap(hits_to_occupy=1, decay_per_s=0.5, clear_rays=False)
+    grid.add_scan(np.array([[1.0, 0.0]]), (1.0, 1.0, 0.0), t=0.0)
+    grid.add_scan(np.empty((0, 2)), (1.0, 1.0, 0.0), t=3.0)
+    assert not grid.occupied.any()
+
+
+def test_stage1_discards_wall_returns_before_mapping():
+    """The disqualification rule, end to end through the mission code."""
+    from autonomy import Stage1
+    from arena import LENGTH
+    stage = Stage1(localizer=None)
+    pose = (6.5, 2.5, 0.0)          # east wall 2.5 m ahead, inside range
+    stage.estimator.x, stage.estimator.y = pose[0], pose[1]
+    stage.phase = 'TO_EXCAVATION'
+    # A wall return 1 m ahead of the far wall would be x = LENGTH; make the
+    # scan see the east wall dead ahead and one rock.
+    angles = np.linspace(-math.pi, math.pi, 720, endpoint=False)
+    ranges = np.full(720, np.inf)
+    ahead = np.argmin(np.abs(angles))
+    for k in range(-60, 61):
+        a = angles[ahead + k]
+        ranges[ahead + k] = (LENGTH - pose[0]) / math.cos(a)
+    rock_beam = np.argmin(np.abs(angles - 0.6))
+    ranges[rock_beam - 1:rock_beam + 2] = 1.2
+    # tick() takes laser-frame scans; the laser faces backwards.
+    laser = np.roll(ranges, 360)
+    stage.tick((laser, -math.pi, 2 * math.pi / 720, 0.15, 12.0), 0.0, 0.1)
+    assert stage.walls_discarded > 50
+    assert 1 <= stage.map.hits.sum() <= 3, (
+        'expected the rock, and only the rock, in the map')
+
+
 # ----------------------------------------------------------------- mission
 @pytest.mark.slow
 def test_a_full_two_cycle_mission_on_the_diagram_layout():

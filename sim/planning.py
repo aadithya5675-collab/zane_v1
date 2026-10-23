@@ -30,19 +30,64 @@ from arena import LENGTH, WIDTH
 
 
 class ObstacleMap:
-    """Hit counts on a grid over the arena."""
+    """Hit evidence on a grid over the arena.
 
-    def __init__(self, resolution=0.05, hits_to_occupy=3, max_range=4.0):
-        """``hits_to_occupy`` scans must agree before a cell counts."""
+    Three things keep one bad moment from walling off a route, and keep a
+    mistake from lasting the whole run. Each can be switched off.
+
+    * Hits must be *independent*. At 10 Hz, three hits is 0.3 s of the same
+      glint seen from the same spot, which proves nothing. A cell only gains
+      a hit if ``min_hit_interval`` seconds have passed since its last one,
+      or the rover has moved ``min_hit_move`` metres since then.
+    * Optional: seeing through a cell clears it (``clear_rays``, OFF by
+      default). Every return proves the ray up to it was empty, so cells
+      along each ray lose ``free_decrement`` -- except cells next to anything
+      hit on this scan, so a ray grazing a rock's edge does not erode it.
+      Off because in the full mission simulation it made things worse: a
+      20-40 cm rock is not in every beam's path at every range, rays passing
+      over it erased it, and the legacy planner then hit walls 139 times on
+      the diagram layout. Ray clearing on a 2-D LiDAR over low rocks is
+      unsafe until the beam geometry says otherwise.
+    * Optional decay (``decay_per_s``), off by default because rocks do not
+      move; ray clearing is what removes errors.
+    """
+
+    def __init__(self, resolution=0.05, hits_to_occupy=3, max_range=4.0,
+                 min_hit_interval=0.25, min_hit_move=0.10, clear_rays=False,
+                 free_decrement=1.0, decay_per_s=0.0, max_hits=20.0):
+        """``hits_to_occupy`` independent hits must agree before a cell counts."""
         self.res = float(resolution)
         self.nx = int(round(LENGTH / self.res))
         self.ny = int(round(WIDTH / self.res))
-        self.hits = np.zeros((self.nx, self.ny), dtype=np.int16)
-        self.hits_to_occupy = int(hits_to_occupy)
+        self.hits = np.zeros((self.nx, self.ny), dtype=np.float32)
+        self.hits_to_occupy = float(hits_to_occupy)
         self.max_range = float(max_range)
+        self.min_hit_interval = float(min_hit_interval)
+        self.min_hit_move = float(min_hit_move)
+        self.clear_rays = bool(clear_rays)
+        self.free_decrement = float(free_decrement)
+        self.decay_per_s = float(decay_per_s)
+        self.max_hits = float(max_hits)
+        self._last_t = np.full((self.nx, self.ny), -np.inf)
+        self._last_x = np.zeros((self.nx, self.ny))
+        self._last_y = np.zeros((self.nx, self.ny))
+        self._clock = 0.0
+        self._previous_t = None
 
-    def add_scan(self, points_body, pose):
-        """Fold one scan (body-frame points) in at the estimated ``pose``."""
+    def add_scan(self, points_body, pose, t=None):
+        """Fold one scan (body-frame points) in at the estimated ``pose``.
+
+        ``t`` is the scan time in seconds. Without it, calls are taken to be
+        0.1 s apart, the LiDAR's period.
+        """
+        if t is None:
+            self._clock += 0.1
+            t = self._clock
+        t = float(t)
+        if self.decay_per_s > 0.0 and self._previous_t is not None:
+            self.hits -= self.decay_per_s * max(0.0, t - self._previous_t)
+            np.maximum(self.hits, 0.0, out=self.hits)
+        self._previous_t = t
         if points_body.size == 0:
             return
         near = np.hypot(points_body[:, 0], points_body[:, 1]) < self.max_range
@@ -51,13 +96,53 @@ class ObstacleMap:
         c, s = math.cos(yaw), math.sin(yaw)
         wx = x + c * pts[:, 0] - s * pts[:, 1]
         wy = y + s * pts[:, 0] + c * pts[:, 1]
-        ix = (wx / self.res).astype(int)
-        iy = (wy / self.res).astype(int)
+        ix = np.floor(wx / self.res).astype(int)
+        iy = np.floor(wy / self.res).astype(int)
         ok = (ix >= 0) & (ix < self.nx) & (iy >= 0) & (iy < self.ny)
         cells = np.unique(np.column_stack((ix[ok], iy[ok])), axis=0)
+
+        if self.clear_rays and pts.shape[0]:
+            self._clear_along(x, y, wx, wy, cells)
+
         if cells.size:
-            np.add.at(self.hits, (cells[:, 0], cells[:, 1]), 1)
-            np.minimum(self.hits, 1000, out=self.hits)
+            ci, cj = cells[:, 0], cells[:, 1]
+            fresh = ((t - self._last_t[ci, cj] >= self.min_hit_interval)
+                     | (np.hypot(x - self._last_x[ci, cj],
+                                 y - self._last_y[ci, cj])
+                        >= self.min_hit_move))
+            ci, cj = ci[fresh], cj[fresh]
+            self.hits[ci, cj] = np.minimum(self.hits[ci, cj] + 1.0,
+                                           self.max_hits)
+            self._last_t[ci, cj] = t
+            self._last_x[ci, cj] = x
+            self._last_y[ci, cj] = y
+
+    def _clear_along(self, x, y, wx, wy, hit_cells):
+        """Lower the evidence in cells the rays passed through."""
+        protect = np.zeros((self.nx, self.ny), dtype=bool)
+        if hit_cells.size:
+            protect[hit_cells[:, 0], hit_cells[:, 1]] = True
+            protect = _dilate(protect, 1.5)
+        lengths = np.hypot(wx - x, wy - y)
+        steps = np.arange(0.0, float(lengths.max()) + self.res, self.res * 0.5)
+        if steps.size == 0:
+            return
+        # (rays, samples) grid of points along each ray, stopping two cells
+        # short of the return.
+        frac = steps[None, :] / np.maximum(lengths[:, None], 1e-9)
+        valid = steps[None, :] < (lengths[:, None] - 2.0 * self.res)
+        sx = x + frac * (wx - x)[:, None]
+        sy = y + frac * (wy - y)[:, None]
+        ci = np.floor(sx[valid] / self.res).astype(int)
+        cj = np.floor(sy[valid] / self.res).astype(int)
+        ok = (ci >= 0) & (ci < self.nx) & (cj >= 0) & (cj < self.ny)
+        free = np.unique(np.column_stack((ci[ok], cj[ok])), axis=0)
+        if free.size == 0:
+            return
+        keep = ~protect[free[:, 0], free[:, 1]]
+        free = free[keep]
+        self.hits[free[:, 0], free[:, 1]] = np.maximum(
+            self.hits[free[:, 0], free[:, 1]] - self.free_decrement, 0.0)
 
     @property
     def occupied(self):

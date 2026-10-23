@@ -322,6 +322,58 @@ lidar_navigator:
     # Radius in metres of each candidate arc, tightest first.
     arc_radii: [0.35, 0.5, 0.8, 1.5]
 
+    # --- October 2026 driving changes (see CHANGES.md). Every one of these
+    # is UNVERIFIED ON HARDWARE and has a switch so it can be turned off on
+    # the floor. None raises a speed or lowers a stop distance.
+    #
+    #   settle_mode        - 'scan': stop waiting once two scans agree and the
+    #                        gyro is still (min settle_min_time, max
+    #                        settle_time). 'fixed': the old settle_time timer.
+    settle_mode: scan
+    settle_min_time: 0.20
+    settle_range_tolerance: 0.03
+    settle_yaw_rate: 0.05
+    #   turn_profile       - OFF. Decel cap plus finishing turn_lead_time early
+    #                        by the measured rate. Cut overshoot in
+    #                        tools/turn_bench.py but left turns short in the
+    #                        full benchmark. Try it if turns overshoot.
+    turn_profile: false
+    turn_decel: 1.5
+    turn_lead_time: 0.15
+    #   turn_shorten_when_blocked - finish a partial turn where the body still
+    #                        fits instead of abandoning it and cooling down.
+    turn_shorten_when_blocked: true
+    #   hold_turn_direction - refuse pivots the other way for
+    #                        turn_direction_hold s after committing to a turn
+    #                        direction (unless nothing else is possible). The
+    #                        single biggest win in simulation.
+    hold_turn_direction: true
+    turn_direction_hold: 4.0
+    #   replan_while_moving - OFF. Re-plan from a moving scan when an arc
+    #                        expires with the lane past stop_distance. Neutral
+    #                        in simulation.
+    replan_while_moving: false
+    #   margin_escape      - points already inside the margin only block
+    #                        manoeuvres that bring the body closer to them.
+    margin_escape: true
+    #   goal_turn_when_behind - goal-seeking only (sim/autonomy.py): turn
+    #                        towards a goal behind the rover, never drop it.
+    goal_turn_when_behind: true
+    #   scaled_hold_check  - re-check a held manoeuvre against what it can
+    #                        deliver, as it was chosen; a reverse is no longer
+    #                        dropped one cycle after being chosen.
+    scaled_hold_check: true
+    #   reject_short_straight - just past stop_distance, do not offer a
+    #                        straight run that would cross it within
+    #                        commit_time (the forward-stop-reverse loop).
+    reject_short_straight: true
+    #   detect_hunting     - stuck if hunting_rotation rad turned since last
+    #                        progress while the heading stayed within
+    #                        hunting_span rad (back-and-forth see-saw).
+    detect_hunting: true
+    hunting_rotation: 1.5
+    hunting_span: 0.8
+
     # The LiDAR is mounted facing the rover's rear, so beam zero points
     # backwards and every bearing needs turning through 180 degrees. VERIFY
     # THIS ON THE FLOOR before the first drive: put an object a metre in front
@@ -336,6 +388,16 @@ lidar_navigator:
     # a chair leg, so anything closer than protect_within is always kept.
     despeckle_radius: 0.12
     protect_within: 1.0
+    # 'grid' (spatial hash) or 'matrix' (all pairs). Identical output; grid
+    # is 7-13x faster on the laptop. Unverified timing on the Pi.
+    despeckle_method: grid
+    # Far returns (beyond protect_within) must appear in two consecutive
+    # scans, within temporal_radius after correcting for the turn between
+    # them. Near returns are never delayed. A scan gap over
+    # temporal_reset_gap s restarts the history. Unverified on hardware.
+    temporal_filter: true
+    temporal_radius: 0.15
+    temporal_reset_gap: 0.3
 
     # Hold still while the camera sees a hand. Placeholder for the camera
     # pairing; the topic is /hand_detected.

@@ -268,14 +268,33 @@ def test_the_alignment_weight_has_a_usable_band(weight):
         f'x={pose[0]:.2f}')
 
 
-def test_too_much_alignment_weight_wedges_the_rover():
+#: The October 2026 planner switches, all off: the planner as it was.
+LEGACY_PLANNER = dict(
+    settle_mode='fixed', turn_shorten_when_blocked=False,
+    hold_turn_direction=False, margin_escape=False, scaled_hold_check=False,
+    reject_short_straight=False, goal_turn_when_behind=False)
+
+
+def test_too_much_alignment_weight_wedges_the_old_planner():
     """Documents the failure, so the tuning is not mistaken for arbitrary."""
     settings = dict(GOAL_SEEKING)
     settings['weight_alignment'] = 1.4          # as shipped for course-holding
+    settings.update(LEGACY_PLANNER)
     planner = GoalSeekingPlanner(PlannerConfig(**settings))
     pose, collided, mission = drive_to_goal(planner, Mission(), (1.0, 1.2, 0.0))
     assert not collided, 'it should wedge safely, not crash'
-    assert mission.phase == TO_EXCAVATION, (
-        'this case is supposed to demonstrate the rover getting stuck; if it '
-        'now succeeds, the local planner improved and GOAL_SEEKING can be '
-        'revisited')
+    assert mission.phase == TO_EXCAVATION
+
+
+def test_the_current_planner_gets_through_despite_heavy_alignment():
+    """The turn hold and the reverse fix got it out of that wedge.
+
+    Simulation only; GOAL_SEEKING's lighter weight_alignment stays the
+    recommendation until the floor agrees.
+    """
+    settings = dict(GOAL_SEEKING)
+    settings['weight_alignment'] = 1.4
+    planner = GoalSeekingPlanner(PlannerConfig(**settings))
+    pose, collided, mission = drive_to_goal(planner, Mission(), (1.0, 1.2, 0.0))
+    assert not collided
+    assert mission.phase != TO_EXCAVATION, f'still wedged at {pose}'

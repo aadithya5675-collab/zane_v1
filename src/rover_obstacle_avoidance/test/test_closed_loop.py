@@ -91,17 +91,10 @@ def test_it_takes_the_wide_door_when_offered_a_choice(planner):
 # ------------------------------------------------------------ hard scenarios
 @pytest.mark.parametrize('use_imu', [
     pytest.param(True, id='imu'),
-    pytest.param(False, id='dead-reckoned', marks=pytest.mark.xfail(
-        reason=(
-            'Known limitation of dead-reckoned turning, 2026-09-18. In a '
-            'corridor sealed at BOTH ends the way out lies about 160 degrees '
-            'round -- further than one planning horizon of turn (103 degrees) '
-            '-- so no single manoeuvre reaches it and the choice of which way '
-            'to swing alternates between cycles instead of converging. The '
-            'rover is safe throughout. The note here used to say that fixing '
-            'it meant carrying a turn across several cycles rather than '
-            're-deciding the direction each time; that is exactly what the '
-            'IMU TURN state does, and the imu case above now passes.'))),
+    # Was xfail (2026-09-18): without an IMU the swing direction alternated
+    # between cycles in a corridor sealed at both ends. hold_turn_direction
+    # (October 2026) keeps it turning one way, and it now escapes.
+    pytest.param(False, id='dead-reckoned'),
 ])
 def test_it_escapes_a_dead_end_corridor(planner, use_imu):
     """Driven into a closed corridor, it must get itself out again."""
@@ -333,17 +326,10 @@ def test_it_returns_to_its_original_heading_after_a_detour(planner):
 
 @pytest.mark.parametrize('use_imu', [
     pytest.param(True, id='imu'),
-    pytest.param(False, id='dead-reckoned', marks=pytest.mark.xfail(
-        reason=(
-            'Known limitation of dead-reckoned turning, 2026-09-18. In a '
-            'corridor sealed at BOTH ends the way out lies about 160 degrees '
-            'round -- further than one planning horizon of turn (103 degrees) '
-            '-- so no single manoeuvre reaches it and the choice of which way '
-            'to swing alternates between cycles instead of converging. The '
-            'rover is safe throughout. The note here used to say that fixing '
-            'it meant carrying a turn across several cycles rather than '
-            're-deciding the direction each time; that is exactly what the '
-            'IMU TURN state does, and the imu case above now passes.'))),
+    # Was xfail (2026-09-18): without an IMU the swing direction alternated
+    # between cycles in a corridor sealed at both ends. hold_turn_direction
+    # (October 2026) keeps it turning one way, and it now escapes.
+    pytest.param(False, id='dead-reckoned'),
 ])
 def test_realigning_never_turns_it_back_into_a_dead_end(planner, use_imu):
     """Coming back onto course must not undo an escape.

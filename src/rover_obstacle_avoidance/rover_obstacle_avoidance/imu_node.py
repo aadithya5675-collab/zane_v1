@@ -40,7 +40,8 @@ from geometry_msgs.msg import Twist
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from rover_obstacle_avoidance.mpu6050 import MPU6050, YawTracker
+from rover_obstacle_avoidance.mpu6050 import (MPU6050, YawTracker,
+                                              paced_samples)
 from std_msgs.msg import Bool, Float32, String
 
 
@@ -170,8 +171,13 @@ class ImuNode(Node):
             f'calibrating gyro from {count} samples -- KEEP THE ROVER STILL')
         samples = []
         try:
-            for _ in range(count):
-                samples.append(self.imu.read_gyro()[2])
+            # Paced at the chip's output rate. Read back to back, 500 reads
+            # finish in a fraction of a second and many return the same
+            # register contents twice, so the "500 samples" were really a
+            # few dozen and the bias was averaged over far less time than
+            # the parameter promised.
+            samples = paced_samples(lambda: self.imu.read_gyro()[2], count,
+                                    1.0 / max(1.0, self.imu.sample_rate))
         except OSError as error:
             self._lost(error)
             return

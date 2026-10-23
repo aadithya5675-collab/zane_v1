@@ -40,7 +40,9 @@ def wall_points(arena, step=0.05):
     return points
 
 
-ARENA = Arena()
+#: These tests were written in the legacy centred frame (y from -2.5 to
+#: 2.5), so they say so explicitly. New code uses Arena(), the corner frame.
+ARENA = Arena.centred()
 
 
 # --------------------------------------------------------------- the basics
@@ -157,3 +159,59 @@ def test_a_realistic_scan_keeps_only_the_obstacle_field():
     assert len(obstacles) == len(field), (
         f'expected {len(field)} obstacle returns, got {len(obstacles)}')
     assert len(wall) > 300
+
+
+# ----------------------------------------------- frames and the line fit
+def test_the_default_arena_is_the_shared_corner_frame():
+    """Same frame as sim/arena.py: x 0..9, y 0..5."""
+    arena = Arena()
+    assert (arena.x_min, arena.x_max, arena.y_min, arena.y_max) == (
+        0.0, 9.0, 0.0, 5.0)
+    assert (Arena.centred().y_min, Arena.centred().y_max) == (-2.5, 2.5)
+
+
+@pytest.mark.parametrize('gap', [0.10, 0.15, 0.30, 0.45])
+def test_a_rock_close_to_a_wall_survives_a_stale_pose(gap):
+    """The band widens to 60 cm on a stale pose; the rock must not go."""
+    pose = (4.0, 0.0, 0.0)
+    rock = [(5.0 + dx, ARENA.y_max - gap) for dx in (0.0, 0.05, 0.1)]
+    body = to_body(wall_points(ARENA) + rock, pose)
+    obstacles, _ = WallFilter(ARENA).split(body, pose, since_fix=100.0)
+    assert len(obstacles) == len(rock), (
+        f'rock {gap:.2f} m from the wall was eaten on a stale pose')
+
+
+def test_without_the_line_fit_a_stale_pose_eats_the_rock():
+    """Documents what the fit is for."""
+    pose = (4.0, 0.0, 0.0)
+    rock = [(5.0, ARENA.y_max - 0.3)]
+    body = to_body(wall_points(ARENA) + rock, pose)
+    obstacles, _ = WallFilter(ARENA, fit_walls=False).split(
+        body, pose, since_fix=100.0)
+    assert len(obstacles) == 0
+
+
+def test_the_line_fit_still_removes_walls_under_pose_error():
+    truth = (4.5, 0.0, 0.0)
+    believed = (4.7, 0.15, math.radians(2.0))
+    body = to_body(wall_points(ARENA), truth)
+    obstacles, _ = WallFilter(ARENA).split(body, believed, since_fix=100.0)
+    assert len(obstacles) / len(body) < 0.05
+
+
+def test_a_rock_near_an_unseen_wall_survives_a_stale_pose():
+    """Glass walls the LiDAR cannot see leave nothing to fit a line to."""
+    pose = (4.0, 0.0, 0.0)
+    rock = [(5.0 + dx, ARENA.y_max - 0.35) for dx in (0.0, 0.05, 0.1)]
+    obstacles, _ = WallFilter(ARENA).split(to_body(rock, pose), pose,
+                                           since_fix=100.0)
+    assert len(obstacles) == len(rock)
+
+
+def test_the_corner_frame_works_the_same():
+    arena = Arena()
+    pose = (4.0, 2.5, 0.0)
+    rock = [(5.0, arena.y_max - 0.2), (5.05, arena.y_max - 0.2)]
+    body = to_body(wall_points(arena) + rock, pose)
+    obstacles, _ = WallFilter(arena).split(body, pose, since_fix=50.0)
+    assert len(obstacles) == len(rock)

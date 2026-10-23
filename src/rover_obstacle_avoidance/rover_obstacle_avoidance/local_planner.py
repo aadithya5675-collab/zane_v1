@@ -291,6 +291,73 @@ class PlannerConfig:
         # produced a "tightest" arc of 0.11 m radius -- smaller than the rover
         # -- which is a pivot wearing a disguise.
         self.arc_radii = (0.35, 0.5, 0.8, 1.5)
+
+        # ---- October 2026 driving changes. Each has a switch so it can be
+        # turned off on the floor if it does worse there than in simulation.
+        # All of them are unverified on hardware.
+        #
+        # Settling. 'fixed' waits settle_time every halt, as before. 'scan'
+        # ends the wait as soon as two consecutive scans agree on the room
+        # ahead and the gyro says the body has stopped rotating, but never
+        # sooner than settle_min_time and never later than settle_time. The
+        # point of settling is a scan that is not smeared; once the scans
+        # agree, that has been achieved and waiting longer buys nothing.
+        self.settle_mode = 'scan'
+        # 0.2 s measured better than 0.1 in the benchmark: at 0.1 the second
+        # scan often agreed while the body was still coasting.
+        self.settle_min_time = 0.20        # s
+        self.settle_range_tolerance = 0.03  # m change in lane ahead between scans
+        self.settle_yaw_rate = 0.05        # rad/s below which the body is still
+        # Turn profile: cap the commanded rate by what can be shed before the
+        # target at turn_decel, and finish early by the rotation the body
+        # will still make in turn_lead_time (command latency plus ESC lag)
+        # rather than discovering the overshoot a cycle later. OFF by default:
+        # in tools/turn_bench.py it cut overshoot (2.2 -> 1.6 deg, and
+        # 6.3 -> 3.6 deg at twice the lag), but in tools/benchmark_nav.py the
+        # early finish left turns short and the rover then missed narrow
+        # gaps it had been aimed at. Turn it on if floor logs show turns
+        # overshooting turn_tolerance. At these gains the decel cap alone
+        # never binds; turn_lead_time is the part that acts.
+        self.turn_profile = False
+        self.turn_decel = 1.5              # rad/s^2
+        self.turn_lead_time = 0.15         # s
+        # A partial turn whose remaining sweep shrinks by scan noise is
+        # finished where it can safely stop, instead of being abandoned and
+        # cooled down for turn_cooldown -- which is what handed the corner
+        # back to the open-loop pivots that flip direction.
+        self.turn_shorten_when_blocked = True
+        # Once the rover has committed to turning one way, pivots the other
+        # way are refused for this long (unless nothing else is feasible),
+        # so a corner is worked round in one direction instead of see-sawing.
+        self.hold_turn_direction = True
+        self.turn_direction_hold = 4.0     # s
+        # When a committed arc runs out with the lane still longer than
+        # stop_distance, re-plan immediately while moving instead of
+        # stopping, settling and re-planning from rest. OFF by default: it
+        # measured neutral in simulation (614 vs 615 s), so it does not earn
+        # the risk of planning from a moving scan until the floor says so.
+        self.replan_while_moving = False
+        # Points already inside the safety margin at the start of a
+        # manoeuvre (the body is 0-6 cm from something) used to make every
+        # manoeuvre "collide" at its first pose, including moving away.
+        # With this on they only block a manoeuvre that brings the body
+        # closer to them than it already is.
+        self.margin_escape = True
+        # Only used when the planner is steering for a goal rather than
+        # back onto its starting line (see GoalPlanner in sim/autonomy.py):
+        # a goal behind the rover is turned towards, never dropped.
+        self.goal_turn_when_behind = True
+        # Re-check a held manoeuvre against what it can possibly deliver,
+        # the way score() chose it, rather than against min_progress.
+        self.scaled_hold_check = True
+        # When re-planning with the lane ahead only just past stop_distance,
+        # do not offer a straight run that will cross it within commit_time.
+        self.reject_short_straight = True
+        # Stuck when it has turned this much since last making ground while
+        # the heading stayed within hunting_span: back-and-forth hunting.
+        self.detect_hunting = True
+        self.hunting_rotation = 1.5        # rad accumulated
+        self.hunting_span = 0.8            # rad, about 45 degrees
         for key, value in kwargs.items():
             if not hasattr(self, key):
                 raise AttributeError(f'unknown planner setting: {key}')
@@ -322,6 +389,7 @@ class LocalPlanner:
         self._clock = 0.0
         self._last_progress_clock = 0.0
         self._rotation_since_progress = 0.0
+        self._turn_span = [0.0, 0.0, 0.0]
         # The opening the current manoeuvre was chosen to aim at, kept so a
         # status line sampled mid-commit still says what the rover is heading
         # for instead of reporting no gap at all.
@@ -356,6 +424,15 @@ class LocalPlanner:
         self._turn_elapsed = 0.0
         self._turn_initial = 0.0
         self._turn_cooldown_until = float('-inf')
+        # Scan-quality settling: the lane ahead on the previous cycle.
+        self._last_ahead = None
+        # Direction of the current turning effort (+1 left, -1 right) and
+        # until when other-way pivots are refused.
+        self._turn_side = 0.0
+        self._turn_side_until = float('-inf')
+        self._last_dt = 0.1
+        #: True when desired_bearing is a goal rather than the start line.
+        self.course_is_goal = False
 
     @property
     def required_gap_width(self):
@@ -401,8 +478,12 @@ class LocalPlanner:
         self._history.clear()
         self._last_progress_clock = self._clock
         self._rotation_since_progress = 0.0
+        self._turn_span = [0.0, 0.0, 0.0]
         self._turn_goal = None
         self._turn_elapsed = 0.0
+        self._last_ahead = None
+        self._turn_side = 0.0
+        self._turn_side_until = float('-inf')
         if not keep_heading:
             self._heading_offset = 0.0
             # Take wherever the rover is pointing now as the new course,
@@ -447,13 +528,32 @@ class LocalPlanner:
         min_clear = float('inf')
         blocked_at = None
         previous = poses[0]
+        # Points already inside the margin where the rover stands. Held to a
+        # different test (see PlannerConfig.margin_escape): they may stay
+        # inside the margin, but must not get closer to the true body.
+        intruders = None
+        if cfg.margin_escape and points.shape[0]:
+            inside = self.footprint.contains(points, inflated=True)
+            if inside.any():
+                intruders = points[inside]
+                intruder_start = self.footprint.clearances(intruders)
+                points = points[~inside]
         for index in range(1, poses.shape[0]):
             pose = poses[index]
             if self.footprint.collides(points, tuple(pose)):
                 blocked_at = index
                 break
+            if intruders is not None:
+                now = self.footprint.clearances(intruders, tuple(pose))
+                if np.any((now <= 0.0) | (now < intruder_start - 0.005)):
+                    blocked_at = index
+                    break
             clearance = self.footprint.min_clearance(points, tuple(pose),
                                                      inflated=True)
+            if intruders is not None:
+                # Inside the margin is zero inflated clearance; reporting it
+                # keeps "scrapes past" checks honest.
+                clearance = 0.0
             min_clear = min(min_clear, clearance)
             free_dist += math.hypot(pose[0] - previous[0], pose[1] - previous[1])
             free_rot += abs(normalise_angle(pose[2] - previous[2]))
@@ -578,6 +678,7 @@ class LocalPlanner:
         only sometimes is fine -- an IMU that drops out mid-run degrades, it
         does not break.
         """
+        self._last_dt = dt
         self._ingest_yaw(yaw, dt, executed)
         decision = self._decide(points, dt)
         if executed:
@@ -633,6 +734,13 @@ class LocalPlanner:
         if self.state == MANEUVER:
             self._commit_rotation += rotation
         self._rotation_since_progress += rotation
+        self._track_turn_span(self._yaw_delta)
+
+    def _track_turn_span(self, signed):
+        """Net turn since progress, and the extremes it has reached."""
+        net = self._turn_span[0] + signed
+        self._turn_span = [net, min(self._turn_span[1], net),
+                           max(self._turn_span[2], net)]
 
     def _advance(self, decision, dt):
         """Dead-reckon where the commanded twist will put the rover.
@@ -671,6 +779,15 @@ class LocalPlanner:
             if self.state == MANEUVER:
                 self._commit_rotation += abs(decision.angular) * dt
             self._rotation_since_progress += abs(decision.angular) * dt
+            self._track_turn_span(decision.angular * dt)
+        if (self.config.scaled_hold_check and decision.linear < 0.0
+                and self._reversed_distance > self.config.max_backoff):
+            # Reversing past max_backoff happens only when nothing else is
+            # possible, and it is not getting anywhere: it must not read as
+            # progress, or a boxed-in rover creeping backwards is never
+            # reported stuck. This pose exists only to answer "has it
+            # moved", so the creep is simply not added to it.
+            x, y = self._pose[0], self._pose[1]
         self._pose = [x, y, normalise_angle(yaw)]
         self._clock += dt
         self._history.append((self._clock, x, y))
@@ -680,6 +797,7 @@ class LocalPlanner:
         if self._recent_displacement() >= self.config.stuck_distance:
             self._last_progress_clock = self._clock
             self._rotation_since_progress = 0.0
+            self._turn_span = [0.0, 0.0, 0.0]
 
     def _begin_commit(self, primitive, target_heading):
         """Note how far this commitment is meant to turn before it expires.
@@ -737,18 +855,58 @@ class LocalPlanner:
         self._turn_reason = reason
         self._turn_elapsed = 0.0
         self._last_angular = math.copysign(self.config.pivot_speed, bearing)
+        self._note_turn_side(bearing)
+
+    def _note_turn_side(self, angular):
+        """Remember which way the rover is working round, for the hold."""
+        if abs(angular) < 1e-9:
+            return
+        self._turn_side = 1.0 if angular > 0.0 else -1.0
+        self._turn_side_until = self._clock + self.config.turn_direction_hold
+
+    def _side_held(self):
+        """Return +1/-1 while other-way pivots are refused, else 0."""
+        cfg = self.config
+        if not cfg.hold_turn_direction or self._clock >= self._turn_side_until:
+            return 0.0
+        return self._turn_side
 
     def _turn_command(self, error):
         """Return the angular rate that closes ``error`` without overshooting.
 
         Proportional, floored so it cannot stall inside the ESC deadband, and
         capped at the normal pivot speed so a large turn is no more violent
-        than any other manoeuvre.
+        than any other manoeuvre. With ``turn_profile`` the cap also falls
+        as sqrt(2 * decel * error), the fastest rate that can still be shed
+        before the target.
         """
         cfg = self.config
-        magnitude = min(cfg.pivot_speed,
-                        max(cfg.turn_min_speed, cfg.turn_gain * abs(error)))
+        ceiling = cfg.pivot_speed
+        if cfg.turn_profile:
+            ceiling = min(ceiling, math.sqrt(2.0 * cfg.turn_decel * abs(error)))
+        magnitude = min(ceiling, max(cfg.turn_min_speed,
+                                     cfg.turn_gain * abs(error)))
+        magnitude = max(magnitude, cfg.turn_min_speed)
         return math.copysign(magnitude, error)
+
+    def _turn_arrived(self, error):
+        """Report whether the turn is done, allowing for rotation in flight.
+
+        The body keeps turning for a moment after the command drops: one
+        cycle of latency plus the ESC and gearbox lag. With ``turn_profile``
+        the measured rate times ``turn_lead_time`` is counted as already
+        achieved, so the stop is commanded in time to land inside the
+        tolerance instead of a cycle late.
+        """
+        cfg = self.config
+        if abs(error) <= cfg.turn_tolerance:
+            return True
+        if not cfg.turn_profile or self._last_dt <= 0.0:
+            return False
+        rate = self._yaw_delta / self._last_dt
+        if rate * error <= 0.0:
+            return False
+        return abs(error) - abs(rate) * cfg.turn_lead_time <= cfg.turn_tolerance
 
     def _abandon_turn(self, reason, ahead):
         """Stop turning and go back to planning, without retrying at once."""
@@ -776,11 +934,12 @@ class LocalPlanner:
             # was fitted to remove, so it stops and re-plans from the scan.
             return self._abandon_turn('IMU lost mid-turn, re-planning', ahead)
 
-        if abs(error) <= cfg.turn_tolerance:
+        if self._turn_arrived(error):
             self._turn_goal = None
             self._last_angular = 0.0
             self.state = HALT
             self._halt_elapsed = 0.0
+            self._last_ahead = None
             return None
 
         if self._turn_elapsed >= cfg.turn_timeout:
@@ -792,10 +951,29 @@ class LocalPlanner:
         # The room is re-checked every cycle, because the turn takes seconds
         # and people walk about. Only the rotation still to go is checked --
         # what the body has already swept through, it has already survived.
-        if self._pivot_clearance(points, error) < abs(error) - cfg.turn_tolerance:
-            return self._abandon_turn(
-                f'turn to {math.degrees(self._turn_initial):+.0f}deg blocked '
-                f'with {math.degrees(error):+.0f}deg still to go', ahead)
+        reachable = self._pivot_clearance(points, error)
+        if reachable < abs(error) - cfg.turn_tolerance:
+            if cfg.turn_shorten_when_blocked:
+                # Stop short where the body still fits, keeping what has
+                # been turned so far. Only abandon outright when there is
+                # nothing left to sweep at all.
+                usable = reachable - cfg.turn_clearance_margin
+                if usable > cfg.turn_tolerance:
+                    self._turn_goal = normalise_angle(
+                        self._yaw + math.copysign(usable, error))
+                    error = math.copysign(usable, error)
+                else:
+                    self._turn_goal = None
+                    self._last_angular = 0.0
+                    self.state = HALT
+                    self._halt_elapsed = 0.0
+                    self._last_ahead = None
+                    return None
+            else:
+                return self._abandon_turn(
+                    f'turn to {math.degrees(self._turn_initial):+.0f}deg '
+                    f'blocked with {math.degrees(error):+.0f}deg still to go',
+                    ahead)
 
         angular = self._turn_command(error)
         return Decision(0.0, angular, TURN,
@@ -811,6 +989,7 @@ class LocalPlanner:
         self._history.clear()
         self._last_progress_clock = self._clock
         self._rotation_since_progress = 0.0
+        self._turn_span = [0.0, 0.0, 0.0]
 
     def _recent_displacement(self):
         """Return how far the rover has got from where it was a window ago."""
@@ -833,8 +1012,19 @@ class LocalPlanner:
         if self._clock - self._last_progress_clock < cfg.stuck_window:
             return False
         rotation = self._rotation_since_progress
-        return (rotation >= cfg.max_search_rotation
-                or rotation <= cfg.min_search_rotation)
+        if (rotation >= cfg.max_search_rotation
+                or rotation <= cfg.min_search_rotation):
+            return True
+        if cfg.detect_hunting:
+            # A third failure: swinging back and forth over the same few
+            # degrees. Plenty of rotation, almost none of it net -- the
+            # heading never leaves a narrow band. Neither test above sees it,
+            # and in a sealed box it ran for 28 s before the full-circle
+            # test finally tripped.
+            span = self._turn_span[2] - self._turn_span[1]
+            return (rotation >= cfg.hunting_rotation
+                    and span <= cfg.hunting_span)
+        return False
 
     def _decide(self, points, dt):
         """Produce the decision itself; see :meth:`plan`."""
@@ -876,7 +1066,7 @@ class LocalPlanner:
 
         if self.state == HALT:
             self._halt_elapsed += dt
-            if self._halt_elapsed < cfg.settle_time:
+            if not self._settled(ahead, dt):
                 return Decision(0.0, 0.0, HALT, 'STOP',
                                 f'obstacle at {ahead:.2f}m, settling before plan',
                                 front_distance=ahead)
@@ -895,6 +1085,26 @@ class LocalPlanner:
             return self._choose(points, ahead, dt)
 
         return self._choose(points, ahead, dt)
+
+    def _settled(self, ahead, dt):
+        """Decide whether the rover has been still long enough to plan.
+
+        'fixed' is the original timer. 'scan' accepts as soon as the lane
+        ahead reads the same on two consecutive scans and the gyro shows no
+        rotation; without a gyro it also wants twice the minimum time, as it
+        has nothing but the scans to say the body has stopped.
+        """
+        cfg = self.config
+        previous, self._last_ahead = self._last_ahead, ahead
+        if self._halt_elapsed >= cfg.settle_time:
+            return True
+        if cfg.settle_mode != 'scan' or self._halt_elapsed < cfg.settle_min_time:
+            return False
+        if previous is None or abs(ahead - previous) > cfg.settle_range_tolerance:
+            return False
+        if self.has_imu:
+            return abs(self._yaw_delta) / max(dt, 1e-3) <= cfg.settle_yaw_rate
+        return self._halt_elapsed >= 2.0 * cfg.settle_min_time
 
     def _cruise(self, points, ahead):
         """Drive on, and steer back onto the original line of travel.
@@ -915,6 +1125,8 @@ class LocalPlanner:
         with furniture in it meant almost never.
         """
         cfg = self.config
+        # Back on open floor: the corner the turn hold was for is behind us.
+        self._turn_side_until = float('-inf')
         error = self.desired_bearing
         straight = Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
                             f'lane clear for {ahead:.2f}m',
@@ -922,7 +1134,27 @@ class LocalPlanner:
         if (not cfg.restore_heading) or abs(error) < cfg.realign_threshold:
             self._last_angular = 0.0
             return straight
-        if abs(error) > cfg.realign_max_error:
+        if (self.course_is_goal and cfg.goal_turn_when_behind
+                and abs(error) > cfg.realign_max_error):
+            # A goal is not a course that can be abandoned: adopting the
+            # current heading would drive straight away from it, and since
+            # the goal bearing is recomputed every cycle the reset would not
+            # even stick. Turn towards it, measured if possible, as far as
+            # the body can sweep; otherwise fall through to the candidate
+            # search below, which scores against the goal bearing.
+            if self._turns_available():
+                reachable = self._pivot_clearance(points, error)
+                goal = min(abs(error),
+                           max(0.0, reachable - cfg.turn_clearance_margin))
+                if goal >= cfg.turn_min_angle:
+                    self._begin_turn(math.copysign(goal, error),
+                                     f'goal {math.degrees(error):+.0f}deg '
+                                     f'behind, turning to face it')
+                    return Decision(0.0, self._turn_command(error), TURN,
+                                    'GOAL_TURN', self._turn_reason,
+                                    gap=self._last_gap, front_distance=ahead,
+                                    turn_remaining=math.copysign(goal, error))
+        elif abs(error) > cfg.realign_max_error:
             # Too far round to be a correction. Take where it is pointing now
             # as the course; otherwise the rover spends the run turning away
             # from an obstacle and then turning straight back into it.
@@ -1014,16 +1246,35 @@ class LocalPlanner:
         if (self._commit_rotation >= self._commit_rotation_goal
                 or self._commit_elapsed >= cfg.commit_time):
             self._committed = None
-            self.state = CRUISE if ahead > cfg.clear_distance else HALT
             self._halt_elapsed = 0.0
+            self._last_ahead = None
+            if ahead > cfg.clear_distance:
+                self.state = CRUISE
+            elif (cfg.replan_while_moving and primitive.kind == 'forward'
+                  and ahead > cfg.stop_distance):
+                # The arc has run out but nothing is close: choose the next
+                # one now, from this scan, without stopping. A scan taken on
+                # a gentle arc is barely smeared; the reason for planning
+                # from rest is a scan taken while pivoting.
+                self.state = MANEUVER
+                return self._choose(points, ahead)
+            else:
+                self.state = HALT
             return None
         # Re-check every cycle: the world moves, and a committed manoeuvre
         # that has become unsafe must be abandoned immediately, not at the end
         # of its commit window.
         evaluation = self.evaluate(primitive, points)
+        needed = cfg.min_progress
+        if cfg.scaled_hold_check:
+            # Same scaling score() applies: a reverse at 0.025 m/s can only
+            # ever cover 7.5 cm, so holding it to 40% of min_progress (8.8
+            # cm) dropped every reverse one cycle after choosing it.
+            needed = min(cfg.min_progress,
+                         abs(primitive.linear) * cfg.horizon * 0.9)
         still_good = (evaluation.free_rotation >= cfg.min_pivot_rotation * 0.4
                       if primitive.kind == 'pivot'
-                      else evaluation.free_distance >= cfg.min_progress * 0.4)
+                      else evaluation.free_distance >= needed * 0.4)
         # Holding a manoeuvre for commit_time is what stops the rover
         # dithering, but a straight run is the one commitment that must not
         # outlive its justification. It is chosen while the lane is clear, and
@@ -1101,8 +1352,21 @@ class LocalPlanner:
         # and a turn the body cannot sweep through is not available at all. Any
         # of them and it falls through to the full evaluation below, which can
         # still arc, reverse or give up.
+        held = self._side_held()
         if must_clear and self._turns_available():
             bearing = normalise_angle(target_heading)
+            if held and bearing * held < 0.0:
+                # The best bearing has swapped sides. If the body can only
+                # get part of the way round to it, turning would undo the
+                # turn just made for a fraction of the gain -- the corner
+                # see-saw -- so the primitives below, filtered by the same
+                # hold, decide instead. If it can sweep the whole way to an
+                # opening that leads somewhere, that is not a see-saw, it is
+                # the way out: refusing it sent the rover 225 degrees the
+                # long way round in the full mission simulation.
+                reachable = self._pivot_clearance(points, bearing)
+                if reachable < abs(bearing) - cfg.turn_tolerance:
+                    bearing = 0.0
             wanted = abs(bearing)
             # Turn as far towards the opening as the body can actually sweep,
             # not all or nothing. Demanding the whole angle be clear meant
@@ -1139,6 +1403,43 @@ class LocalPlanner:
 
         evaluations = assess(allow_reverse=not spent)
         feasible = [ev for ev in evaluations if ev.feasible]
+        if cfg.reject_short_straight and not must_clear:
+            # Just outside stop_distance -- typically right after backing off
+            # -- straight on scores best because it travels furthest, then
+            # crosses stop_distance a few centimetres later and halts again:
+            # forward, stop, reverse, forward, for minutes. A straight run
+            # that cannot last its own commit window is not offered.
+            room = ahead - cfg.stop_distance
+            short = room < cfg.forward_speed * cfg.commit_time
+            others = [ev for ev in feasible if ev.primitive.name != 'FORWARD']
+            if short and others and len(others) < len(feasible):
+                for ev in feasible:
+                    if ev.primitive.name == 'FORWARD':
+                        ev.feasible = False
+                        ev.reason = (f'straight on reaches stop_distance in '
+                                     f'{room / cfg.forward_speed:.1f}s')
+                feasible = others
+        if held:
+            # Refuse pivots the other way while working round one way,
+            # unless that would leave nothing at all to do.
+            def same_way(evs):
+                return [ev for ev in evs
+                        if not (ev.primitive.kind == 'pivot'
+                                and ev.primitive.angular * held < 0.0)]
+            keep = same_way(feasible)
+            if not keep and spent:
+                # The only way left is to undo the turn. Backing off further
+                # to make room for it is the better trade, so reverse comes
+                # back before the hold is given up.
+                evaluations = assess(allow_reverse=True)
+                feasible = [ev for ev in evaluations if ev.feasible]
+                keep = same_way(feasible)
+            if keep and len(keep) < len(feasible):
+                for ev in feasible:
+                    if ev not in keep:
+                        ev.feasible = False
+                        ev.reason = 'holding the other turn direction'
+                feasible = keep
         if not feasible and spent:
             # Withholding reverse is meant to force a turn, not to strand
             # the rover. If refusing it leaves nothing at all, it comes
@@ -1190,6 +1491,8 @@ class LocalPlanner:
         self._commit_elapsed = 0.0
         self._begin_commit(primitive, target_heading)
         self._last_angular = primitive.angular
+        if primitive.kind == 'pivot':
+            self._note_turn_side(primitive.angular)
         reason = self._explain(chosen, gap)
         return Decision(primitive.linear, primitive.angular, MANEUVER,
                         primitive.name, reason, evaluations=evaluations,

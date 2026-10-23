@@ -102,8 +102,8 @@ class MotorDriverNode(Node):
         # 1. Validate Timeout parameter
         if not (0.10 <= self.cmd_timeout <= 0.50):
             self.get_logger().fatal(
-                f'Invalid motor_cmd_timeout: {
-                    self.cmd_timeout}. Must be between 0.10 and 0.50 s.')
+                f'Invalid motor_cmd_timeout: {self.cmd_timeout}. '
+                'Must be between 0.10 and 0.50 s.')
             raise ValueError('Unsafe motor_cmd_timeout configuration.')
 
         self.last_cmd_time = self.get_clock().now()

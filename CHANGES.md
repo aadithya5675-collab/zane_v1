@@ -1,0 +1,352 @@
+# Navigation changes — October 2026
+
+Work done on the laptop only, against pure-Python modules and the 2-D
+ray-cast simulator. **Nothing here has been run on the rover. Every
+behavioural change is unverified on hardware** and has a switch in
+`rover_params.yaml` so it can be turned off on the floor.
+
+A one-time backup of the untouched tree is at
+`../zane_v1_backup_original` (also: the tree was clean at commit `78665f6`,
+pushed to `origin/master`, before any of this started).
+
+Hard constraints held throughout: `shadow_mode` still defaults true; scan
+watchdog, command watchdog, fail-closed hardware PWM and the IMU-dropout
+fallback are untouched; no speed limit raised and no stop distance lowered;
+nothing in navigation reads arena-wall returns; pure modules import no ROS.
+
+---
+
+## 1. Benchmark
+
+`tools/benchmark_nav.py` drives the **production** `prepare_scan` and
+`LocalPlanner` through 10 scripted scenes (single box, offset box, slalom,
+doorway, wall with a side gap, wedged in a corner, four random clutter
+fields) in `test/sim_world.py`'s ray-caster. To keep it honest about turning
+the plant is not ideal: one cycle of command latency, a 0.15 s first-order
+motor lag, 1 cm range noise, a third of beams dropped (as the RPLIDAR does),
+gyro noise. `--phantoms N` adds N two-beam glints per scan (which despeckle
+cannot remove). Results vary noticeably with the noise seed, so decisions
+were taken on four seeds, not one.
+
+Companion tools: `tools/trace_scenario.py` (print every state change in one
+scene), `tools/turn_bench.py` (IMU-turn accuracy in open space),
+`tools/duty_table.py` (commanded twist → duty → modelled wheel motion).
+
+### Before / after (per run of 10 scenes, mean of seeds 0–3)
+
+"Baseline" is the new code with every new switch off and
+`despeckle_method: matrix`. Its seed-0 run is identical to a run on the
+untouched code (661.3 s, same counts), which also shows the switches really
+restore the old behaviour.
+
+| Metric | Baseline | New defaults | Baseline + 3 phantoms/scan | New + temporal filter + 3 phantoms/scan |
+|---|---|---|---|---|
+| Scenes reached (of 40) | 35 | 38 | 34 | 40 |
+| Total time, s | 691 | 666 | 754 | 632 |
+| Stops | 212 | 110 | 215 | 97 |
+| Re-plans | 209 | 118 | 251 | 109 |
+| Rotation, deg | 3957 | 1878 | 5080 | 1834 |
+| Time in HALT, s | 74 | 29 | 70 | 24 |
+| Time in TURN, s | 59 | 40 | 87 | 37 |
+| Time TRAPPED, s | 1.5 | 0.2 | 7.7 | 0.1 |
+| Collisions | 0 | 0 | 0 | 0 |
+| Near-miss steps (< 5 cm true clearance) | 0 | 0 | 0 | 0 |
+| Closest true clearance, m | 0.063 | 0.066 | 0.063 | 0.061 |
+| CPU per scan (laptop), mean ms | 9.3 | 2.3 | 9.5 | 4.9 |
+
+A scene that is not reached counts its full time limit (90–180 s), and most
+of the remaining time is cruising at the unchanged 0.12 m/s, so "total time"
+moves less than stops, HALT time and rotation do. The baseline failed
+`corner_start` on every seed (never escaped in 120 s, ~2700° of rotation);
+the new defaults escape it on every seed. The two failures left are both
+`clutter_0`, and the baseline fails that scene on those seeds too:
+* Seed 3: the rover is squeezed between boxes (see section 5).
+* Seed 2: a full 70° turn the other way, allowed since the mission fix
+  below, sent the rover on a long detour and it ran out of time. Before that
+  fix, 39/40 were reached. The fix was kept because without it the full
+  two-cycle mission times out.
+
+### Full mission (MuJoCo, `sim/run.py`, two cycles, 600 s limit)
+
+The first full-mission run of the new code **timed out** on the diagram
+layout, where the backup completes it. Two causes, both fixed and
+re-checked:
+
+1. The direction hold, set by an open-loop right pivot, refused a measured
+   135° left turn towards the goal. Each further right pivot renewed the
+   hold, and the rover went 225° the long way round. Fix: full other-way
+   turns are allowed (table below).
+2. `ObstacleMap` ray clearing erased low rocks (see `sim/planning.py`).
+   Fix: off by default.
+
+| Layout | Legacy planner + legacy map | New defaults |
+|---|---|---|
+| diagram (seed 1), the slow test | DONE 382 s | DONE 388 s |
+| random seed 2 | timeout, 1 arrival, **30 wall hits** | timeout, 2 arrivals, 0 wall hits |
+| random seed 3 | timeout, 2 arrivals | timeout, 2 arrivals |
+| random seed 4 | timeout, 3 arrivals | **DONE 401 s** |
+
+No rock touches in any of these. Random layouts are hard for both versions.
+The new code is no worse on any of them and better on two, but four
+episodes is a small sample.
+
+How each change was kept or dropped: each was benchmarked alone against the
+baseline and left out of the full set one at a time. Kept: direction hold
+(taking it out → 8/10), scaled hold check (taking it out → 9/10, 345 stops),
+shorter blocked turns, margin escape, short-straight rejection, hunting
+detection, scan settling once its minimum was raised to 0.2 s. Kept
+available but **off**: `turn_profile` (worse in 4 of 4 seeds; 711 vs 646 s
+mean) and `replan_while_moving` (neutral). The raw runs are in
+`tools/bench_results/`.
+
+Per-scan CPU is `prepare_scan` + `plan()` on this laptop (i7-class, Python
+3.12). The Pi 5 will be slower — expect roughly 3–5x — **unverified**; check
+with `tools/bench_planner.py` on the Pi.
+
+---
+
+## 2. What changed, file by file
+
+### `rover_obstacle_avoidance/scan_geometry.py`
+* **`despeckle()` grid hash** (`method='grid'`, default). Points are hashed
+  into cells one `radius` wide and compared only with the 3x3 neighbourhood;
+  protected near points are never tested. Output is **identical** to the old
+  all-pairs matrix (tested on random clouds). Laptop timings:
+
+  | points | matrix | grid |
+  |---|---|---|
+  | 450 | 4.7 ms | 0.7 ms |
+  | 1050 | 25.4 ms | 1.9 ms |
+  | 1800 | 79.9 ms | 6.7 ms |
+
+  `method='matrix'` is still there (`despeckle_method: matrix`).
+* **`ScanFilter`** — temporal persistence. A return beyond `protect_within`
+  survives only if the previous scan had one within `temporal_radius`
+  (0.15 m) of it, after rotating the previous scan by the measured yaw change.
+  Near returns are never delayed. First scan after start or a gap passes
+  unfiltered. With 3 phantoms/scan it cut benchmark time 11–21% and recovered
+  failed scenes; with no phantoms it changes nothing. Costs ~2.5 ms/scan on
+  the laptop (pure-Python inner loop).
+* `prepare_scan()` gained `despeckle_method`, `scan_filter`, `rotation`,
+  `self_extra` — all defaulting to the old behaviour when not passed.
+
+### `rover_obstacle_avoidance/local_planner.py`
+New `PlannerConfig` settings (node picks them up automatically):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `settle_mode` | `scan` | Stop waiting at a halt once two consecutive scans agree on the lane ahead (±`settle_range_tolerance` 0.03 m) and the gyro reads < `settle_yaw_rate` 0.05 rad/s; never before `settle_min_time` 0.20 s, never after `settle_time` 0.35 s. `fixed` = old timer. Without an IMU it waits at least 2 × min. |
+| `turn_profile` | **false** | Cap turn rate at √(2·`turn_decel`·error) and finish early by measured rate × `turn_lead_time`. Better in isolation (turn_bench: worst overshoot 2.2°→1.6°, 6.3°→3.6° at double lag) but worse in the full benchmark: the early finish left turns ~5–8° short and the rover missed gaps it had aimed at. Left off; try it if floor logs show overshoot. At current gains the decel cap never binds. |
+| `turn_shorten_when_blocked` | true | A measured turn whose remaining sweep is found blocked (often 1–2° of scan noise) now stops where the body still fits instead of being abandoned with a 3 s cooldown — the cooldown handed control to the open-loop pivots, which flip direction. |
+| `hold_turn_direction` | true | For `turn_direction_hold` (4 s) after committing to a turn direction, pivots the other way are refused unless nothing else is feasible; if that leaves nothing and reverse had been withheld (`max_backoff`), reverse is offered again first. A measured turn the other way is still allowed when the body can sweep the *whole* way to an open bearing (only partial other-way turns are see-saws). Released on open floor. **Biggest single win**: without it 8/10 scenes; the corner scene see-sawed ±30° for two minutes. Also fixes the two dead-reckoned dead-end tests that were `xfail` since 2026-09-18. |
+| `replan_while_moving` | **false** | When an arc's commit expires with the lane still past `stop_distance`, choose the next one from the moving scan instead of halting. Neutral in simulation (614 vs 615 s), so off. |
+| `margin_escape` | true | Points already inside the inflated footprint made every primitive "collide" at its first pose, including moving away. They now only block manoeuvres that bring the true body closer to them. |
+| `scaled_hold_check` | true | **Bug fix.** A held manoeuvre was re-checked against 40% of `min_progress` (8.8 cm), but a reverse at 0.025 m/s can only cover 7.5 cm in the horizon, so every reverse was dropped the cycle after it was chosen ("REVERSE no longer clear" loops). Now scaled the way `score()` scales it. Also: reversing past `max_backoff` (last resort only) no longer counts as progress for the stuck detector. |
+| `reject_short_straight` | true | Just outside `stop_distance` (typically right after backing off), straight-on won because it goes furthest, then crossed `stop_distance` 5 cm later: forward–stop–reverse for minutes. Straight is not offered when it would reach `stop_distance` within `commit_time`. |
+| `detect_hunting` | true | Third stuck test: ≥ `hunting_rotation` (1.5 rad) turned since last progress while the heading stayed within `hunting_span` (0.8 rad). The old tests (turned > 1.2 circles, or barely turned) both miss a see-saw. |
+| `goal_turn_when_behind` | true | Only when `course_is_goal` (set by `GoalPlanner` in `sim/autonomy.py`). See below. |
+
+### GoalPlanner with the goal behind (`local_planner.py`, `sim/autonomy.py`)
+`_cruise` treated an error over `realign_max_error` (100°) as "adopt this
+heading as the new course" and drove straight forward — away from the goal.
+For a goal that reset could not even stick, since the goal bearing is
+recomputed every cycle. Now: `LocalPlanner.course_is_goal` (False by default,
+True in `GoalPlanner`) separates goal-seeking from restoring the original
+heading. With a goal behind, the planner starts an IMU turn towards it, as
+far as the body can sweep; restoring the start line keeps the old rule.
+
+### `rover_obstacle_avoidance/lidar_navigator_node.py`
+New node parameters: `despeckle_method` (`grid`), `temporal_filter` (true),
+`temporal_radius` (0.15), `temporal_reset_gap` (0.3 s — a longer scan gap
+resets the filter). The filter's rotation comes from `/imu/yaw` when fresh,
+otherwise from the last commanded rate (zero in shadow / paused). Watchdogs
+and shadow handling untouched.
+
+### `rover_obstacle_avoidance/imu_node.py`, `mpu6050.py`
+Calibration read 500 samples back to back with no pacing, so it covered a
+fraction of a second and re-read the same register contents. Now
+`paced_samples()` (pure, in `mpu6050.py`, clock/sleep injectable) schedules
+reads on a fixed timetable at the chip's sample rate (200 Hz → 2.5 s for 500
+samples). **Startup now takes ~2.5 s longer.** Unverified on hardware.
+
+### `rover_obstacle_avoidance/rover_motor_driver.py`
+The multi-line f-string (Python 3.12-only syntax) is now a plain
+concatenation. A test parses every package source with
+`feature_version=(3, 10)`; all pass, so it should load on Humble's Python
+3.10 (not run on 3.10 itself — only parsed).
+
+### `sim/planning.py` — `ObstacleMap`
+* Hits must be independent: a cell only gains a hit if
+  `min_hit_interval` (0.25 s) has passed since its last one, or the rover has
+  moved `min_hit_move` (0.10 m). Three scans of one glint no longer make a
+  rock.
+* Free-space ray clearing (`clear_rays`) — **implemented but OFF by
+  default.** Cells along each ray, up to two cells short of the return,
+  lose `free_decrement`, except cells within ~1.5 cells of anything hit this
+  scan. In the full MuJoCo mission it was harmful: a 20–40 cm rock is not in
+  every beam's path at every range, so rays passing over it erased it. With
+  the legacy planner it turned a completed diagram mission into a timeout
+  with 139 wall hits. A 2-D LiDAR over low rocks cannot prove a cell is
+  free.
+* Optional `decay_per_s` (0 = off; rocks do not move).
+* With the defaults, only the independent-hit rule changes behaviour.
+  `ObstacleMap(min_hit_interval=0, min_hit_move=0)` restores the old map.
+* `add_scan(points, pose, t=None)`: without `t`, calls are 0.1 s apart.
+  `Stage1` now passes its clock.
+
+### `test_cases/wall_filter/wall_filter.py` and `sim/autonomy.py`
+* **Wired in.** `Stage1._travel` splits every scan with `WallFilter` before
+  the obstacle map, the recovery check or the planner sees it. Uncertainty
+  grows with metres driven since the last accepted marker fix
+  (`since_fix_m`). The virtual fence (from pose + known arena size) is what
+  keeps the rover off the walls. `Stage1(wall_filter=False)` turns it off.
+* **Rocks near walls kept.** Before, everything inside a band that grows to
+  60 cm on a stale pose was "wall", so a rock 30 cm from the wall was
+  discarded. Now (`fit_walls`, on) each wall's returns are fitted with a
+  robust line (offset + slope, which absorbs a pose that is shifted and
+  rotated) and only points within `line_tolerance` (6 cm) of that line, or
+  beyond it, are wall. When too few points of a wall are visible to fit
+  (glass walls, out of view) only the base 15 cm band applies.
+* In the sim the glass walls are invisible to the LiDAR, so this is mostly
+  a no-op there; it matters on the real arena.
+
+### Frame convention (documented in `wall_filter.Arena`)
+**One arena frame:** origin at a corner, x along the 9 m length 0→9, y
+across the 5 m width 0→5, z up — as `sim/arena.py`, `planning.py`,
+`autonomy.py` already used. `wall_filter.Arena()` now defaults to it;
+`Arena.centred()` gives the old y ∈ [−2.5, 2.5] frame, which the existing
+wall-filter tests now request explicitly. `localization.py` is
+frame-agnostic (it solves in whatever frame `MarkerMap` positions are given
+in); its tests use the centred frame, which is fine as long as the marker map
+and everything downstream agree. **For the rover, survey marker positions in
+the corner frame.** `test_cases/mission/mission.py` still uses its own
+centred layout and is superseded by `sim/arena.py`, as its header says.
+
+### Tests changed
+* `test/test_october_changes.py` — new, 44 tests: one or more per change
+  above, each also checking that its switch turns it off.
+* `test/test_closed_loop.py` — the two dead-reckoned dead-end `xfail` marks
+  removed (they now pass).
+* `test/test_configuration.py` — compares string settings too.
+* `test_cases/wall_filter/test_wall_filter.py` — legacy frame made explicit;
+  9 new tests (frame, rocks near walls on stale poses, unseen walls).
+* `test_cases/mission/test_mission.py` — "too much alignment wedges the
+  rover" said to revisit once the planner improved. It did: with the new
+  defaults the rover gets through. Split into: the old planner (flags off)
+  still wedges; the current one does not.
+* `sim/test_sim.py` — 7 new: independent hits, moving counts, ray clearing
+  (opt-in), ray clearing off by default, grazing rays, decay, Stage1
+  discarding walls before mapping.
+
+### Final test results (laptop, Python 3.12)
+
+| Suite | Result |
+|---|---|
+| `src/rover_obstacle_avoidance` | 299 passed (was 253 + 2 xfail) |
+| `test_cases/` | 93 passed |
+| `sim/` including the slow two-cycle mission | 62 passed |
+
+---
+
+## 3. Low-speed duty mapping — review, no change made
+
+From `tools/duty_table.py` (production `DutyProfile` + the sim's ESC model,
+which is itself an estimate — **unverified**):
+
+| case | cmd v | cmd ω | L duty | R duty | modelled v | modelled ω | radius (cmd) |
+|---|---|---|---|---|---|---|---|
+| cruise | 0.120 | 0 | 7.992 | 7.992 | 0.163 | 0 | — |
+| reverse | −0.025 | 0 | 7.100 | 7.100 | −0.125 | 0 | — |
+| turn floor | 0 | 0.22 | 7.156 | 7.844 | 0 | 0.265 | — |
+| pivot | 0 | 0.60 | 7.080 | 7.920 | 0 | 0.347 | — |
+| arc r=0.35 | 0.100 | 0.29 | 7.903 | 8.017 | 0.150 | 0.062 | 2.42 (0.35) |
+| arc r=1.5 | 0.100 | 0.07 | 7.947 | 7.973 | 0.150 | 0.014 | 10.4 (1.5) |
+
+* **Deadband jump.** Any demand above 1% jumps straight to `min_forward_duty`
+  (7.8) / `min_reverse_duty` (7.2). So the planner's "gentle" 0.025 m/s
+  reverse is ~0.125 m/s at the wheel (5x) and 0.12 m/s cruise ~0.16.
+* **Turn rates are compressed.** `turn_min_speed` 0.22 and `pivot_speed` 0.6
+  differ 2.7x as commands but ~1.3x as modelled rates, because both sit near
+  the bottom of the band. The IMU loop hides this for turns to a heading;
+  open-loop pivots (no IMU) will not turn what the planner thinks.
+* **Arcs are much wider than planned — the important one.** Mixing adds
+  ±ω/2 of the *normalised* demand to each side, and with the deadband offset
+  both sides end up near the same duty: the 0.35 m arc models as ~2.4 m.
+  The planner's collision sweep assumes the tight arc, so on the floor the
+  body can track straighter — *towards* what it was arcing away from — than
+  the sweep predicted. The floor runs so far have been fine, which suggests
+  the real ESC is less flat than the model, but this is the first thing to
+  measure. Fix options once measured: lower `max_angular` (normalisation) so
+  arc demands are larger, or add a per-side minimum differential. Not
+  changed blind.
+
+---
+
+## 4. Hardware test checklist (in this order)
+
+Capture for every stage: `ros2 bag record /scan /imu/yaw /cmd_vel_safe
+/nav_status` and the navigator's console log with `log_evaluations:=true`.
+
+**A. Wheels raised (motors on, rover on a stand)**
+1. Start `imu_node` alone: the "calibrating gyro" line is now followed ~2.5 s
+   later by the bias line. Bias should be near the old −0.117 deg/s; spread
+   < 3 deg/s.
+2. Launch the stack with `shadow_mode:=false enable_motor_output:=true`,
+   wheels off the ground, a box ~0.4 m in front. Expect HALT, then a TURN
+   (`/nav_status turn_left=`), and the turn ending without reversing
+   direction. Wave a hand in and out at 2–3 m: it should not cause stops
+   (temporal filter) but a hand at 0.6 m must stop it at once.
+3. Measure per-scan time on the Pi: `python3 tools/bench_planner.py
+   /tmp/scan_sens.json` (recorded scans). Want worst frame well under 100 ms.
+
+**B. Shadow mode on the floor (default `shadow_mode`)**
+4. Carry/push the rover through: open floor, box ahead, corner, doorway.
+   In `/nav_status` look for: fewer `HALT` reasons "settling" (scan-based
+   settle), no `PIVOT_LEFT`/`PIVOT_RIGHT` alternation within 4 s, and
+   `holding the other turn direction` appearing in evaluations.
+5. Confirm a person walking past at 2–4 m does not appear as a stop.
+
+**C. Slow floor run** (`forward_speed` unchanged at 0.12; stand by to lift)
+6. Single box, then a corner. Log: number of HALTs, total time to get past,
+   whether any turn ends > 3° from its target (`turn_left=` at the HALT).
+7. If turns overshoot: try `turn_profile:=true`. If the rover re-plans too
+   eagerly after stopping: `settle_mode:=fixed`. If it backs up too far:
+   `scaled_hold_check:=false` restores the old (dropped-reverse) behaviour.
+8. Measure on tape: real speed at cruise, real reverse speed, real radius of
+   `ARC_LEFT_0.35` (drive it 3 s with `tools/motor_tuner.py`-style commands)
+   — to check section 3.
+
+**Rollback**: every change has a switch (tables above). To restore the
+planner exactly as it was: `settle_mode: fixed`, `turn_shorten_when_blocked:
+false`, `hold_turn_direction: false`, `margin_escape: false`,
+`scaled_hold_check: false`, `reject_short_straight: false`,
+`detect_hunting: false`, `goal_turn_when_behind: false`,
+`temporal_filter: false`, `despeckle_method: matrix`.
+
+---
+
+## 5. Uncertain, or unverifiable without the rover
+
+* All benchmark numbers come from a 2-D simulator with a guessed motor lag
+  (0.15 s) and a guessed ESC model. The memory of tuning that made the real
+  rover worse applies: these are reasons to try, not proof.
+* Real motor/ESC lag, and therefore whether `turn_profile` should be on.
+* Whether scan-quality settling is too eager on the real LiDAR (its noise is
+  not the simulator's).
+* Real phantom-return rate in the arena; the temporal filter only helps if
+  phantoms exist, and costs one scan (0.1 s) of latency on far objects.
+* The arc-radius discrepancy (section 3) — modelled, not measured.
+* Per-scan CPU time on the Pi 5.
+* IMU calibration pacing — exercised with a fake clock only; no I2C here.
+* Python 3.10 compatibility — sources parse under the 3.10 grammar; not run
+  on a 3.10 interpreter or on Humble.
+* `ObstacleMap` ray clearing assumes every return comes from something at
+  LiDAR height. In simulation it did erase low rocks, which is why it is off.
+  Do not turn it on without knowing the real beam geometry over sand.
+* The wall line fit assumes walls are straight in the scan; a bowed glass
+  panel or a wall with a post could leave a few returns as "obstacles".
+* One remaining benchmark failure (seed 3, `clutter_0`): the rover is
+  squeezed sideways between two boxes with the lane-ahead reading flickering
+  0.3–0.8 m under beam dropout. The baseline fails it too.
+* `test_cases/mission/test_mission.py`'s own `GoalSeekingPlanner` does not
+  set `course_is_goal`; only `sim/autonomy.py`'s `GoalPlanner` does.

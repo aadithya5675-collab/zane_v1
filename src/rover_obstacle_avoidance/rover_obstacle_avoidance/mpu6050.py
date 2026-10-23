@@ -320,6 +320,24 @@ class YawTracker:
         return self._still_for >= self.still_time
 
 
+def paced_samples(read, count, period, clock=time.monotonic, sleep=time.sleep):
+    """Call ``read`` ``count`` times, no faster than once per ``period``.
+
+    Each read is scheduled against a fixed timetable rather than slept for a
+    fixed time after the last one, so slow I2C transactions do not stretch
+    the calibration window. ``clock`` and ``sleep`` are injectable so this
+    can be tested without waiting.
+    """
+    samples = []
+    start = clock()
+    for index in range(int(count)):
+        wait = start + index * period - clock()
+        if wait > 0.0:
+            sleep(wait)
+        samples.append(read())
+    return samples
+
+
 def normalise(angle):
     """Wrap an angle into [-pi, pi)."""
     return (float(angle) + math.pi) % (2.0 * math.pi) - math.pi

@@ -35,7 +35,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rover_obstacle_avoidance.local_planner import (LocalPlanner,
                                                     PlannerConfig)
-from rover_obstacle_avoidance.scan_geometry import prepare_scan
+from rover_obstacle_avoidance.scan_geometry import ScanFilter, prepare_scan
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Float32, String
 
@@ -70,6 +70,16 @@ class LidarNavigatorNode(Node):
         self.declare_parameter('scan_timeout', 0.6)
         self.declare_parameter('despeckle_radius', 0.12)
         self.declare_parameter('protect_within', 1.0)
+        # 'grid' (default) or 'matrix'. Identical output; grid is 7-13x
+        # faster at 450-1800 points on the laptop (tools/benchmark_nav.py).
+        self.declare_parameter('despeckle_method', 'grid')
+        # Far returns (beyond protect_within) must appear in two consecutive
+        # scans. Near returns are never delayed. Unverified on hardware.
+        self.declare_parameter('temporal_filter', True)
+        self.declare_parameter('temporal_radius', 0.15)
+        # A scan gap longer than this resets the temporal history, so the
+        # first scan after a dropout is taken at face value.
+        self.declare_parameter('temporal_reset_gap', 0.3)
         self.declare_parameter('stop_on_hand', True)
         self.declare_parameter('status_period', 0.5)
         self.declare_parameter('log_period', 1.0)
@@ -97,6 +107,17 @@ class LidarNavigatorNode(Node):
         self.log_evaluations = bool(self.get_parameter('log_evaluations').value)
         self.imu_timeout = float(self.get_parameter('imu_timeout').value)
         self.require_imu = bool(self.get_parameter('require_imu').value)
+        self.despeckle_method = str(
+            self.get_parameter('despeckle_method').value)
+        self.scan_filter = None
+        if bool(self.get_parameter('temporal_filter').value):
+            self.scan_filter = ScanFilter(
+                radius=float(self.get_parameter('temporal_radius').value),
+                protect_within=float(
+                    self.get_parameter('protect_within').value))
+        self.temporal_reset_gap = float(
+            self.get_parameter('temporal_reset_gap').value)
+        self._filter_yaw = None
 
         self.hand_detected = False
         self.enabled = True
@@ -196,8 +217,11 @@ class LidarNavigatorNode(Node):
         else:
             dt = (now - self.last_scan_time).nanoseconds / 1e9
         self.last_scan_time = now
+        if self.scan_filter is not None and dt > self.temporal_reset_gap:
+            self.scan_filter.reset()
         # A wild dt corrupts both the dead reckoning and the settle timers.
         dt = min(max(dt, 0.01), 0.5)
+        rotation = self._rotation_since_last_scan(dt)
 
         points = prepare_scan(
             msg.ranges, msg.angle_min, msg.angle_increment,
@@ -205,7 +229,9 @@ class LidarNavigatorNode(Node):
             yaw_offset=self.yaw_offset,
             max_range=self.planner.config.max_consider_range,
             despeckle_radius=float(self.get_parameter('despeckle_radius').value),
-            protect_within=float(self.get_parameter('protect_within').value))
+            protect_within=float(self.get_parameter('protect_within').value),
+            despeckle_method=self.despeckle_method,
+            scan_filter=self.scan_filter, rotation=rotation)
 
         # Anything that will swallow the command has to be known before
         # planning, so the planner is told whether its decision will actually
@@ -239,6 +265,22 @@ class LidarNavigatorNode(Node):
             return
         self._publish(decision.linear, decision.angular, decision,
                       decision.reason)
+
+    def _rotation_since_last_scan(self, dt):
+        """Yaw change since the previous scan, for the temporal filter.
+
+        Measured from /imu/yaw when it is fresh; otherwise the last
+        commanded rate times dt, which is what the planner itself assumes.
+        """
+        yaw = self._fresh_yaw()
+        previous, self._filter_yaw = self._filter_yaw, yaw
+        if yaw is not None and previous is not None:
+            return math.atan2(math.sin(yaw - previous),
+                              math.cos(yaw - previous))
+        decision = self.last_decision
+        if decision is None or self.shadow_mode or not self.enabled:
+            return 0.0
+        return decision.angular * dt
 
     def _log_evaluations(self, decision):
         """Say what every candidate manoeuvre offered, and why it lost."""
