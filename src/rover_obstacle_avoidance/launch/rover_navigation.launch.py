@@ -70,6 +70,10 @@ def generate_launch_description():
             description='RPLIDAR scan mode. Sensitivity gives by far the '
                         'densest returns on this unit.'),
         DeclareLaunchArgument(
+            'seek_marker', default_value='false',
+            description='Autonomous mode: find the ArUco marker and drive '
+                        'to it (runs marker_node on the webcam).'),
+        DeclareLaunchArgument(
             'use_camera', default_value='true',
             description='Run the camera node.'),
         DeclareLaunchArgument(
@@ -152,6 +156,7 @@ def generate_launch_description():
         parameters=[config_file,
                     {'shadow_mode': LaunchConfiguration('shadow_mode'),
                      'require_imu': LaunchConfiguration('require_imu'),
+                     'seek_marker': LaunchConfiguration('seek_marker'),
                      'log_evaluations':
                          LaunchConfiguration('log_evaluations')}],
         output='screen',
@@ -168,13 +173,23 @@ def generate_launch_description():
         name='rover_teleop', output='screen',
         condition=IfCondition(teleop))
 
+    seek = LaunchConfiguration('seek_marker')
     image_node = Node(
         package='rover_obstacle_avoidance', executable='image_processing_node',
         name='image_processing_node', output='screen',
         prefix=['taskset -c 0,1,2'],
-        condition=IfCondition(LaunchConfiguration('use_camera')))
+        condition=IfCondition(PythonExpression([
+            "'", LaunchConfiguration('use_camera'), "' == 'true' and '",
+            seek, "' != 'true'"])))
+
+    marker_node = Node(
+        package='rover_obstacle_avoidance', executable='marker_node',
+        name='marker_node', parameters=[config_file], output='screen',
+        prefix=['taskset -c 0,1,2'],
+        condition=IfCondition(seek))
 
     return LaunchDescription(arguments + [
         tf_laser_node, lidar_node, motor_driver_node, motor_driver_node_plain,
         imu_node, navigator_node, avoidance_node, teleop_node, image_node,
+        marker_node,
     ])

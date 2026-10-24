@@ -406,6 +406,26 @@ lidar_navigator:
     status_period: 0.5
     log_period: 1.0
 
+    # --- Seeking an ArUco marker (launch with seek_marker:=true; see
+    # marker_seek.py). Not set here: seek_marker itself, so the launch
+    # argument wins. Unverified on hardware.
+    #   seek_arrive_distance - stop when the marker is this close to the
+    #     rover centre (m). Must exceed ~0.79 m, where the planner halts for
+    #     the marker's own stand, or the rover tries to drive round it.
+    #   seek_memory_time     - keep heading for a lost marker this long (s)
+    #   seek_search_step     - search turn per step (rad), then
+    #   seek_search_dwell    - stand still this long to look (s)
+    seek_arrive_distance: 1.0
+    seek_leave_distance: 1.4
+    seek_memory_time: 4.0
+    seek_marker_timeout: 0.5
+    seek_search_step: 0.52
+    seek_search_dwell: 0.5
+    seek_search_speed: 0.5
+    seek_search_rest: 3.0
+    seek_step_timeout: 4.0
+    seek_unstick_time: 3.0
+
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).
 #
@@ -429,6 +449,32 @@ lidar_navigator:
 # nothing from it that the gyro does not already give, and it costs supply
 # current this rover would rather keep.
 # ---------------------------------------------------------------------------
+marker_node:
+  ros__parameters:
+    video_device: /dev/video0
+    frame_width: 1280
+    frame_height: 720
+    fps: 30
+    detect_rate: 15.0
+    # The printed marker: docs/markers/aruco_4x4_50_id0_180mm_A4.pdf.
+    # marker_size is the BLACK square's side as actually printed -- measure
+    # it; range scales directly with it.
+    marker_id: 0
+    marker_size: 0.18
+    marker_dictionary: 4X4_50
+    # Lenovo 1080p webcams are roughly 66 deg horizontal. Run
+    # tools/marker_calibrate.py with the marker at a taped distance and put
+    # the camera_fx it prints here; it then overrides the field of view.
+    camera_hfov_deg: 66.0
+    camera_fx: 0.0
+    # Camera at the front middle of the 55 cm body, facing forward.
+    camera_x: 0.275
+    camera_y: 0.0
+    camera_yaw_deg: 0.0
+    rotate_180: false
+    # Annotated view at http://192.168.137.5:8080/ ; 0 turns it off.
+    stream_port: 8080
+
 rover_imu:
   ros__parameters:
     i2c_bus: 1

@@ -29,12 +29,13 @@ doing with the heading measured.
 """
 import math
 
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import PoseStamped, Twist
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rover_obstacle_avoidance.local_planner import (LocalPlanner,
                                                     PlannerConfig)
+from rover_obstacle_avoidance.marker_seek import MarkerSeeker, SeekConfig
 from rover_obstacle_avoidance.scan_geometry import ScanFilter, prepare_scan
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Float32, String
@@ -97,8 +98,25 @@ class LidarNavigatorNode(Node):
         # Refuse to drive at all without a measured heading. Off by default:
         # the planner degrades to dead reckoning rather than failing.
         self.declare_parameter('require_imu', False)
+        # Drive to the ArUco marker reported on /target/pose (marker_node)
+        # instead of along the starting line. Searches on the spot until it
+        # sees one; never wanders forward blind. See marker_seek.py.
+        self.declare_parameter('seek_marker', False)
+        for name, default in sorted(vars(SeekConfig()).items()):
+            self.declare_parameter('seek_' + name, default)
 
-        self.planner = LocalPlanner(self._planner_config())
+        self.seek_marker = bool(self.get_parameter('seek_marker').value)
+        self.seeker = None
+        if self.seek_marker:
+            seek = SeekConfig(**{
+                name: self.get_parameter('seek_' + name).value
+                for name in vars(SeekConfig())})
+            self.seeker = MarkerSeeker(self._planner_config(), seek)
+            self.planner = self.seeker.planner
+        else:
+            self.planner = LocalPlanner(self._planner_config())
+        self.last_sighting = None
+        self.last_sighting_time = None
         self.shadow_mode = bool(self.get_parameter('shadow_mode').value)
         self.yaw_offset = math.radians(
             float(self.get_parameter('laser_yaw_offset_deg').value))
@@ -134,6 +152,9 @@ class LidarNavigatorNode(Node):
                                  qos_profile_sensor_data)
         self.create_subscription(Bool, '/hand_detected', self._hand_cb, 10)
         self.create_subscription(Bool, '/nav_enable', self._enable_cb, 10)
+        if self.seek_marker:
+            self.create_subscription(PoseStamped, '/target/pose',
+                                     self._target_cb, 10)
 
         self._cmd_pub = self.create_publisher(Twist, '/cmd_vel_safe', 10)
         self._legacy_pub = self.create_publisher(String, '/rover_cmd', 10)
@@ -197,6 +218,20 @@ class LidarNavigatorNode(Node):
             return None
         return self.last_yaw
 
+    def _target_cb(self, msg):
+        """Cache the marker's position (base_link) and when it arrived."""
+        x, y = msg.pose.position.x, msg.pose.position.y
+        self.last_sighting = _Sighting(math.atan2(y, x), math.hypot(x, y))
+        self.last_sighting_time = self.get_clock().now()
+
+    def _sighting(self):
+        """Latest sighting and its age in seconds, or (None, None)."""
+        if self.last_sighting_time is None:
+            return None, None
+        age = (self.get_clock().now()
+               - self.last_sighting_time).nanoseconds / 1e9
+        return self.last_sighting, age
+
     def _enable_cb(self, msg):
         """Allow anything to pause the rover without killing the node."""
         enabled = bool(msg.data)
@@ -207,6 +242,9 @@ class LidarNavigatorNode(Node):
             # resume a move planned against a scan from before the pause.
             if enabled:
                 self.planner.reset(keep_heading=True)
+                if self.seeker is not None:
+                    self.seeker.state = 'SEARCH'
+                    self.seeker._begin_search()
         self.enabled = enabled
 
     def _scan_cb(self, msg):
@@ -240,8 +278,14 @@ class LidarNavigatorNode(Node):
         blocked_by_imu = self.require_imu and yaw is None
         suppressed = (self.shadow_mode or not self.enabled or blocked_by_imu
                       or (self.hand_detected and self.stop_on_hand))
-        decision = self.planner.plan(points, dt=dt, executed=not suppressed,
-                                     yaw=yaw)
+        if self.seeker is not None:
+            sighting, age = self._sighting()
+            decision = self.seeker.update(points, dt, yaw=yaw,
+                                          sighting=sighting, sighting_age=age,
+                                          executed=not suppressed)
+        else:
+            decision = self.planner.plan(points, dt=dt,
+                                         executed=not suppressed, yaw=yaw)
         self.last_decision = decision
         # evaluations are only attached when the planner actually re-planned,
         # so this stays quiet while a manoeuvre is being held.
@@ -353,7 +397,8 @@ class LidarNavigatorNode(Node):
                   f'front={decision.front_distance:.2f} gap={gap_text} '
                   f'heading_off={math.degrees(self.planner.heading_offset):+.0f}deg '
                   f'imu={"yes" if self.planner.has_imu else "no"} '
-                  f'turn_left={turn_text} '
+                  + (f'seek={self.seeker.state} ' if self.seeker else '')
+                  + f'turn_left={turn_text} '
                   f'shadow={self.shadow_mode} hand={self.hand_detected} '
                   f'reason={decision.reason}')))
 
@@ -365,6 +410,14 @@ class LidarNavigatorNode(Node):
         except Exception:
             pass
         super().destroy_node()
+
+
+class _Sighting:
+    """Bearing (rad, +left) and distance (m) of the marker from centre."""
+
+    def __init__(self, bearing, distance):
+        self.bearing = bearing
+        self.distance = distance
 
 
 def main(args=None):
