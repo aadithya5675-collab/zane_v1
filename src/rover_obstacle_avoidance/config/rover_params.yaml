@@ -76,6 +76,10 @@
     # wheels-raised reverse calibration gate is signed off.
     max_linear: 0.25
     max_angular: 1.0
+    # Turn speed. 1.0 = double the original 0.5: each motor gets its full
+    # band for a full-rate turn instead of half of it. Set back to 0.5 if
+    # turns get violent or overshoot badly.
+    turn_mix: 1.0
     max_linear_accel: 0.5
     max_angular_accel: 2.0
     command_timeout: 0.30
@@ -190,10 +194,13 @@ lidar_navigator:
     # in the node, expose it as a launch argument, and leave it out of here.
 
     # Body geometry. margin is the safety skin added on every side, so the
-    # planner reasons about a 0.67 x 0.62 m rectangle.
+    # planner reasons about the bare body (margin 0 since 2026-10-24).
+    # Exact: 55 x 50 body, bucket 4.5 cm ahead of it (59.5 overall), no
+    # safety margin (operator, 2026-10-24).
     length: 0.55
     width: 0.50
-    margin: 0.06
+    front_extra: 0.045
+    margin: 0.0
 
     # Speeds. Deliberately slow for early runs -- slow enough to walk over and
     # pick the rover up. Forward is the cruise speed; manoeuvre is used while
@@ -230,7 +237,7 @@ lidar_navigator:
     gap_search_range: 4.0
     # Slack demanded either side of the body before an opening is considered
     # passable, so the rover needs 0.50 + 2*0.08 = 0.66 m of clear aperture.
-    gap_clearance: 0.08
+    gap_clearance: 0.0
 
     # Scoring weights. Raise weight_clearance to hug walls less; raise
     # weight_alignment to follow the chosen opening more insistently; raise
@@ -337,9 +344,9 @@ lidar_navigator:
     #                        by the measured rate. Cut overshoot in
     #                        tools/turn_bench.py but left turns short in the
     #                        full benchmark. Try it if turns overshoot.
-    turn_profile: false
+    turn_profile: true
     turn_decel: 1.5
-    turn_lead_time: 0.15
+    turn_lead_time: 0.12
     #   turn_shorten_when_blocked - finish a partial turn where the body still
     #                        fits instead of abandoning it and cooling down.
     turn_shorten_when_blocked: true
@@ -367,6 +374,9 @@ lidar_navigator:
     #                        straight run that would cross it within
     #                        commit_time (the forward-stop-reverse loop).
     reject_short_straight: true
+    #   reverse_only_when_boxed - reverse only when no arc, pivot or turn is
+    #                        possible at all.
+    reverse_only_when_boxed: true
     #   detect_hunting     - stuck if hunting_rotation rad turned since last
     #                        progress while the heading stayed within
     #                        hunting_span rad (back-and-forth see-saw).
@@ -412,12 +422,12 @@ lidar_navigator:
     #   seek_arrive_distance - stop when the marker is this close to the
     #     rover centre (m). Must exceed ~0.79 m, where the planner halts for
     #     the marker's own stand, or the rover tries to drive round it.
-    #   seek_memory_time     - keep heading for a lost marker this long (s)
+    #   seek_memory_time     - forget a lost marker after this long (s); 0 = never
     #   seek_search_step     - search turn per step (rad), then
     #   seek_search_dwell    - stand still this long to look (s)
     seek_arrive_distance: 1.0
     seek_leave_distance: 1.4
-    seek_memory_time: 4.0
+    seek_memory_time: 0.0
     seek_marker_timeout: 0.5
     seek_search_step: 0.52
     seek_search_dwell: 0.5

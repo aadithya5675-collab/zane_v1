@@ -110,9 +110,16 @@ class PlannerConfig:
     """
 
     def __init__(self, **kwargs):
+        # Exact body, by operator instruction (2026-10-24): 55 x 50 cm body
+        # with the LiDAR at its centre, plus the bucket sticking out 4.5 cm
+        # at the front (59.5 cm overall), and NO safety margin. With margin 0
+        # one scan of noise or one cycle of lag can mean contact; if it
+        # starts touching things, a margin of 0.02-0.03 is the first thing
+        # to give back.
         self.length = 0.55
         self.width = 0.50
-        self.margin = 0.06
+        self.front_extra = 0.045
+        self.margin = 0.0
 
         self.forward_speed = 0.12          # m/s while cruising
         self.maneuver_speed = 0.10         # m/s while arcing past something
@@ -152,12 +159,12 @@ class PlannerConfig:
         # and has to leave more than a scrape: the winners in that run cleared
         # the obstacle by 0 and 2 cm beyond the margin.
         self.min_avoid_rotation = 0.25     # rad a forward escape must turn
-        self.min_escape_clearance = 0.04   # m of room it must leave, past the margin
+        self.min_escape_clearance = 0.0    # m of room it must leave, past the margin
         self.settle_time = 0.35            # s stopped before planning from a scan
         self.commit_time = 1.2             # s a chosen manoeuvre is held
         self.max_consider_range = 5.0      # m beyond which returns are ignored
         self.gap_search_range = 4.0        # m depth used when hunting openings
-        self.gap_clearance = 0.08          # m of slack demanded either side of the body
+        self.gap_clearance = 0.0           # m of slack demanded either side of the body
 
         self.weight_progress = 1.0
         self.weight_clearance = 0.8
@@ -318,9 +325,14 @@ class PlannerConfig:
         # gaps it had been aimed at. Turn it on if floor logs show turns
         # overshooting turn_tolerance. At these gains the decel cap alone
         # never binds; turn_lead_time is the part that acts.
-        self.turn_profile = False
+        #
+        # ON since 2026-10-24: turn_mix 1.0 doubles the real turn rate for
+        # the same command, so the rotation still in flight when the stop is
+        # commanded doubles too. The lead uses the gyro's measured rate, so
+        # it scales with the real speed rather than the commanded one.
+        self.turn_profile = True
         self.turn_decel = 1.5              # rad/s^2
-        self.turn_lead_time = 0.15         # s
+        self.turn_lead_time = 0.12         # s
         # A partial turn whose remaining sweep shrinks by scan noise is
         # finished where it can safely stop, instead of being abandoned and
         # cooled down for turn_cooldown -- which is what handed the corner
@@ -353,6 +365,10 @@ class PlannerConfig:
         # When re-planning with the lane ahead only just past stop_distance,
         # do not offer a straight run that will cross it within commit_time.
         self.reject_short_straight = True
+        # Reverse only when no forward arc, pivot or measured turn is
+        # possible at all. The operator saw it backing off with plenty of
+        # room to turn; reversing is now strictly the last resort.
+        self.reverse_only_when_boxed = True
         # Stuck when it has turned this much since last making ground while
         # the heading stayed within hunting_span: back-and-forth hunting.
         self.detect_hunting = True
@@ -376,7 +392,8 @@ class LocalPlanner:
     def __init__(self, config=None):
         self.config = config or PlannerConfig()
         self.footprint = Footprint(self.config.length, self.config.width,
-                                   self.config.margin)
+                                   self.config.margin,
+                                   front_extra=self.config.front_extra)
         self.state = CRUISE
         self._committed = None
         self._commit_elapsed = 0.0
@@ -575,7 +592,9 @@ class LocalPlanner:
         primitive = evaluation.primitive
 
         if primitive.kind == 'reverse' and not allow_reverse:
-            evaluation.reason = (f'already gave up '
+            evaluation.reason = ('reverse only when nothing else works'
+                                 if cfg.reverse_only_when_boxed else
+                                 f'already gave up '
                                  f'{self._reversed_distance:.2f}m; turn instead')
             return evaluation
 
@@ -1401,7 +1420,8 @@ class LocalPlanner:
                                target_heading, must_clear, allow_reverse)
                     for primitive in self.primitives()]
 
-        evaluations = assess(allow_reverse=not spent)
+        boxed_only = cfg.reverse_only_when_boxed
+        evaluations = assess(allow_reverse=not spent and not boxed_only)
         feasible = [ev for ev in evaluations if ev.feasible]
         if cfg.reject_short_straight and not must_clear:
             # Just outside stop_distance -- typically right after backing off
@@ -1427,7 +1447,7 @@ class LocalPlanner:
                         if not (ev.primitive.kind == 'pivot'
                                 and ev.primitive.angular * held < 0.0)]
             keep = same_way(feasible)
-            if not keep and spent:
+            if not keep and spent and not boxed_only:
                 # The only way left is to undo the turn. Backing off further
                 # to make room for it is the better trade, so reverse comes
                 # back before the hold is given up.
@@ -1440,7 +1460,7 @@ class LocalPlanner:
                         ev.feasible = False
                         ev.reason = 'holding the other turn direction'
                 feasible = keep
-        if not feasible and spent:
+        if not feasible and (spent or boxed_only):
             # Withholding reverse is meant to force a turn, not to strand
             # the rover. If refusing it leaves nothing at all, it comes
             # back.

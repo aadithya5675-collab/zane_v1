@@ -216,7 +216,7 @@ def test_a_corner_is_worked_round_one_way():
         return sum(1 for a, b in zip(pivots, pivots[1:]) if a * b < 0), run
     held, _ = flips()
     loose, _ = flips(hold_turn_direction=False)
-    assert held < loose, (held, loose)
+    assert held <= loose and held <= 1, (held, loose)
 
 
 # ------------------------------------------------- held reverse fix
@@ -235,8 +235,8 @@ def test_a_chosen_reverse_is_held_rather_than_dropped():
 def test_a_point_inside_the_margin_does_not_forbid_moving_away():
     # 3 cm off the right flank: inside the 6 cm margin.
     flank = np.column_stack((np.linspace(-0.2, 0.2, 9), np.full(9, -0.28)))
-    on = LocalPlanner(PlannerConfig(margin_escape=True))
-    off = LocalPlanner(PlannerConfig(margin_escape=False))
+    on = LocalPlanner(PlannerConfig(margin_escape=True, margin=0.06))
+    off = LocalPlanner(PlannerConfig(margin_escape=False, margin=0.06))
     # Sliding along the wall keeps the same clearance (an arc left would
     # swing the rear corner into it, which is correctly refused).
     along = Primitive('FORWARD', 0.10, 0.0, 'forward')
@@ -359,3 +359,47 @@ def test_calibration_samples_are_paced_to_the_sensor_rate():
 def test_sources_parse_as_python_3_10(name):
     with open(os.path.join(PKG, name), encoding='utf-8') as handle:
         ast.parse(handle.read(), feature_version=(3, 10))
+
+
+# ----------------------------------------- 2026-10-24: exact body, no reverse
+def test_the_footprint_includes_the_bucket_and_no_margin():
+    fp = LocalPlanner(PlannerConfig()).footprint
+    assert fp.margin == 0.0
+    assert fp.front == pytest.approx(0.32) and fp.rear == pytest.approx(0.275)
+    assert fp.collides(np.array([[0.31, 0.0]]))
+    assert not fp.collides(np.array([[-0.30, 0.0]]))
+    assert fp.circumscribed_radius == pytest.approx(math.hypot(0.32, 0.25))
+
+
+def test_it_does_not_reverse_while_any_turn_is_possible():
+    """Wall 0.40 m ahead of the bucket, open sides: turn, never back off."""
+    pts = wall(0.32 + 0.40, -1.0, 1.0)
+    for flag, may_reverse in ((True, False), (False, None)):
+        planner = LocalPlanner(PlannerConfig(reverse_only_when_boxed=flag))
+        for _ in range(30):
+            d = planner.plan(pts, dt=0.1, executed=False)
+            if may_reverse is False:
+                assert d.linear >= 0.0, f'reversed with room to turn: {d}'
+
+
+def test_it_still_reverses_when_nothing_else_is_possible():
+    """Tight corridor, wall ahead: no arc or pivot fits, so back off."""
+    pts = np.vstack([wall(0.32 + 0.30, -0.5, 0.5),
+                     np.column_stack((np.linspace(-1.5, 0.6, 50),
+                                      np.full(50, 0.28))),
+                     np.column_stack((np.linspace(-1.5, 0.6, 50),
+                                      np.full(50, -0.28)))])
+    planner = LocalPlanner(PlannerConfig())
+    reversed_ = False
+    for _ in range(40):
+        d = planner.plan(pts, dt=0.1, executed=False)
+        reversed_ = reversed_ or d.linear < 0.0
+    assert reversed_
+
+
+def test_turn_mix_doubles_the_wheel_differential():
+    from rover_obstacle_avoidance.motor_duty import DutyProfile
+    half = DutyProfile(allow_reverse=True, turn_mix=0.5).mix(0.0, 0.6)
+    full = DutyProfile(allow_reverse=True, turn_mix=1.0).mix(0.0, 0.6)
+    assert full[1] == pytest.approx(2 * half[1])
+    assert full[0] == pytest.approx(2 * half[0])

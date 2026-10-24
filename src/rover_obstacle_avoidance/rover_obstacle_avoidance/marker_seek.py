@@ -15,20 +15,25 @@ States:
              circle. After a whole turn with nothing seen it rests
              ``search_rest`` seconds, then starts again. It never drives
              forward looking for the marker -- no blind wandering.
-``TRACK``    marker seen recently. The marker's bearing is fixed in the
-             world using the heading (gyro when present), so when it drops
-             out of view -- an obstacle in front of it, or the rover turned
-             away to avoid something -- the rover keeps heading for where
-             it was for up to ``memory_time`` seconds. Past that it is
-             ``SEARCH`` again, starting towards the side the marker was on.
-``ARRIVED``  marker within ``arrive_distance`` of the rover's centre. Holds
-             still; if the marker moves away again it tracks it again.
+             SEARCH happens only until the marker is first seen.
+``TRACK``    marker seen at least once. Each sighting fixes the marker's
+             POSITION in a world frame -- heading from the gyro, position
+             dead-reckoned from the drive commands -- so when it drops out
+             of view (behind an obstacle, or out of the frame because the
+             rover turned away to get round something) the rover keeps
+             driving for where it is. Leaving the frame on the right means
+             the rover has turned left of it, and the remembered position is
+             then to the right: the side comes out of the geometry, it does
+             not need guessing. Memory does not expire (``memory_time`` 0);
+             every new sighting corrects the position.
+``ARRIVED``  marker within ``arrive_distance`` of the rover's centre -- seen,
+             or by the remembered position if the camera has lost it close
+             up -- or the obstacle dead ahead is the marker itself. Holds
+             still; if the marker is seen further away again, tracks it.
 
 ``arrive_distance`` must be larger than where the planner stops for the
-marker's own stand: with stop_distance 0.45, half-length 0.275 and margin
-0.06, the planner halts for an obstacle about 0.79 m ahead of the centre.
-At the 1.0 m default the rover arrives before it starts treating the stand
-as something to go round.
+marker's own stand: stop_distance 0.45 plus 0.32 to the bucket edge is
+0.77 m from the centre. The 1.0 m default arrives before that.
 """
 import math
 
@@ -47,7 +52,7 @@ class SeekConfig:
 
     def __init__(self, **kwargs):
         self.marker_timeout = 0.5      # s: older than this is "not in view"
-        self.memory_time = 4.0         # s: keep heading for a lost marker
+        self.memory_time = 0.0         # s to remember a lost marker; 0 = always
         self.search_step = 0.52        # rad (30 deg) per search step
         self.search_dwell = 0.5        # s still after each step, to look
         self.search_speed = 0.5        # rad/s while stepping
@@ -83,8 +88,11 @@ class MarkerSeeker:
         self.config = seek_config or SeekConfig()
         self.state = SEARCH
         self._clock = 0.0
-        self._target_heading = None    # world heading of the marker
+        self._target_xy = None         # marker position, world frame
+        self._target_bearing = 0.0
+        self._target_range = float('inf')
         self._heading_source = None    # 'imu' or 'dr', which frame it is in
+        self._pos = [0.0, 0.0]         # rover position, dead-reckoned
         self._last_seen = -math.inf
         self._last_distance = None
         self._search_side = 1.0
@@ -119,9 +127,15 @@ class MarkerSeeker:
     def update(self, points, dt, yaw=None, sighting=None, sighting_age=None,
                executed=True):
         """One cycle; see :meth:`_update`. Also dead-reckons the heading."""
+        heading, _ = self._heading(yaw)
         decision = self._update(points, dt, yaw, sighting, sighting_age,
                                 executed)
         if executed:
+            # No encoders: position from the commanded speed along the
+            # measured heading. Rough, and every sighting resets the error
+            # that matters (where the marker is relative to the rover).
+            self._pos[0] += decision.linear * dt * math.cos(heading)
+            self._pos[1] += decision.linear * dt * math.sin(heading)
             self._dr_heading = normalise_angle(
                 self._dr_heading + decision.angular * dt)
         return decision
@@ -143,18 +157,29 @@ class MarkerSeeker:
         fresh = (sighting is not None and sighting_age is not None
                  and sighting_age <= cfg.marker_timeout)
         if fresh:
-            self._target_heading = normalise_angle(heading + sighting.bearing)
+            world = heading + sighting.bearing
+            self._target_xy = (
+                self._pos[0] + sighting.distance * math.cos(world),
+                self._pos[1] + sighting.distance * math.sin(world))
             self._heading_source = source
             self._last_seen = self._clock
             self._last_distance = sighting.distance
             self._search_side = 1.0 if sighting.bearing >= 0.0 else -1.0
         elif self._heading_source not in (None, source):
             # The heading source changed (gyro dropped out or came back):
-            # a remembered world bearing in the other frame is meaningless.
-            self._target_heading = None
+            # a remembered position in the other frame is meaningless.
+            self._target_xy = None
 
-        remembered = (self._target_heading is not None
-                      and self._clock - self._last_seen <= cfg.memory_time)
+        remembered = (self._target_xy is not None
+                      and (cfg.memory_time <= 0.0
+                           or self._clock - self._last_seen
+                           <= cfg.memory_time))
+        if remembered:
+            dx = self._target_xy[0] - self._pos[0]
+            dy = self._target_xy[1] - self._pos[1]
+            self._target_bearing = normalise_angle(math.atan2(dy, dx)
+                                                   - heading)
+            self._target_range = math.hypot(dx, dy)
 
         if self.state == ARRIVED:
             if fresh and sighting.distance > cfg.leave_distance:
@@ -167,10 +192,20 @@ class MarkerSeeker:
                 self.planner.plan(points, dt=dt, executed=False, yaw=yaw)
                 return self._stop(ARRIVED, 'STOP', self.status)
 
+        arrived = None
         if fresh and sighting.distance <= cfg.arrive_distance:
+            arrived = f'arrived, marker at {sighting.distance:.2f}m'
+        elif fresh and self._marker_is_ahead_obstacle(sighting):
+            arrived = (f'arrived, the marker is what is in front '
+                       f'({sighting.distance:.2f}m)')
+        elif (remembered and not fresh
+              and self._target_range <= cfg.arrive_distance):
+            arrived = (f'arrived at the remembered marker position '
+                       f'({self._target_range:.2f}m)')
+        if arrived:
             self.state = ARRIVED
             self.planner.reset(keep_heading=True)
-            self.status = f'arrived, marker at {sighting.distance:.2f}m'
+            self.status = arrived
             self.planner.plan(points, dt=dt, executed=False, yaw=yaw)
             return self._stop(ARRIVED, 'STOP', self.status)
 
@@ -184,17 +219,31 @@ class MarkerSeeker:
             self._begin_search()
         return self._search(points, dt, yaw, heading, executed, source)
 
+    def _marker_is_ahead_obstacle(self, sighting):
+        """Is the thing blocking the lane the marker's own stand?
+
+        Then the planner would halt and try to go round it. If the marker is
+        near dead ahead and its range matches the obstacle's, it is the
+        goal, not an obstacle.
+        """
+        planner = self.planner
+        if abs(sighting.bearing) > 0.35:
+            return False
+        if self._ahead > planner.config.stop_distance + 0.10:
+            return False
+        obstacle_range = self._ahead + planner.footprint.front
+        return abs(obstacle_range - sighting.distance) <= 0.30
+
     # -------------------------------------------------------------- track
     def _track(self, points, dt, yaw, heading, fresh, executed):
-        bearing = normalise_angle(self._target_heading - heading)
+        bearing = self._target_bearing
         self.planner.goal_bearing = bearing
         decision = self.planner.plan(points, dt=dt, executed=executed,
                                      yaw=yaw)
         age = self._clock - self._last_seen
         seen = ('in view' if fresh else
                 f'remembered ({age:.1f}s since seen)')
-        dist = ('' if self._last_distance is None
-                else f' {self._last_distance:.2f}m')
+        dist = f' {self._target_range:.2f}m'
         self.status = (f'tracking marker {math.degrees(bearing):+.0f}deg'
                        f'{dist}, {seen}')
         decision.reason = f'{self.status} | {decision.reason}'
@@ -204,7 +253,7 @@ class MarkerSeeker:
     def _begin_search(self):
         self.state = SEARCH
         self.planner.reset(keep_heading=True)
-        self._target_heading = None
+        self._target_xy = None
         self._search_turned = 0.0
         self._step_goal = None
         self._dwell = self.config.search_dwell

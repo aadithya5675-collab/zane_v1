@@ -28,14 +28,33 @@ class Footprint:
     was the rover and how much was the margin.
     """
 
-    def __init__(self, length=0.55, width=0.50, margin=0.06):
+    def __init__(self, length=0.55, width=0.50, margin=0.06, front_extra=0.0):
+        """``front_extra`` is anything sticking out ahead of the body -- the
+        bucket, 4.5 cm on this rover -- so the rectangle runs from
+        ``-length/2`` behind the LiDAR to ``length/2 + front_extra`` ahead.
+        """
         if length <= 0.0 or width <= 0.0:
             raise ValueError('footprint dimensions must be positive')
-        if margin < 0.0:
-            raise ValueError('margin must not be negative')
+        if margin < 0.0 or front_extra < 0.0:
+            raise ValueError('margin and front_extra must not be negative')
         self.length = float(length)
         self.width = float(width)
         self.margin = float(margin)
+        self.front_extra = float(front_extra)
+
+    @property
+    def front(self):
+        """Distance from the LiDAR to the front edge, bucket included."""
+        return self.length / 2.0 + self.front_extra
+
+    @property
+    def rear(self):
+        """Distance from the LiDAR to the rear edge."""
+        return self.length / 2.0
+
+    def _x_extents(self, inflated):
+        pad = self.margin if inflated else 0.0
+        return -(self.rear + pad), self.front + pad
 
     @property
     def half_length(self):
@@ -54,8 +73,9 @@ class Footprint:
 
     @property
     def circumscribed_radius(self):
-        """Smallest disc containing the body; what a spin-in-place sweeps."""
-        return math.hypot(self.half_length, self.half_width)
+        """Smallest disc about the LiDAR containing the body; what a
+        spin-in-place sweeps. The bucket corners are the furthest out."""
+        return math.hypot(max(self.front, self.rear), self.half_width)
 
     @property
     def rotation_radius(self):
@@ -73,12 +93,12 @@ class Footprint:
         Used for diagnostics and tests rather than the hot path, which works
         the other way round and brings the points into the body frame.
         """
-        hl = self.half_length + (self.margin if inflated else 0.0)
+        x_min, x_max = self._x_extents(inflated)
         hw = self.half_width + (self.margin if inflated else 0.0)
         x, y, yaw = pose
         cos_t, sin_t = math.cos(yaw), math.sin(yaw)
         out = []
-        for lx, ly in ((hl, hw), (hl, -hw), (-hl, -hw), (-hl, hw)):
+        for lx, ly in ((x_max, hw), (x_max, -hw), (x_min, -hw), (x_min, hw)):
             out.append((x + lx * cos_t - ly * sin_t,
                         y + lx * sin_t + ly * cos_t))
         return out
@@ -104,10 +124,10 @@ class Footprint:
         points = np.asarray(points, dtype=float).reshape(-1, 2)
         if points.size == 0:
             return np.empty(0, dtype=float)
-        hl = self.half_length + (self.margin if inflated else 0.0)
+        x_min, x_max = self._x_extents(inflated)
         hw = self.half_width + (self.margin if inflated else 0.0)
         local_x, local_y = self.to_body(points, pose)
-        over_x = np.maximum(np.abs(local_x) - hl, 0.0)
+        over_x = np.maximum(np.maximum(local_x - x_max, x_min - local_x), 0.0)
         over_y = np.maximum(np.abs(local_y) - hw, 0.0)
         return np.hypot(over_x, over_y)
 
@@ -122,7 +142,8 @@ class Footprint:
         if points.size == 0:
             return False
         local_x, local_y = self.to_body(points, pose)
-        inside = ((np.abs(local_x) <= self.half_length + self.margin)
+        x_min, x_max = self._x_extents(True)
+        inside = ((local_x <= x_max) & (local_x >= x_min)
                   & (np.abs(local_y) <= self.half_width + self.margin))
         return bool(inside.any())
 
@@ -138,9 +159,10 @@ class Footprint:
         points = np.asarray(points, dtype=float).reshape(-1, 2)
         if points.size == 0:
             return np.zeros(0, dtype=bool)
-        hl = self.half_length + (self.margin if inflated else 0.0)
+        x_min, x_max = self._x_extents(inflated)
         hw = self.half_width + (self.margin if inflated else 0.0)
-        return (np.abs(points[:, 0]) <= hl) & (np.abs(points[:, 1]) <= hw)
+        return ((points[:, 0] <= x_max) & (points[:, 0] >= x_min)
+                & (np.abs(points[:, 1]) <= hw))
 
 
 def rollout(linear, angular, horizon, dt, start=(0.0, 0.0, 0.0)):

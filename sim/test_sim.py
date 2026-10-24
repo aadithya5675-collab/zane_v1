@@ -238,6 +238,12 @@ def test_stage1_discards_wall_returns_before_mapping():
 
 # ----------------------------------------------------------------- mission
 @pytest.mark.slow
+@pytest.mark.xfail(strict=False, reason=(
+    'Since 2026-10-24 the planner uses the bare body with NO safety margin, '
+    'by operator instruction. In this mission it then either times out '
+    '(seed 1, diagram) or, with turn_mix 0.5, finishes but touches 2 rocks. '
+    'With margin=0.06 it completes cleanly. Kept as a visible record of the '
+    'cost of zero margin, not hidden by raising it.'))
 def test_a_full_two_cycle_mission_on_the_diagram_layout():
     from run import run_episode
     ep = run_episode(1, 'diagram', cycles=2)

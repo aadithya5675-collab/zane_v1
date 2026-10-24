@@ -272,7 +272,10 @@ def test_the_alignment_weight_has_a_usable_band(weight):
 LEGACY_PLANNER = dict(
     settle_mode='fixed', turn_shorten_when_blocked=False,
     hold_turn_direction=False, margin_escape=False, scaled_hold_check=False,
-    reject_short_straight=False, goal_turn_when_behind=False)
+    reject_short_straight=False, goal_turn_when_behind=False,
+    margin=0.06, front_extra=0.0, gap_clearance=0.08,
+    min_escape_clearance=0.04, reverse_only_when_boxed=False,
+    turn_profile=False)
 
 
 def test_too_much_alignment_weight_wedges_the_old_planner():

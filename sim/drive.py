@@ -56,7 +56,8 @@ def duty_profile(params=None):
         allow_reverse=p['allow_reverse'],
         max_linear=p['max_linear'],
         max_reverse_linear=p['max_reverse_linear'],
-        max_angular=p['max_angular'])
+        max_angular=p['max_angular'],
+        turn_mix=p.get('turn_mix', 0.5))
 
 
 class Esc:

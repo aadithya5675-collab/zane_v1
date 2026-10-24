@@ -115,7 +115,8 @@ def drop_self_returns(points, footprint, extra=0.02):
     points = np.asarray(points, dtype=float).reshape(-1, 2)
     if points.size == 0:
         return points
-    inside = ((np.abs(points[:, 0]) <= footprint.half_length + extra)
+    inside = ((points[:, 0] <= footprint.front + extra)
+              & (points[:, 0] >= -footprint.rear - extra)
               & (np.abs(points[:, 1]) <= footprint.half_width + extra))
     return points[~inside]
 
@@ -289,7 +290,11 @@ def free_distance(points, footprint, heading=0.0, limit=5.0, reverse=False):
     if not in_lane.any():
         return limit
     nearest = float(along[in_lane].min())
-    return max(0.0, min(limit, nearest - footprint.half_length - footprint.margin))
+    # Sliding along ``heading`` the leading edge is the bucket end when going
+    # forwards and the rear when reversing. For bearings well off the nose
+    # this is approximate (the body is not rotated to face them), as before.
+    lead = footprint.rear if reverse else footprint.front
+    return max(0.0, min(limit, nearest - lead - footprint.margin))
 
 
 def find_gaps(points, required_width, max_range=4.0, min_depth=0.0):

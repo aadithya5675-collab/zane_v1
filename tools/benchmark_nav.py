@@ -34,7 +34,10 @@ sys.path.insert(0, os.path.join(PKG, 'test'))
 
 from rover_obstacle_avoidance.local_planner import (  # noqa: E402
     LocalPlanner, PlannerConfig)
-from rover_obstacle_avoidance.rover_geometry import normalise_angle  # noqa: E402
+from rover_obstacle_avoidance.rover_geometry import (  # noqa: E402
+    Footprint, normalise_angle)
+
+_TRUE_BODY = Footprint(0.55, 0.50, margin=0.0, front_extra=0.045)
 from rover_obstacle_avoidance.scan_geometry import (  # noqa: E402
     ScanFilter, prepare_scan)
 import sim_world as sw  # noqa: E402
@@ -77,19 +80,15 @@ def scenarios():
     return out
 
 
-def true_clearance(pose, segments, length=0.55, width=0.50):
-    """Smallest distance from the real body rectangle to any wall sample."""
-    x, y, yaw = pose
-    c, s = math.cos(yaw), math.sin(yaw)
+def true_clearance(pose, segments):
+    """Smallest distance from the real body (bucket included) to any wall."""
+    fp = _TRUE_BODY
     best = float('inf')
     for x1, y1, x2, y2 in segments:
         n = max(2, int(math.hypot(x2 - x1, y2 - y1) / 0.02))
         t = np.linspace(0.0, 1.0, n)
-        px, py = x1 + (x2 - x1) * t - x, y1 + (y2 - y1) * t - y
-        lx, ly = px * c + py * s, -px * s + py * c
-        dx = np.maximum(np.abs(lx) - length / 2, 0.0)
-        dy = np.maximum(np.abs(ly) - width / 2, 0.0)
-        best = min(best, float(np.hypot(dx, dy).min()))
+        pts = np.column_stack((x1 + (x2 - x1) * t, y1 + (y2 - y1) * t))
+        best = min(best, float(fp.clearances(pts, pose).min()))
     return best
 
 
@@ -107,7 +106,7 @@ def run_one(name, segments, start, goal_x, limit, overrides, dt=0.1,
     stats = dict(scenario=name, reached=False, time=limit, collided=False,
                  replans=0, rotation=0.0, near_miss=0, min_clear=float('inf'),
                  halt=0.0, turn=0.0, trapped=0.0, maneuver=0.0, cruise=0.0,
-                 cpu_ms=[], stops=0)
+                 cpu_ms=[], stops=0, reverse_s=0.0)
     last_stop = False
     clock = 0.0
     while clock < limit:
@@ -140,6 +139,8 @@ def run_one(name, segments, start, goal_x, limit, overrides, dt=0.1,
             stats['replans'] += 1
         key = decision.state.lower()
         stats[key] = stats.get(key, 0.0) + dt
+        if decision.linear < 0.0:
+            stats['reverse_s'] += dt
         if decision.is_stop and not last_stop:
             stats['stops'] += 1
         last_stop = decision.is_stop
@@ -206,6 +207,7 @@ def summarise(results):
         halt_s=sum(r['halt'] for r in results),
         turn_s=sum(r['turn'] for r in results),
         trapped_s=sum(r['trapped'] for r in results),
+        reverse_s=sum(r['reverse_s'] for r in results),
         cpu_mean_ms=statistics.mean(r['cpu_mean_ms'] for r in results),
         cpu_max_ms=max(r['cpu_max_ms'] for r in results))
 

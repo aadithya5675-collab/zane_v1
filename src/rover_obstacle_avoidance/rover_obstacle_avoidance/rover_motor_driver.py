@@ -36,6 +36,7 @@ class MotorDriverNode(Node):
         self.declare_parameter('max_linear', 0.25)
         self.declare_parameter('max_reverse_linear', 0.10)
         self.declare_parameter('max_angular', 1.0)
+        self.declare_parameter('turn_mix', 0.5)
         self.declare_parameter('slew_rate_limit', 0.1)
         self.declare_parameter('left_trim', 0.0)
         self.declare_parameter('right_trim', 0.0)
@@ -93,7 +94,8 @@ class MotorDriverNode(Node):
             allow_reverse=self.get_parameter('allow_reverse').value,
             max_linear=self.get_parameter('max_linear').value,
             max_reverse_linear=self.get_parameter('max_reverse_linear').value,
-            max_angular=self.get_parameter('max_angular').value)
+            max_angular=self.get_parameter('max_angular').value,
+            turn_mix=float(self.get_parameter('turn_mix').value))
         if self.profile.allow_reverse:
             self.get_logger().warn(
                 'REVERSE ENABLED: '

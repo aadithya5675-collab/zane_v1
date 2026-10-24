@@ -24,7 +24,8 @@ class DutyProfile:
     def __init__(self, neutral=7.5, min_forward=7.6, max_forward=8.0,
                  min_reverse=7.2, max_reverse=7.0,
                  left_trim=0.0, right_trim=0.0, allow_reverse=False,
-                 max_linear=0.25, max_reverse_linear=0.10, max_angular=1.0):
+                 max_linear=0.25, max_reverse_linear=0.10, max_angular=1.0,
+                 turn_mix=0.5):
         if not max_forward >= min_forward > neutral:
             raise ValueError('forward duties must rise above neutral')
         if not max_reverse <= min_reverse < neutral:
@@ -46,6 +47,12 @@ class DutyProfile:
         self.max_linear = max_linear
         self.max_reverse_linear = max_reverse_linear
         self.max_angular = max_angular
+        # Share of the duty band each side gets for full angular demand.
+        # 0.5 was the original: a pivot used half of each motor's band, so
+        # turns ran at half the speed the motors could give. 1.0 doubles the
+        # real turn rate for the same command (and tightens arcs the same
+        # way). The IMU closes turns on measured heading either way.
+        self.turn_mix = turn_mix
 
     def duty_for(self, demand, trim=0.0):
         """Map a demand in [-1, 1] to a PWM duty percentage."""
@@ -86,8 +93,8 @@ class DutyProfile:
         reverse.
         """
         linear_demand, angular_demand = self.normalise(linear, angular)
-        left = linear_demand - angular_demand * 0.5
-        right = linear_demand + angular_demand * 0.5
+        left = linear_demand - angular_demand * self.turn_mix
+        right = linear_demand + angular_demand * self.turn_mix
         floor = -1.0 if self.allow_reverse else 0.0
         return _clamp(left, floor, 1.0), _clamp(right, floor, 1.0)
 

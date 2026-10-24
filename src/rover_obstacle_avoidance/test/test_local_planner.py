@@ -169,11 +169,13 @@ def test_boxed_in_on_every_side_it_stops_and_says_so(planner):
     distance it has to achieve to count as progress falls with it, and an
     11 cm shuffle started qualifying as a retreat.
     """
+    # Re-tightened 2026-10-24 for the exact body (no margin, bucket 4.5 cm
+    # ahead): 2 cm in front of the bucket, 6.5 cm behind, 5 cm each side.
     points = np.vstack([
-        wall(0.40, -0.6, 0.6, step=0.02),
-        wall(-0.40, -0.6, 0.6, step=0.02),
-        side_wall(0.36, -0.6, 0.6, step=0.02),
-        side_wall(-0.36, -0.6, 0.6, step=0.02),
+        wall(0.34, -0.6, 0.6, step=0.02),
+        wall(-0.34, -0.6, 0.6, step=0.02),
+        side_wall(0.30, -0.6, 0.6, step=0.02),
+        side_wall(-0.30, -0.6, 0.6, step=0.02),
     ])
     decision = settle(planner, points, cycles=12)
     assert decision.state == TRAPPED
@@ -320,8 +322,9 @@ def test_it_does_not_drive_straight_at_what_it_just_stopped_for(planner):
     only because "feasible" asked whether it could move, not whether moving
     helped.
     """
+    # 0.76: lane 0.44 m past the bucket edge, just inside stop_distance.
     for _ in range(8):
-        decision = planner.plan(corridor(0.78), dt=0.1)
+        decision = planner.plan(corridor(0.76), dt=0.1)
     assert not (decision.linear > 0.0 and abs(decision.angular) < 0.05), (
         f'drove straight at the wall it had just halted for: {decision}')
 

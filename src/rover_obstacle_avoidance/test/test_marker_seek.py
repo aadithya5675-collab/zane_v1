@@ -176,7 +176,56 @@ def test_a_lost_marker_is_remembered_in_the_world_frame():
     # The rover has since turned 0.3 rad left; the marker is out of view.
     seeker.update(EMPTY, 0.1, yaw=0.3)
     assert seeker.state == TRACK
-    assert seeker.planner.goal_bearing == pytest.approx(0.2, abs=1e-6)
+    # A fixed POSITION now, so the 1 cm the rover moved shifts it slightly.
+    assert seeker.planner.goal_bearing == pytest.approx(0.2, abs=0.01)
+
+
+def test_memory_does_not_expire_by_default():
+    seeker = MarkerSeeker()
+    seeker.update(EMPTY, 0.1, yaw=0.0, sighting=_S(0.4, 4.0),
+                  sighting_age=0.0)
+    for _ in range(300):
+        seeker.update(EMPTY, 0.1, yaw=0.0)
+    assert seeker.state in (TRACK, ARRIVED), 'searched again after a sighting'
+
+
+def test_the_remembered_position_moves_relative_to_the_rover():
+    """Marker 2 m ahead and 1 m left; drive 1 m forward: now 45 deg left."""
+    seeker = MarkerSeeker()
+    seeker.update(EMPTY, 0.1, yaw=0.0,
+                  sighting=_S(math.atan2(1.0, 2.0), math.hypot(1.0, 2.0)),
+                  sighting_age=0.0)
+    seeker._pos = [1.0, 0.0]
+    seeker.update(EMPTY, 0.1, yaw=0.0)
+    assert seeker._target_bearing == pytest.approx(math.radians(45), abs=0.01)
+
+
+def test_a_marker_lost_off_the_right_edge_is_steered_for_on_the_right():
+    """Seen 30 deg right, then the rover turned 40 deg left (avoiding)."""
+    seeker = MarkerSeeker()
+    seeker.update(EMPTY, 0.1, yaw=0.0, sighting=_S(math.radians(-30), 3.0),
+                  sighting_age=0.0)
+    seeker.update(EMPTY, 0.1, yaw=math.radians(40))
+    assert math.degrees(seeker.planner.goal_bearing) == pytest.approx(
+        -70, abs=1.5)
+
+
+def test_arrives_by_the_remembered_position_when_the_camera_loses_it():
+    seeker = MarkerSeeker()
+    seeker.update(EMPTY, 0.1, yaw=0.0, sighting=_S(0.0, 2.0),
+                  sighting_age=0.0)
+    seeker._pos = [1.2, 0.0]
+    d = seeker.update(EMPTY, 0.1, yaw=0.0)
+    assert seeker.state == ARRIVED and d.is_stop
+
+
+def test_the_marker_stand_dead_ahead_counts_as_arrival():
+    """Otherwise the planner halts for the stand and tries to go round."""
+    seeker = MarkerSeeker(seek_config=SeekConfig(arrive_distance=0.5))
+    stand = np.column_stack((np.full(20, 0.70), np.linspace(-0.1, 0.1, 20)))
+    d = seeker.update(stand, 0.1, yaw=0.0, sighting=_S(0.02, 0.72),
+                      sighting_age=0.0)
+    assert seeker.state == ARRIVED and d.is_stop
 
 
 def test_after_the_memory_runs_out_it_searches_towards_where_it_was():
@@ -227,7 +276,8 @@ def test_a_search_step_the_corners_cannot_sweep_is_not_started():
 
 def test_arrival_distance_is_beyond_where_the_planner_halts_for_the_stand():
     cfg = PlannerConfig()
-    halt_at = cfg.stop_distance + cfg.length / 2.0 + cfg.margin
+    halt_at = (cfg.stop_distance + cfg.length / 2.0 + cfg.front_extra
+               + cfg.margin)
     assert SeekConfig().arrive_distance > halt_at
 
 
