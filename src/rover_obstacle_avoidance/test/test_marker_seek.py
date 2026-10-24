@@ -161,12 +161,15 @@ def test_seeing_the_marker_switches_to_tracking_towards_it():
                       sighting_age=0.05)
     assert seeker.state == TRACK
     assert seeker.planner.goal_bearing == pytest.approx(math.radians(40))
-    # Steering towards it: some combination of turning left and driving.
+    # Steering towards it: a left turn starts. (The gyro is frozen here, so
+    # later cycles rightly call that turn stalled; only the start matters.)
+    turned_left = False
     for _ in range(20):
         d = seeker.update(EMPTY, 0.1, yaw=0.0,
                           sighting=_S(math.radians(40), 3.0),
                           sighting_age=0.05)
-    assert d.angular > 0.0 or d.state == 'TURN'
+        turned_left = turned_left or d.angular > 0.0
+    assert turned_left
 
 
 def test_a_lost_marker_is_remembered_in_the_world_frame():

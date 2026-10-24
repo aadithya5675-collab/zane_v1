@@ -71,9 +71,8 @@ class DutyProfile:
         # a 0.28 m/s breakaway and a 1.54 m effective track. So the turning
         # part of each side's speed is breakaway + |w| * track / 2: a
         # commanded rate then turns at that rate, instead of a 0.22 rad/s
-        # turn creeping at 4 deg/s and a gentle arc not turning (or not
-        # moving) at all. The breakaway ramps in over ``breakaway_ramp``
-        # rad/s so a tiny correction does not become a lurch. A side asked
+        # turn creeping at 4 deg/s. Rates below ``breakaway_ramp`` cannot be
+        # produced at all and are driven straight. A side asked
         # for less than ``stop_fraction`` of the slowest measured speed is
         # stopped rather than jumped up to that speed.
         self.wheel_model = bool(wheel_model)
@@ -91,11 +90,13 @@ class DutyProfile:
     def wheel_speeds(self, linear, angular):
         """Real (left, right) side speeds in m/s for a Twist."""
         magnitude = abs(angular)
-        if magnitude < 1e-9:
+        if magnitude < self.breakaway_ramp:
+            # Too gentle to rotate a skid-steer at all. Splitting it across
+            # the sides only stops one of them, and one side alone does not
+            # move the rover (floor run: 29 s stalled on a 0.07 rad/s arc).
+            # Drive it straight; the gyro and the next plan correct course.
             return linear, linear
-        ramp = (1.0 if self.breakaway_ramp <= 0.0
-                else min(1.0, magnitude / self.breakaway_ramp))
-        half = (self.turn_breakaway * ramp
+        half = (self.turn_breakaway
                 + magnitude * self.track_effective / 2.0)
         half = math.copysign(half, angular)
         return linear - half, linear + half

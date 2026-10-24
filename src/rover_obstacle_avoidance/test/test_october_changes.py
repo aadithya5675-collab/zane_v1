@@ -506,3 +506,55 @@ def test_turning_needs_the_tyres_to_slip_first():
     assert right - left > 2 * 0.28
     straight = p.wheel_speeds(0.12, 0.0)
     assert straight == (0.12, 0.12)
+
+
+# --------------------------------------- 2026-10-24: physical stall detection
+def _boxed_corridor():
+    """Walls 0.6 m each side and 1.2 m ahead: near enough to show motion."""
+    xs = np.linspace(-1.5, 1.5, 60)
+    return np.vstack([np.column_stack((xs, np.full(60, 0.6))),
+                      np.column_stack((xs, np.full(60, -0.6))),
+                      np.column_stack((np.full(30, 1.5),
+                                       np.linspace(-0.6, 0.6, 30)))])
+
+
+def test_driving_that_does_not_move_the_scan_is_a_stall():
+    planner = LocalPlanner(PlannerConfig())
+    pts = _boxed_corridor()
+    stalled = None
+    for _ in range(60):
+        d = planner.plan(pts, dt=0.1, yaw=0.0)
+        if 'stalled' in d.reason:
+            stalled = d
+            break
+    assert stalled is not None and stalled.is_stop
+    assert planner._is_banned('FORWARD')
+
+
+def test_open_floor_is_never_called_a_stall():
+    planner = LocalPlanner(PlannerConfig())
+    for _ in range(80):
+        d = planner.plan(np.empty((0, 2)), dt=0.1, yaw=0.0)
+        assert 'stalled' not in d.reason
+
+
+def test_a_moving_scan_is_not_a_stall():
+    planner = LocalPlanner(PlannerConfig())
+    pts = _boxed_corridor()
+    for k in range(60):
+        moved = pts - np.array([0.012 * k, 0.0])
+        d = planner.plan(moved, dt=0.1, yaw=0.0)
+        assert 'stalled' not in d.reason
+
+
+def test_stall_detection_can_be_switched_off():
+    planner = LocalPlanner(PlannerConfig(stall_detect=False))
+    for _ in range(60):
+        d = planner.plan(_boxed_corridor(), dt=0.1, yaw=0.0)
+        assert 'stalled' not in d.reason
+
+
+def test_gentle_arcs_are_driven_straight():
+    """One side stopped and one slow does not move this rover at all."""
+    left, right = _wheel_profile().wheel_speeds(0.10, 0.067)
+    assert left == right == 0.10

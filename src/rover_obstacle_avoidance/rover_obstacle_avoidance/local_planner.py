@@ -384,6 +384,17 @@ class PlannerConfig:
         self.goal_turns = True
         self.goal_turn_angle = 0.35        # rad, 20 degrees
         self.goal_turn_gain = 0.17         # rad, 10 degrees
+        # Physical stall: driving commanded for stall_window seconds while
+        # the scan does not change by stall_tolerance anywhere (and the gyro
+        # shows no turn) means the wheels are not moving the body -- wedged
+        # on a block, or a manoeuvre this skid-steer cannot do. That
+        # manoeuvre is banned for stall_ban seconds so something else is
+        # tried. Floor run 2026-10-24: 29 s spent "arcing" against a block
+        # without moving, because on paper the arc was making progress.
+        self.stall_detect = True
+        self.stall_window = 2.0            # s
+        self.stall_tolerance = 0.03        # m
+        self.stall_ban = 8.0               # s
         # Stuck when it has turned this much since last making ground while
         # the heading stayed within hunting_span: back-and-forth hunting.
         self.detect_hunting = True
@@ -465,6 +476,10 @@ class LocalPlanner:
         self._last_dt = 0.1
         #: True when desired_bearing is a goal rather than the start line.
         self.course_is_goal = False
+        # Recent (clock, scan signature, linear, angular, yaw) samples for
+        # the physical stall test, and manoeuvres banned until a clock.
+        self._motion = deque()
+        self._banned = {}
 
     @property
     def required_gap_width(self):
@@ -714,7 +729,9 @@ class LocalPlanner:
         """
         self._last_dt = dt
         self._ingest_yaw(yaw, dt, executed)
-        decision = self._decide(points, dt)
+        stalled = self._check_stall(points, executed)
+        decision = stalled if stalled is not None else self._decide(points, dt)
+        self._record_motion(points, decision, executed)
         if executed:
             if not self._yaw_fresh:
                 # Integrate the command that is about to be executed, not the
@@ -731,6 +748,88 @@ class LocalPlanner:
             self._clock += dt
             self._clear_stall_history()
         return decision
+
+    _SIGNATURE_BEARINGS = tuple(math.radians(d) for d in
+                                range(-180, 180, 45))
+
+    def _signature(self, points):
+        """Room around the body in eight directions: changes if it moves."""
+        points = np.asarray(points, dtype=float).reshape(-1, 2)
+        return np.array([free_distance(points, self.footprint, heading=b,
+                                       limit=3.0)
+                         for b in self._SIGNATURE_BEARINGS])
+
+    def _record_motion(self, points, decision, executed):
+        """Keep the samples the stall test looks back over."""
+        cfg = self.config
+        if not cfg.stall_detect or not executed:
+            self._motion.clear()
+            return
+        self._motion.append((self._clock, self._signature(points),
+                             decision.linear, decision.angular, self._yaw))
+        while self._motion and (self._clock - self._motion[0][0]
+                                > cfg.stall_window):
+            self._motion.popleft()
+
+    def _check_stall(self, points, executed):
+        """Return a STOP decision if the body is not moving when driven."""
+        cfg = self.config
+        samples = list(self._motion)
+        if (not cfg.stall_detect or not executed or len(samples) < 2
+                or samples[-1][0] - samples[0][0]
+                < cfg.stall_window - 0.25):
+            return None
+        linear = [s[2] for s in samples]
+        angular = [s[3] for s in samples]
+        driving = (all(v >= 0.05 for v in linear)
+                   or all(v <= -0.05 for v in linear))
+        turning = self.state == TURN and all(abs(w) > 0.05 for w in angular)
+        if not (driving or turning):
+            return None
+        yaws = [s[4] for s in samples if s[4] is not None]
+        turned = (abs(normalise_angle(yaws[-1] - yaws[0]))
+                  if len(yaws) >= 2 else 0.0)
+        if turning:
+            if len(yaws) < 2 or turned > math.radians(3.0):
+                return None
+        else:
+            if turned > math.radians(3.0):
+                return None
+            sigs = np.array([s[1] for s in samples])
+            # Only judge where something is near enough to show movement:
+            # in open floor every direction reads the 3 m cap whether the
+            # rover moves or not.
+            near = (sigs < 2.5).all(axis=0)
+            if near.sum() < 2:
+                return None
+            spread = sigs.max(axis=0) - sigs.min(axis=0)
+            if float(spread[near].max()) > cfg.stall_tolerance:
+                return None
+        # Driven, and nothing moved.
+        if self.state == TURN:
+            name = 'TURN'
+            self._turn_goal = None
+            self._turn_cooldown_until = self._clock + cfg.stall_ban
+        elif self.state == MANEUVER and self._committed is not None:
+            name = self._committed.name
+        else:
+            name = 'FORWARD'
+        self._banned[name] = self._clock + cfg.stall_ban
+        self._motion.clear()
+        self._committed = None
+        self.state = HALT
+        self._halt_elapsed = 0.0
+        self._last_ahead = None
+        # Not moving is not progress, whatever dead reckoning says.
+        self._history.clear()
+        return Decision(0.0, 0.0, HALT, 'STOP',
+                        f'{name} stalled: not moving the rover (scan '
+                        f'unchanged for {cfg.stall_window:.0f}s), trying '
+                        f'something else',
+                        front_distance=self._signature(points)[4])
+
+    def _is_banned(self, name):
+        return self._banned.get(name, float('-inf')) > self._clock
 
     def _ingest_yaw(self, yaw, dt, executed):
         """Take the measured heading and derive everything that follows.
@@ -1093,7 +1192,7 @@ class LocalPlanner:
                 return decision
 
         if self.state == CRUISE:
-            if ahead > cfg.stop_distance:
+            if ahead > cfg.stop_distance and not self._is_banned('FORWARD'):
                 return self._cruise(points, ahead)
             self.state = HALT
             self._halt_elapsed = 0.0
@@ -1487,7 +1586,8 @@ class LocalPlanner:
         def assess(allow_reverse):
             return [self.score(self.evaluate(primitive, points),
                                target_heading, must_clear, allow_reverse)
-                    for primitive in self.primitives()]
+                    for primitive in self.primitives()
+                    if not self._is_banned(primitive.name)]
 
         boxed_only = cfg.reverse_only_when_boxed
         evaluations = assess(allow_reverse=not spent and not boxed_only)
