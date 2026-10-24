@@ -35,6 +35,7 @@ import math
 from rover_obstacle_avoidance.local_planner import (Decision, LocalPlanner,
                                                     PlannerConfig)
 from rover_obstacle_avoidance.rover_geometry import normalise_angle
+from rover_obstacle_avoidance.scan_geometry import free_distance
 
 SEARCH = 'SEARCH'
 TRACK = 'TRACK'
@@ -98,6 +99,8 @@ class MarkerSeeker:
         # when there is no gyro. One integrator for every state, so search
         # steps and remembered bearings share a frame.
         self._dr_heading = 0.0
+        self._ahead = float('inf')
+        self._step_source = None
         self.status = 'starting'
 
     # ------------------------------------------------------------ helpers
@@ -107,7 +110,9 @@ class MarkerSeeker:
             return normalise_angle(yaw), 'imu'
         return self._dr_heading, 'dr'
 
-    def _stop(self, state, action, reason, ahead=float('inf')):
+    def _stop(self, state, action, reason, ahead=None):
+        if ahead is None:
+            ahead = self._ahead
         return Decision(0.0, 0.0, state, action, reason, front_distance=ahead)
 
     # ------------------------------------------------------------- update
@@ -131,6 +136,9 @@ class MarkerSeeker:
         """
         cfg = self.config
         self._clock += dt
+        # Lane ahead, for status lines while the planner is not driving.
+        self._ahead = free_distance(points, self.planner.footprint,
+                                    limit=self.planner.config.max_consider_range)
         heading, source = self._heading(yaw)
         fresh = (sighting is not None and sighting_age is not None
                  and sighting_age <= cfg.marker_timeout)
@@ -174,7 +182,7 @@ class MarkerSeeker:
 
         if self.state != SEARCH:
             self._begin_search()
-        return self._search(points, dt, yaw, heading, executed)
+        return self._search(points, dt, yaw, heading, executed, source)
 
     # -------------------------------------------------------------- track
     def _track(self, points, dt, yaw, heading, fresh, executed):
@@ -204,13 +212,19 @@ class MarkerSeeker:
         self._unstick = 0.0
         self._last_heading = None
 
-    def _search(self, points, dt, yaw, heading, executed):
+    def _search(self, points, dt, yaw, heading, executed, source=None):
         cfg = self.config
         planner = self.planner
-        ahead = float('inf')
+        ahead = self._ahead
 
         # Account for rotation actually made (gyro, or the planner's dead
         # reckoning of the commands it was given).
+        if self._step_source not in (None, source):
+            # Gyro arrived or dropped out mid-step: the step's end heading
+            # was set in the other frame. Start the step again.
+            self._step_goal = None
+            self._last_heading = None
+        self._step_source = source
         if self._last_heading is not None and executed:
             self._search_turned += abs(normalise_angle(
                 heading - self._last_heading))

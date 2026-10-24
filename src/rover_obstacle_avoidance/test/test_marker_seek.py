@@ -143,6 +143,17 @@ def test_without_an_imu_the_steps_still_complete():
     assert looks > 5
 
 
+def test_a_step_restarts_when_the_gyro_arrives_mid_step():
+    """Seen on the Pi: the IMU's first reading lands during the first step."""
+    seeker = MarkerSeeker(seek_config=SeekConfig(search_dwell=0.0))
+    for _ in range(3):
+        seeker.update(EMPTY, 0.1, yaw=None)
+    assert seeker._step_goal is not None
+    seeker.update(EMPTY, 0.1, yaw=2.0)
+    assert seeker._step_goal == pytest.approx(
+        normalise_angle(2.0 + seeker.config.search_step))
+
+
 def test_seeing_the_marker_switches_to_tracking_towards_it():
     seeker = MarkerSeeker()
     seeker.update(EMPTY, 0.1, yaw=0.0)
