@@ -66,6 +66,15 @@ class ImuNode(Node):
         # Roughly 2.5 s at 200 Hz. Long enough to average out the noise,
         # short enough that nobody is tempted to skip it.
         self.declare_parameter('calibration_samples', 500)
+        # A calibration whose readings varied more than this was taken while
+        # the rover moved, and its bias is wrong. It is thrown away and taken
+        # again ``calibration_retry_period`` later, and no heading is
+        # published until one passes. Floor run 2026-10-24: a calibration
+        # taken while the navigator was already driving gave a bias of
+        # +6.7 deg/s, the heading drifted 7 deg/s at a standstill, and the
+        # rover curved away from the marker it was chasing.
+        self.declare_parameter('max_calibration_spread_deg', 3.0)
+        self.declare_parameter('calibration_retry_period', 1.5)
         # Drift handling; see YawTracker.
         self.declare_parameter('still_rate', 0.02)
         self.declare_parameter('still_time', 0.75)
@@ -88,6 +97,9 @@ class ImuNode(Node):
             bias_gain=float(self.get_parameter('bias_gain').value))
 
         self.imu = None
+        #: True once a calibration has passed; nothing is published before.
+        self.calibrated = False
+        self.calibration_attempts = 0
         self.failures = 0
         self.total_failures = 0
         self.samples = 0
@@ -113,6 +125,9 @@ class ImuNode(Node):
         # hung and been power-cycled -- is picked up without restarting ROS.
         self.create_timer(float(self.get_parameter('reopen_period').value),
                           self._ensure_open)
+        self.create_timer(
+            float(self.get_parameter('calibration_retry_period').value),
+            self._retry_calibration)
         self._ensure_open()
 
     # ------------------------------------------------------------ the device
@@ -181,20 +196,33 @@ class ImuNode(Node):
         except OSError as error:
             self._lost(error)
             return
+        self.calibration_attempts += 1
+        limit = math.radians(
+            float(self.get_parameter('max_calibration_spread_deg').value))
+        # Measure first, and only adopt the result if it is good: a spread
+        # this wide means something moved, and the bias would be an average
+        # of the movement that every heading afterwards inherits.
+        previous = (self.tracker.bias, self.tracker.yaw)
         bias, spread = self.tracker.calibrate(samples)
-
+        if spread > limit:
+            self.tracker.bias, self.tracker.yaw = previous
+            self.get_logger().error(
+                f'calibration {self.calibration_attempts} rejected: gyro '
+                f'readings varied by {math.degrees(spread):.1f} deg/s, so the '
+                f'rover was moving. Retrying; no heading is published until '
+                f'it is still.')
+            return
+        self.calibrated = True
         self.get_logger().info(
             f'gyro bias {math.degrees(bias):+.3f} deg/s, sample spread '
-            f'{math.degrees(spread):.3f} deg/s.')
-        # A wide spread means something moved during calibration, and the bias
-        # is then an average of the movement. Loud, because every turn the
-        # rover makes afterwards inherits the error.
-        if spread > math.radians(3.0):
-            self.get_logger().error(
-                f'gyro readings varied by {math.degrees(spread):.1f} deg/s '
-                f'during calibration: the rover was not still, and the bias '
-                f'is wrong. Publish true to /imu/recalibrate once it is '
-                f'settled.')
+            f'{math.degrees(spread):.3f} deg/s (attempt '
+            f'{self.calibration_attempts}). Publishing heading.')
+
+    def _retry_calibration(self):
+        """Try again after a rejected calibration."""
+        if self.imu is not None and not self.calibrated:
+            self._calibrate()
+            self._last_read = self.get_clock().now()
 
     # ------------------------------------------------------------ callbacks
     def _command_cb(self, msg):
@@ -221,6 +249,7 @@ class ImuNode(Node):
     def _recalibrate_cb(self, msg):
         """Re-measure the bias on request, for when a run starts badly."""
         if msg.data and self.imu is not None:
+            self.calibrated = False
             self._calibrate()
             self._last_read = self.get_clock().now()
 
@@ -244,6 +273,8 @@ class ImuNode(Node):
                                        throttle_duration_sec=2.0)
             return
         self.failures = 0
+        if not self.calibrated:
+            return
         self.samples += 1
         yaw = self.tracker.update(gyro[2], dt, moving=self._is_moving())
         self._yaw_pub.publish(Float32(data=float(yaw)))

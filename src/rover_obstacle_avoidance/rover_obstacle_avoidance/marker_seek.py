@@ -187,8 +187,8 @@ class MarkerSeeker:
             elif not remembered:
                 self._begin_search()
             else:
-                self.status = (f'arrived, marker at '
-                               f'{self._last_distance:.2f}m')
+                self.status = (f'arrived, marker '
+                               f'{self._target_range:.2f}m away')
                 self.planner.plan(points, dt=dt, executed=False, yaw=yaw)
                 return self._stop(ARRIVED, 'STOP', self.status)
 

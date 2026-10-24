@@ -98,6 +98,13 @@ class LidarNavigatorNode(Node):
         # Refuse to drive at all without a measured heading. Off by default:
         # the planner degrades to dead reckoning rather than failing.
         self.declare_parameter('require_imu', False)
+        # Hold still at start-up until the IMU has published its first
+        # heading -- which it only does once its gyro calibration has passed
+        # -- or this many seconds have gone by. Driving during calibration
+        # ruins it (floor run 2026-10-24: bias +6.7 deg/s, the rover curved
+        # away from the marker). After the timeout it runs dead-reckoned, as
+        # it always could. 0 disables the hold.
+        self.declare_parameter('wait_for_imu', 15.0)
         # Drive to the ArUco marker reported on /target/pose (marker_node)
         # instead of along the starting line. Searches on the spot until it
         # sees one; never wanders forward blind. See marker_seek.py.
@@ -125,6 +132,8 @@ class LidarNavigatorNode(Node):
         self.log_evaluations = bool(self.get_parameter('log_evaluations').value)
         self.imu_timeout = float(self.get_parameter('imu_timeout').value)
         self.require_imu = bool(self.get_parameter('require_imu').value)
+        self.wait_for_imu = float(self.get_parameter('wait_for_imu').value)
+        self._started = self.get_clock().now()
         self.despeckle_method = str(
             self.get_parameter('despeckle_method').value)
         self.scan_filter = None
@@ -275,7 +284,10 @@ class LidarNavigatorNode(Node):
         # planning, so the planner is told whether its decision will actually
         # reach the wheels rather than assuming it did.
         yaw = self._fresh_yaw()
-        blocked_by_imu = self.require_imu and yaw is None
+        waited = (now - self._started).nanoseconds / 1e9
+        waiting_for_imu = (not self._imu_seen
+                           and waited < self.wait_for_imu)
+        blocked_by_imu = (self.require_imu and yaw is None) or waiting_for_imu
         suppressed = (self.shadow_mode or not self.enabled or blocked_by_imu
                       or (self.hand_detected and self.stop_on_hand))
         if self.seeker is not None:
@@ -294,6 +306,11 @@ class LidarNavigatorNode(Node):
 
         if self.hand_detected and self.stop_on_hand:
             self._publish(0.0, 0.0, decision, 'HAND DETECTED: holding still')
+            return
+        if waiting_for_imu:
+            self._publish(0.0, 0.0, decision,
+                          f'holding still while the gyro calibrates '
+                          f'({waited:.0f}/{self.wait_for_imu:.0f}s)')
             return
         if blocked_by_imu:
             self._publish(0.0, 0.0, decision,
