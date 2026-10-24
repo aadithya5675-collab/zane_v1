@@ -14,6 +14,8 @@ Duty falls as reverse effort rises, so ``max_reverse_duty`` is numerically
 *lower* than ``min_reverse_duty``. The names describe effort, not magnitude.
 """
 
+import math
+
 #: Demands smaller than this count as "stop" rather than a very slow crawl.
 DEADBAND = 0.01
 
@@ -25,8 +27,9 @@ class DutyProfile:
                  min_reverse=7.2, max_reverse=7.0,
                  left_trim=0.0, right_trim=0.0, allow_reverse=False,
                  max_linear=0.25, max_reverse_linear=0.10, max_angular=1.0,
-                 turn_mix=0.5, wheel_model=False, track_effective=3.0,
-                 forward_curve=None, reverse_curve=None, stop_fraction=0.5):
+                 turn_mix=0.5, wheel_model=False, track_effective=1.54,
+                 forward_curve=None, reverse_curve=None, stop_fraction=0.5,
+                 turn_breakaway=0.28, breakaway_ramp=0.15):
         if not max_forward >= min_forward > neutral:
             raise ValueError('forward duties must rise above neutral')
         if not max_reverse <= min_reverse < neutral:
@@ -61,13 +64,22 @@ class DutyProfile:
         # go slower than the ESC's minimum. Instead each side's real speed is
         # worked out -- v -/+ w * track_effective / 2 -- and turned into duty
         # through speed/duty pairs measured with the LiDAR on that floor.
-        # ``track_effective`` is not the wheel track: a skid-steer slips, and
-        # pivots at 8.04/6.96 duty (about 0.6 m/s per side) turned 0.4 rad/s,
-        # which is what a 3 m track would do. A side asked for less than
-        # ``stop_fraction`` of the slowest measured speed is stopped rather
-        # than jumped up to that speed.
+        # Turning is not linear on a skid-steer: the tyres must be made to
+        # slip before the body rotates at all. Pivot rates measured on the
+        # floor -- 0.07 rad/s at 0.33 m/s per side, 0.4 at 0.6, 0.8 at 0.9 --
+        # fit rate = (side_speed - turn_breakaway) * 2 / track_effective with
+        # a 0.28 m/s breakaway and a 1.54 m effective track. So the turning
+        # part of each side's speed is breakaway + |w| * track / 2: a
+        # commanded rate then turns at that rate, instead of a 0.22 rad/s
+        # turn creeping at 4 deg/s and a gentle arc not turning (or not
+        # moving) at all. The breakaway ramps in over ``breakaway_ramp``
+        # rad/s so a tiny correction does not become a lurch. A side asked
+        # for less than ``stop_fraction`` of the slowest measured speed is
+        # stopped rather than jumped up to that speed.
         self.wheel_model = bool(wheel_model)
         self.track_effective = float(track_effective)
+        self.turn_breakaway = float(turn_breakaway)
+        self.breakaway_ramp = float(breakaway_ramp)
         self.forward_curve = sorted(forward_curve or
                                     [(0.07, 7.81), (0.25, 7.85),
                                      (0.40, 7.90), (0.55, 8.00)])
@@ -78,7 +90,14 @@ class DutyProfile:
 
     def wheel_speeds(self, linear, angular):
         """Real (left, right) side speeds in m/s for a Twist."""
-        half = angular * self.track_effective / 2.0
+        magnitude = abs(angular)
+        if magnitude < 1e-9:
+            return linear, linear
+        ramp = (1.0 if self.breakaway_ramp <= 0.0
+                else min(1.0, magnitude / self.breakaway_ramp))
+        half = (self.turn_breakaway * ramp
+                + magnitude * self.track_effective / 2.0)
+        half = math.copysign(half, angular)
         return linear - half, linear + half
 
     def duty_for_speed(self, speed, trim=0.0):

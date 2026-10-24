@@ -211,12 +211,23 @@ def test_a_marker_lost_off_the_right_edge_is_steered_for_on_the_right():
 
 
 def test_arrives_by_the_remembered_position_when_the_camera_loses_it():
+    """Last seen close (camera tilted up loses it at the end): believe it."""
     seeker = MarkerSeeker()
-    seeker.update(EMPTY, 0.1, yaw=0.0, sighting=_S(0.0, 2.0),
+    seeker.update(EMPTY, 0.1, yaw=0.0, sighting=_S(0.0, 1.6),
                   sighting_age=0.0)
-    seeker._pos = [1.2, 0.0]
+    seeker._pos = [0.7, 0.0]
     d = seeker.update(EMPTY, 0.1, yaw=0.0)
     assert seeker.state == ARRIVED and d.is_stop
+
+
+def test_a_far_remembered_position_reached_unseen_means_search():
+    """Floor run: dead reckoning 'arrived' with the marker 2 m off."""
+    seeker = MarkerSeeker()
+    seeker.update(EMPTY, 0.1, yaw=0.0, sighting=_S(0.0, 3.0),
+                  sighting_age=0.0)
+    seeker._pos = [2.2, 0.0]
+    d = seeker.update(EMPTY, 0.1, yaw=0.0)
+    assert seeker.state == SEARCH and d.linear == 0.0
 
 
 def test_the_marker_stand_dead_ahead_counts_as_arrival():

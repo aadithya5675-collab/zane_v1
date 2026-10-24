@@ -314,7 +314,8 @@ def test_a_goal_behind_is_turned_towards_not_dropped():
 
 
 def test_with_the_switch_off_a_goal_behind_drives_away_as_before():
-    planner = _Goal(PlannerConfig(goal_turn_when_behind=False),
+    planner = _Goal(PlannerConfig(goal_turn_when_behind=False,
+                                  goal_turns=False),
                     bearing=math.radians(170))
     d = planner.plan(np.empty((0, 2)), dt=0.1, yaw=0.0)
     assert d.linear > 0.0 and d.angular == 0.0
@@ -461,3 +462,47 @@ def test_the_legacy_map_is_unchanged_when_the_model_is_off():
     legacy = DutyProfile(neutral=7.5, min_forward=7.8, max_forward=8.2,
                          min_reverse=7.2, max_reverse=6.8, allow_reverse=True)
     assert legacy.duties(0.12, 0.0) == pytest.approx((7.992, 7.992))
+
+
+# ------------------------------------- 2026-10-24: gyro turns towards goal
+def _goal_planner(bearing_deg, **kw):
+    # No warm-up plan() here: it would already start the turn, in an empty
+    # world, before the test's own scene is shown.
+    return _Goal(PlannerConfig(**kw), bearing=math.radians(bearing_deg))
+
+
+def test_a_goal_well_off_the_nose_is_turned_to_not_arced_to():
+    planner = _goal_planner(45)
+    d = planner.plan(np.empty((0, 2)), dt=0.1, yaw=0.0)
+    assert d.state == TURN and d.action == 'GOAL_TURN' and d.angular > 0.0
+    assert math.degrees(planner.turn_remaining) == pytest.approx(45, abs=6)
+
+
+def test_a_goal_nearly_ahead_is_just_driven_at():
+    planner = _goal_planner(10)
+    d = planner.plan(np.empty((0, 2)), dt=0.1, yaw=0.0)
+    assert d.state != TURN and d.linear > 0.0
+
+
+def test_a_blocked_goal_bearing_is_not_turned_into():
+    """Wall across the goal side: keep driving the open lane instead."""
+    wall_left = np.column_stack((np.linspace(-0.5, 3.0, 60),
+                                 np.full(60, 0.40)))
+    planner = _goal_planner(60)
+    d = planner.plan(wall_left, dt=0.1, yaw=0.0)
+    assert not (d.state == TURN and d.angular > 0.0), d
+
+
+def test_goal_turns_can_be_switched_off():
+    planner = _goal_planner(45, goal_turns=False, goal_turn_when_behind=False)
+    d = planner.plan(np.empty((0, 2)), dt=0.1, yaw=0.0)
+    assert d.action != 'GOAL_TURN'
+
+
+def test_turning_needs_the_tyres_to_slip_first():
+    """Breakaway: a slow commanded turn still gets enough side speed."""
+    p = _wheel_profile()
+    left, right = p.wheel_speeds(0.0, 0.22)
+    assert right - left > 2 * 0.28
+    straight = p.wheel_speeds(0.12, 0.0)
+    assert straight == (0.12, 0.12)

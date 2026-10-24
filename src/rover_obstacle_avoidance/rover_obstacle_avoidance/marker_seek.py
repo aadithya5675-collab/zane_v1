@@ -61,6 +61,13 @@ class SeekConfig:
         self.unstick_time = 3.0        # s of planner escape when boxed in
         self.arrive_distance = 1.0     # m, marker to rover centre
         self.leave_distance = 1.4      # m, marker moved away: track again
+        # Arriving by the remembered position alone (camera lost it) is only
+        # believed if the marker was last seen this close. Dead reckoning
+        # has no encoders: a rover stuck against a block "drives" on paper,
+        # and a floor run arrived 1 m from a marker that was 2 m off to the
+        # side. Further out, reaching the remembered spot unseen means look
+        # again (a search turn) instead.
+        self.memory_arrive_range = 1.8 # m
         for key, value in kwargs.items():
             if not hasattr(self, key):
                 raise AttributeError(f'unknown seek setting: {key}')
@@ -200,8 +207,18 @@ class MarkerSeeker:
                        f'({sighting.distance:.2f}m)')
         elif (remembered and not fresh
               and self._target_range <= cfg.arrive_distance):
-            arrived = (f'arrived at the remembered marker position '
-                       f'({self._target_range:.2f}m)')
+            if (self._last_distance is not None
+                    and self._last_distance <= cfg.memory_arrive_range):
+                arrived = (f'arrived at the remembered marker position '
+                           f'({self._target_range:.2f}m)')
+            else:
+                # Last seen far away and not in view here: the position is
+                # a dead-reckoning guess. Look for it.
+                self._begin_search()
+                self.status = ('reached the remembered spot without seeing '
+                               'the marker: searching')
+                return self._search(points, dt, yaw, heading, executed,
+                                     source)
         if arrived:
             self.state = ARRIVED
             self.planner.reset(keep_heading=True)

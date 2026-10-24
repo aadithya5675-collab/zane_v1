@@ -373,6 +373,17 @@ class PlannerConfig:
         # possible at all. The operator saw it backing off with plenty of
         # room to turn; reversing is now strictly the last resort.
         self.reverse_only_when_boxed = True
+        # Goal-seeking only (course_is_goal): when the goal is this far off
+        # the nose, turn on the spot to the open bearing nearest the goal --
+        # measured by the gyro -- and then drive, instead of arcing towards
+        # it. Floor run 2026-10-24: gentle arcs on this skid-steer barely
+        # turn, and the rover held one for 17 s while the marker stayed 53
+        # degrees off; in another it sat beside a block arcing the wrong
+        # way. A turn is only taken if it brings the heading at least
+        # goal_turn_gain closer to the goal, so it does not hunt.
+        self.goal_turns = True
+        self.goal_turn_angle = 0.35        # rad, 20 degrees
+        self.goal_turn_gain = 0.17         # rad, 10 degrees
         # Stuck when it has turned this much since last making ground while
         # the heading stayed within hunting_span: back-and-forth hunting.
         self.detect_hunting = True
@@ -1109,6 +1120,51 @@ class LocalPlanner:
 
         return self._choose(points, ahead, dt)
 
+    def _goal_turn(self, points, ahead, gap=None):
+        """Turn on the spot towards the goal, if that is worth doing.
+
+        Picks the open bearing nearest the goal (the same body-width sweep
+        that ranks openings everywhere else), and turns to it with the gyro
+        if it is at least goal_turn_angle off the nose and brings the
+        heading at least goal_turn_gain closer to the goal. Returns the
+        TURN decision, or None to carry on as normal.
+        """
+        cfg = self.config
+        if not (cfg.goal_turns and self._turns_available()):
+            return None
+        goal = normalise_angle(self.desired_bearing)
+        if abs(goal) < cfg.goal_turn_angle:
+            return None
+        bearing, reach = best_heading(
+            points, self.footprint, preferred=goal, arc=math.pi,
+            step=cfg.heading_step, limit=cfg.gap_search_range,
+            reach_weight=cfg.gap_reach_weight,
+            heading_weight=cfg.gap_heading_weight)
+        bearing = normalise_angle(bearing)
+        if abs(bearing) < cfg.goal_turn_angle:
+            return None
+        if reach <= cfg.stop_distance + 0.15:
+            return None
+        if (abs(normalise_angle(goal - bearing))
+                > abs(goal) - cfg.goal_turn_gain):
+            return None
+        held = self._side_held()
+        reachable = self._pivot_clearance(points, bearing)
+        if held and bearing * held < 0.0 and reachable < abs(bearing) - cfg.turn_tolerance:
+            return None
+        amount = min(abs(bearing), max(0.0, reachable
+                                       - cfg.turn_clearance_margin))
+        if amount < cfg.turn_min_angle:
+            return None
+        self._begin_turn(math.copysign(amount, bearing),
+                         f'goal {math.degrees(goal):+.0f}deg off, '
+                         f'{reach:.2f}m open at '
+                         f'{math.degrees(bearing):+.0f}deg')
+        return Decision(0.0, self._turn_command(bearing), TURN, 'GOAL_TURN',
+                        self._turn_reason, gap=gap if gap is not None
+                        else self._last_gap, front_distance=ahead,
+                        turn_remaining=math.copysign(amount, bearing))
+
     def _settled(self, ahead, dt):
         """Decide whether the rover has been still long enough to plan.
 
@@ -1157,6 +1213,10 @@ class LocalPlanner:
         if (not cfg.restore_heading) or abs(error) < cfg.realign_threshold:
             self._last_angular = 0.0
             return straight
+        if self.course_is_goal:
+            decision = self._goal_turn(points, ahead)
+            if decision is not None:
+                return decision
         if (self.course_is_goal and cfg.goal_turn_when_behind
                 and abs(error) > cfg.realign_max_error):
             # A goal is not a course that can be abandoned: adopting the
@@ -1418,6 +1478,11 @@ class LocalPlanner:
                                 self._turn_reason, gap=gap,
                                 front_distance=ahead,
                                 turn_remaining=math.copysign(goal, bearing))
+
+        if self.course_is_goal:
+            decision = self._goal_turn(points, ahead, gap=gap)
+            if decision is not None:
+                return decision
 
         def assess(allow_reverse):
             return [self.score(self.evaluate(primitive, points),

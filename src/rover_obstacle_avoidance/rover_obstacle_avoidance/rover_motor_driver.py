@@ -40,7 +40,9 @@ class MotorDriverNode(Node):
         # Measured wheel-speed model; see DutyProfile. Off by default here,
         # on in rover_params.yaml.
         self.declare_parameter('wheel_model', False)
-        self.declare_parameter('track_effective', 3.0)
+        self.declare_parameter('track_effective', 1.54)
+        self.declare_parameter('turn_breakaway', 0.28)
+        self.declare_parameter('breakaway_ramp', 0.15)
         self.declare_parameter('forward_speeds', [0.07, 0.25, 0.40, 0.55])
         self.declare_parameter('forward_duties', [7.81, 7.85, 7.90, 8.00])
         self.declare_parameter('reverse_speeds', [0.29, 0.54, 0.62])
@@ -115,7 +117,10 @@ class MotorDriverNode(Node):
                 self.get_parameter('reverse_speeds').value,
                 self.get_parameter('reverse_duties').value)),
             stop_fraction=float(
-                self.get_parameter('wheel_stop_fraction').value))
+                self.get_parameter('wheel_stop_fraction').value),
+            turn_breakaway=float(self.get_parameter('turn_breakaway').value),
+            breakaway_ramp=float(
+                self.get_parameter('breakaway_ramp').value))
         if self.profile.allow_reverse:
             self.get_logger().warn(
                 'REVERSE ENABLED: '
