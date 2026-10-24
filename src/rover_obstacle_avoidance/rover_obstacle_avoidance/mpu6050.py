@@ -338,6 +338,27 @@ def paced_samples(read, count, period, clock=time.monotonic, sleep=time.sleep):
     return samples
 
 
+def window_drift(samples, windows=5):
+    """How much the average rate wanders across ``windows`` equal slices.
+
+    The test for "was the rover still while calibrating". Peak-to-peak
+    spread is the wrong one on this rover: with the motor output enabled the
+    ESCs twitch at neutral and the gyro sees several deg/s of fast,
+    zero-mean vibration (measured 2026-10-24: 1.7 to 13 deg/s peak-to-peak
+    standing still, 0.3 with the motors off), which rejects every
+    calibration although the mean -- the bias -- is unaffected. Vibration
+    averages out within a slice; being picked up or pushed does not, so the
+    slice averages disagree.
+    """
+    samples = [float(s) for s in samples]
+    if len(samples) < windows:
+        return max(samples) - min(samples) if samples else 0.0
+    size = len(samples) // windows
+    means = [sum(samples[i * size:(i + 1) * size]) / size
+             for i in range(windows)]
+    return max(means) - min(means)
+
+
 def normalise(angle):
     """Wrap an angle into [-pi, pi)."""
     return (float(angle) + math.pi) % (2.0 * math.pi) - math.pi

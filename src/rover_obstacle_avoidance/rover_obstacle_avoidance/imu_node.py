@@ -41,7 +41,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rover_obstacle_avoidance.mpu6050 import (MPU6050, YawTracker,
-                                              paced_samples)
+                                              paced_samples, window_drift)
 from std_msgs.msg import Bool, Float32, String
 
 
@@ -66,14 +66,16 @@ class ImuNode(Node):
         # Roughly 2.5 s at 200 Hz. Long enough to average out the noise,
         # short enough that nobody is tempted to skip it.
         self.declare_parameter('calibration_samples', 500)
-        # A calibration whose readings varied more than this was taken while
-        # the rover moved, and its bias is wrong. It is thrown away and taken
-        # again ``calibration_retry_period`` later, and no heading is
-        # published until one passes. Floor run 2026-10-24: a calibration
-        # taken while the navigator was already driving gave a bias of
-        # +6.7 deg/s, the heading drifted 7 deg/s at a standstill, and the
-        # rover curved away from the marker it was chasing.
-        self.declare_parameter('max_calibration_spread_deg', 3.0)
+        # A calibration taken while the rover moved has a wrong bias. It is
+        # thrown away and taken again ``calibration_retry_period`` later,
+        # and no heading is published until one passes. Floor run
+        # 2026-10-24: a calibration taken while the navigator was already
+        # driving gave a bias of +6.7 deg/s, the heading drifted 7 deg/s at
+        # a standstill, and the rover curved away from its marker.
+        #   max_calibration_drift_deg - slice averages may differ this much
+        #   max_calibration_bias_deg  - a resting MPU6050 reads 1-3 deg/s
+        self.declare_parameter('max_calibration_drift_deg', 1.0)
+        self.declare_parameter('max_calibration_bias_deg', 5.0)
         self.declare_parameter('calibration_retry_period', 1.5)
         # Drift handling; see YawTracker.
         self.declare_parameter('still_rate', 0.02)
@@ -197,25 +199,31 @@ class ImuNode(Node):
             self._lost(error)
             return
         self.calibration_attempts += 1
-        limit = math.radians(
-            float(self.get_parameter('max_calibration_spread_deg').value))
-        # Measure first, and only adopt the result if it is good: a spread
-        # this wide means something moved, and the bias would be an average
-        # of the movement that every heading afterwards inherits.
+        drift_limit = math.radians(
+            float(self.get_parameter('max_calibration_drift_deg').value))
+        bias_limit = math.radians(
+            float(self.get_parameter('max_calibration_bias_deg').value))
+        # Measure first, and only adopt the result if the rover was still:
+        # the average rate must agree across slices of the window (see
+        # window_drift), and the bias must be one a resting MPU6050 can have.
+        # Fast vibration from the ESCs twitching at neutral passes; being
+        # picked up or pushed does not.
+        drift = window_drift(samples)
         previous = (self.tracker.bias, self.tracker.yaw)
         bias, spread = self.tracker.calibrate(samples)
-        if spread > limit:
+        if drift > drift_limit or abs(bias) > bias_limit:
             self.tracker.bias, self.tracker.yaw = previous
             self.get_logger().error(
-                f'calibration {self.calibration_attempts} rejected: gyro '
-                f'readings varied by {math.degrees(spread):.1f} deg/s, so the '
-                f'rover was moving. Retrying; no heading is published until '
-                f'it is still.')
+                f'calibration {self.calibration_attempts} rejected: average '
+                f'rate wandered {math.degrees(drift):.2f} deg/s, bias '
+                f'{math.degrees(bias):+.2f} deg/s -- the rover was moving. '
+                f'Retrying; no heading is published until it is still.')
             return
         self.calibrated = True
         self.get_logger().info(
-            f'gyro bias {math.degrees(bias):+.3f} deg/s, sample spread '
-            f'{math.degrees(spread):.3f} deg/s (attempt '
+            f'gyro bias {math.degrees(bias):+.3f} deg/s (average wandered '
+            f'{math.degrees(drift):.3f}, peak-to-peak '
+            f'{math.degrees(spread):.2f} deg/s; attempt '
             f'{self.calibration_attempts}). Publishing heading.')
 
     def _retry_calibration(self):

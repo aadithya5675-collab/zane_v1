@@ -403,3 +403,22 @@ def test_turn_mix_doubles_the_wheel_differential():
     full = DutyProfile(allow_reverse=True, turn_mix=1.0).mix(0.0, 0.6)
     assert full[1] == pytest.approx(2 * half[1])
     assert full[0] == pytest.approx(2 * half[0])
+
+
+# --------------------------------- 2026-10-24: calibration under vibration
+def test_vibration_does_not_look_like_motion():
+    """ESC twitch: fast zero-mean noise, several deg/s peak to peak."""
+    from rover_obstacle_avoidance.mpu6050 import window_drift
+    rng = np.random.default_rng(0)
+    bias = math.radians(-0.11)
+    vib = [bias + math.radians(6.0) * math.sin(2 * math.pi * 23 * k / 200.0)
+           + rng.normal(0, math.radians(1.0)) for k in range(500)]
+    assert max(vib) - min(vib) > math.radians(10.0)
+    assert window_drift(vib) < math.radians(1.0)
+
+
+def test_being_moved_during_calibration_is_caught():
+    from rover_obstacle_avoidance.mpu6050 import window_drift
+    # Still, then someone turns it at 15 deg/s for the last second.
+    rates = [0.0] * 300 + [math.radians(15.0)] * 200
+    assert window_drift(rates) > math.radians(1.0)
