@@ -130,7 +130,11 @@ class PlannerConfig:
         # percent harder than cruising forward does -- the rover shot
         # backwards on what the planner thought was a gentle nudge. 0.04 is
         # 40 percent of the band, comfortably gentler than forward's 48.
-        self.reverse_speed = 0.025         # m/s backing off
+        # 0.20 since the measured wheel model (2026-10-24): this ESC cannot
+        # reverse slower than about 0.29 m/s -- 7.19 duty does nothing, 7.18
+        # runs at 0.29 -- so 0.025 now maps to "stop" and reverse primitives
+        # would never move. 0.20 maps to the slowest reverse there is.
+        self.reverse_speed = 0.20          # m/s backing off
         self.pivot_speed = 0.6             # rad/s turning on the spot
         self.max_arc_angular = 0.9         # rad/s cap on curved driving
 

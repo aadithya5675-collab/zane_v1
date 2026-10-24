@@ -37,6 +37,15 @@ class MotorDriverNode(Node):
         self.declare_parameter('max_reverse_linear', 0.10)
         self.declare_parameter('max_angular', 1.0)
         self.declare_parameter('turn_mix', 0.5)
+        # Measured wheel-speed model; see DutyProfile. Off by default here,
+        # on in rover_params.yaml.
+        self.declare_parameter('wheel_model', False)
+        self.declare_parameter('track_effective', 3.0)
+        self.declare_parameter('forward_speeds', [0.07, 0.25, 0.40, 0.55])
+        self.declare_parameter('forward_duties', [7.81, 7.85, 7.90, 8.00])
+        self.declare_parameter('reverse_speeds', [0.29, 0.54, 0.62])
+        self.declare_parameter('reverse_duties', [7.18, 7.15, 7.10])
+        self.declare_parameter('wheel_stop_fraction', 0.5)
         self.declare_parameter('slew_rate_limit', 0.1)
         self.declare_parameter('left_trim', 0.0)
         self.declare_parameter('right_trim', 0.0)
@@ -95,7 +104,18 @@ class MotorDriverNode(Node):
             max_linear=self.get_parameter('max_linear').value,
             max_reverse_linear=self.get_parameter('max_reverse_linear').value,
             max_angular=self.get_parameter('max_angular').value,
-            turn_mix=float(self.get_parameter('turn_mix').value))
+            turn_mix=float(self.get_parameter('turn_mix').value),
+            wheel_model=bool(self.get_parameter('wheel_model').value),
+            track_effective=float(
+                self.get_parameter('track_effective').value),
+            forward_curve=list(zip(
+                self.get_parameter('forward_speeds').value,
+                self.get_parameter('forward_duties').value)),
+            reverse_curve=list(zip(
+                self.get_parameter('reverse_speeds').value,
+                self.get_parameter('reverse_duties').value)),
+            stop_fraction=float(
+                self.get_parameter('wheel_stop_fraction').value))
         if self.profile.allow_reverse:
             self.get_logger().warn(
                 'REVERSE ENABLED: '

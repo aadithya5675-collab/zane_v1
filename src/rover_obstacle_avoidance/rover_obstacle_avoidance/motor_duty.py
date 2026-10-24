@@ -25,7 +25,8 @@ class DutyProfile:
                  min_reverse=7.2, max_reverse=7.0,
                  left_trim=0.0, right_trim=0.0, allow_reverse=False,
                  max_linear=0.25, max_reverse_linear=0.10, max_angular=1.0,
-                 turn_mix=0.5):
+                 turn_mix=0.5, wheel_model=False, track_effective=3.0,
+                 forward_curve=None, reverse_curve=None, stop_fraction=0.5):
         if not max_forward >= min_forward > neutral:
             raise ValueError('forward duties must rise above neutral')
         if not max_reverse <= min_reverse < neutral:
@@ -53,6 +54,50 @@ class DutyProfile:
         # real turn rate for the same command (and tightens arcs the same
         # way). The IMU closes turns on measured heading either way.
         self.turn_mix = turn_mix
+        # The measured wheel-speed model (``wheel_model``). Floor test on
+        # 2026-10-24 found the old normalised map badly wrong on this ESC:
+        # 0.12 m/s commanded drove at 0.45-0.55 m/s, the 0.025 m/s reverse at
+        # 0.6 m/s, and arcs barely turned because the inner wheel could not
+        # go slower than the ESC's minimum. Instead each side's real speed is
+        # worked out -- v -/+ w * track_effective / 2 -- and turned into duty
+        # through speed/duty pairs measured with the LiDAR on that floor.
+        # ``track_effective`` is not the wheel track: a skid-steer slips, and
+        # pivots at 8.04/6.96 duty (about 0.6 m/s per side) turned 0.4 rad/s,
+        # which is what a 3 m track would do. A side asked for less than
+        # ``stop_fraction`` of the slowest measured speed is stopped rather
+        # than jumped up to that speed.
+        self.wheel_model = bool(wheel_model)
+        self.track_effective = float(track_effective)
+        self.forward_curve = sorted(forward_curve or
+                                    [(0.07, 7.81), (0.25, 7.85),
+                                     (0.40, 7.90), (0.55, 8.00)])
+        self.reverse_curve = sorted(reverse_curve or
+                                    [(0.29, 7.18), (0.54, 7.15),
+                                     (0.62, 7.10)])
+        self.stop_fraction = float(stop_fraction)
+
+    def wheel_speeds(self, linear, angular):
+        """Real (left, right) side speeds in m/s for a Twist."""
+        half = angular * self.track_effective / 2.0
+        return linear - half, linear + half
+
+    def duty_for_speed(self, speed, trim=0.0):
+        """Duty for one side to move at ``speed`` m/s (wheel model)."""
+        if speed != speed:                         # NaN
+            return self.neutral
+        if speed >= 0.0:
+            curve = self.forward_curve
+            if speed < curve[0][0] * self.stop_fraction:
+                return self.neutral
+            duty = _interpolate(speed, curve) + trim
+            return _clamp(duty, self.neutral, self.max_forward)
+        if not self.allow_reverse:
+            return self.neutral
+        curve = self.reverse_curve
+        if -speed < curve[0][0] * self.stop_fraction:
+            return self.neutral
+        duty = _interpolate(-speed, curve) + trim
+        return _clamp(duty, self.max_reverse, self.neutral)
 
     def duty_for(self, demand, trim=0.0):
         """Map a demand in [-1, 1] to a PWM duty percentage."""
@@ -100,9 +145,29 @@ class DutyProfile:
 
     def duties(self, linear, angular):
         """Map a Twist to ``(left_duty, right_duty)``."""
+        if self.wheel_model:
+            left, right = self.wheel_speeds(linear, angular)
+            return (self.duty_for_speed(left, self.left_trim),
+                    self.duty_for_speed(right, self.right_trim))
         left, right = self.mix(linear, angular)
         return (self.duty_for(left, self.left_trim),
                 self.duty_for(right, self.right_trim))
+
+
+def _interpolate(x, curve):
+    """Piecewise-linear duty for speed ``x`` on sorted (speed, duty) pairs.
+
+    Below the first point: the first duty (the slowest the ESC does
+    reliably). Above the last: carried on along the last segment, and the
+    caller clamps to the calibrated band.
+    """
+    if x <= curve[0][0] or len(curve) == 1:
+        return curve[0][1]
+    for (x0, y0), (x1, y1) in zip(curve, curve[1:]):
+        if x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    (x0, y0), (x1, y1) = curve[-2], curve[-1]
+    return y1 + (y1 - y0) * (x - x1) / (x1 - x0)
 
 
 def _clamp(value, low, high):

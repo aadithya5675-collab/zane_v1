@@ -80,6 +80,20 @@
     # band for a full-rate turn instead of half of it. Set back to 0.5 if
     # turns get violent or overshoot badly.
     turn_mix: 1.0
+    # Measured wheel-speed model (floor, 2026-10-24, LiDAR-timed straight
+    # runs). The normalised map above drove 0.12 m/s commands at ~0.5 m/s
+    # and the 0.025 m/s reverse at 0.6 m/s. With wheel_model on, each side's
+    # real speed (v -/+ w * track_effective / 2) is looked up in these pairs;
+    # turn_mix and max_* are then unused. track_effective 3.0 is what the
+    # measured pivot rate implies for a skid-steer on this floor. Re-measure
+    # on sand. wheel_model: false restores the old map exactly.
+    wheel_model: true
+    track_effective: 3.0
+    forward_speeds: [0.07, 0.25, 0.40, 0.55]
+    forward_duties: [7.81, 7.85, 7.90, 8.00]
+    reverse_speeds: [0.29, 0.54, 0.62]
+    reverse_duties: [7.18, 7.15, 7.10]
+    wheel_stop_fraction: 0.5
     max_linear_accel: 0.5
     max_angular_accel: 2.0
     command_timeout: 0.30
@@ -207,7 +221,7 @@ lidar_navigator:
     # arcing past something, reverse while backing out of a dead end.
     forward_speed: 0.12
     maneuver_speed: 0.10
-    reverse_speed: 0.025
+    reverse_speed: 0.20
     pivot_speed: 0.6
     max_arc_angular: 0.9
 

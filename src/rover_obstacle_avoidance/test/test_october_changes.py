@@ -422,3 +422,42 @@ def test_being_moved_during_calibration_is_caught():
     # Still, then someone turns it at 15 deg/s for the last second.
     rates = [0.0] * 300 + [math.radians(15.0)] * 200
     assert window_drift(rates) > math.radians(1.0)
+
+
+# ------------------------------ 2026-10-24: measured wheel-speed duty model
+def _wheel_profile():
+    from rover_obstacle_avoidance.motor_duty import DutyProfile
+    return DutyProfile(neutral=7.5, min_forward=7.8, max_forward=8.2,
+                       min_reverse=7.2, max_reverse=6.8, allow_reverse=True,
+                       wheel_model=True)
+
+
+def test_cruise_maps_to_the_measured_duty_for_that_speed():
+    left, right = _wheel_profile().duties(0.12, 0.0)
+    # Measured: 0.07 m/s at 7.81, 0.25 m/s at 7.85.
+    assert 7.81 < left == right < 7.85
+
+
+def test_a_side_too_slow_for_the_esc_is_stopped_not_jumped_up():
+    p = _wheel_profile()
+    assert p.duty_for_speed(0.02) == 7.5
+    assert p.duty_for_speed(-0.10) == 7.5
+    assert p.duty_for_speed(0.05) == pytest.approx(7.81)
+
+
+def test_a_tight_arc_reverses_or_stops_the_inner_side():
+    """The old map left the inner wheel near full speed: arcs went straight."""
+    left, right = _wheel_profile().duties(0.10, 0.10 / 0.35)
+    assert left <= 7.5 < right
+
+
+def test_pivot_duties_stay_inside_the_band():
+    left, right = _wheel_profile().duties(0.0, 3.0)
+    assert left == 6.8 and right == 8.2
+
+
+def test_the_legacy_map_is_unchanged_when_the_model_is_off():
+    from rover_obstacle_avoidance.motor_duty import DutyProfile
+    legacy = DutyProfile(neutral=7.5, min_forward=7.8, max_forward=8.2,
+                         min_reverse=7.2, max_reverse=6.8, allow_reverse=True)
+    assert legacy.duties(0.12, 0.0) == pytest.approx((7.992, 7.992))

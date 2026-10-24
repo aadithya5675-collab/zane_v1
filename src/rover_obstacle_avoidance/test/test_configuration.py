@@ -91,18 +91,25 @@ def test_list_settings_are_declared_explicitly(name):
     assert f"declare_parameter('{name}'" in source
 
 
-def test_reverse_is_gentler_than_cruising():
-    """The one that bit: reverse must not drive the ESC harder than forward.
+def test_reverse_is_the_gentlest_reverse_the_esc_can_do():
+    """The one that bit: reverse must not drive the ESC hard.
 
-    Reverse is normalised against max_reverse_linear while forward uses
-    max_linear, so equal-looking numbers are not equal efforts. Compare the
-    fractions of each band actually demanded.
+    Under the measured wheel model (rover_params.yaml) the planner's reverse
+    must land on the slowest reliable reverse duty -- not on "stop", which
+    would leave reverse primitives that never move, and not deeper into the
+    band, which is what made the rover shoot backwards.
     """
-    config = PlannerConfig()
-    max_linear, max_reverse = 0.25, 0.10      # as shipped to the motor driver
-    forward_demand = config.forward_speed / max_linear
-    reverse_demand = config.reverse_speed / max_reverse
-    assert reverse_demand < forward_demand, (
-        f'reverse asks for {reverse_demand:.0%} of its band while forward asks '
-        f'for {forward_demand:.0%} of its own -- reverse would be the harder '
-        f'push')
+    from rover_obstacle_avoidance.motor_duty import DutyProfile
+    p = yaml.safe_load(open(CONFIG))['/**']['ros__parameters']
+    assert p['wheel_model']
+    profile = DutyProfile(
+        neutral=p['neutral_duty'], min_forward=p['min_forward_duty'],
+        max_forward=p['max_forward_duty'], min_reverse=p['min_reverse_duty'],
+        max_reverse=p['max_reverse_duty'], allow_reverse=p['allow_reverse'],
+        wheel_model=True, track_effective=p['track_effective'],
+        forward_curve=list(zip(p['forward_speeds'], p['forward_duties'])),
+        reverse_curve=list(zip(p['reverse_speeds'], p['reverse_duties'])),
+        stop_fraction=p['wheel_stop_fraction'])
+    left, right = profile.duties(-PlannerConfig().reverse_speed, 0.0)
+    slowest = max(p['reverse_duties'])
+    assert left == right == slowest, (left, right, slowest)
