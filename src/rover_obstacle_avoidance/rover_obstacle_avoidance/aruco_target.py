@@ -147,10 +147,13 @@ class MarkerLocator:
         h, w = frame.shape[:2]
         cv2.line(frame, (w // 2, 0), (w // 2, h), (0, 255, 255), 1)
         if sighting is not None:
+            lens = math.hypot(sighting.x - self.camera_x,
+                              sighting.y - self.camera_y)
             cv2.putText(frame,
                         f'id {sighting.marker_id}  '
                         f'{math.degrees(sighting.bearing):+.0f} deg  '
-                        f'{sighting.distance:.2f} m',
+                        f'{lens:.2f} m from camera  '
+                        f'({sighting.distance:.2f} m from rover centre)',
                         (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9,
                         (0, 255, 0), 2)
         return frame

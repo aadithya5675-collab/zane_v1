@@ -466,7 +466,10 @@ marker_node:
     # tools/marker_calibrate.py with the marker at a taped distance and put
     # the camera_fx it prints here; it then overrides the field of view.
     camera_hfov_deg: 66.0
-    camera_fx: 0.0
+    # Measured 2026-10-24 from two taped distances (1.05 m and 0.49 m, lens
+    # to marker): the 66 deg guess read 1.4x too far. 690 px is about 85 deg.
+    # Re-measure with tools/marker_calibrate.py --distance 2.0 for accuracy.
+    camera_fx: 690.0
     # Camera at the front middle of the 55 cm body, facing forward.
     camera_x: 0.275
     camera_y: 0.0
