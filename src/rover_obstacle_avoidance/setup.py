@@ -12,6 +12,7 @@ setup(
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/launch', [
             'launch/rover_navigation.launch.py',
+            'launch/seek.launch.py',
         ]),
         ('share/' + package_name + '/config', [
             'config/rover_params.yaml',
