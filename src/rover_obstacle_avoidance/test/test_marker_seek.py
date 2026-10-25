@@ -150,11 +150,16 @@ def test_the_board_is_found_along_the_line_of_sight():
     assert _width(POINTS[mask]) == pytest.approx(0.31, abs=0.03)
 
 
-def test_a_block_in_front_of_the_board_is_not_the_board():
+def test_the_board_is_found_behind_a_block_on_the_line_of_sight():
     # From the start the line of sight grazes a second-row block first: the
-    # camera sees over it, the LiDAR does not.
+    # camera sees over it, the LiDAR does not. The block is passed over and
+    # the board behind it found, so where the marker is is known from the
+    # start (drive 12 only learned it after a wedge and a back-off).
     bearing = math.atan2(MARKER[1], MARKER[0] - 0.30)
-    assert find_board(POINTS, (0.30, 0.0), bearing) is None
+    mask, hit = find_board(POINTS, (0.30, 0.0), bearing)
+    assert math.hypot(*(POINTS[hit] - MARKER)) < 0.08
+    assert _width(POINTS[mask]) == pytest.approx(0.31, abs=0.03)
+    assert POINTS[mask][:, 0].min() > 2.5, 'the block is not part of it'
 
 
 def test_nothing_on_the_line_of_sight_is_no_board():
@@ -586,6 +591,20 @@ def test_the_course_from_other_starts(start, seed, lag, drift):
     assert not result.collided
     assert result.arrived, seeker.status
     assert result.gap_to(MARKER) < 0.30
+
+
+def test_it_gets_through_the_drive12_course():
+    """Drive 12's start: wedged at row 2 on a stale heading, backed off and
+    reached the board side-on. With the board found behind the row-2 block
+    from the start: one left sidestep past row 2, no backing off."""
+    points, marker = load_course('drive12_start.json')
+    seeker = MarkerSeeker()
+    result = run(seeker, solids(points), marker)
+    assert not result.collided
+    assert result.arrived, seeker.status
+    assert result.gap_to(marker) < 0.30
+    assert BACKUP not in result.states
+    assert 'left' in _sidestep_sides(result)
 
 
 ROOM = rectangle_room(-1.5, -2.5, 6.0, 2.5)

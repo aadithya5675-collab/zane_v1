@@ -457,3 +457,24 @@ heading held to within a degree through every turn. Two faults:
    there is one; row 2's gap still gets the 15° left move. The simulator's
    LiDAR noise is now 5 mm, as measured off flat faces in drive 11's scans
    (3–10 mm), not 1 cm.
+
+### Drive 12 (2026-10-25)
+
+Turns were quick now (a 4° correction in 0.2 s, 50° in under 2 s) and row 1
+went cleanly. After the left sidestep past row 2 it turned back on the
+remembered heading — the marker out of view during the sidestep — and the
+camera then put the marker 8.7° further right: 19 cm of sideways travel
+changes the angle to a marker 1.5 m away. Turning to face that left the
+corner of row 2's right-hand block 2 cm in front of the bucket and 6 cm
+inside the body's width: wedged, so it backed off, then worked round the far
+left and reached the board side-on, out of the camera's view, and timed out.
+
+Cause: the board's position was unknown until then. From the start the
+camera's line of sight meets a 14 cm row-2 block first (the LiDAR is lower
+than the camera, which sees over it), and the board finder gave up at the
+first surface it met. It now passes over narrower surfaces to the first one
+board-wide on the line of sight; from drive 11 and 12's starts it finds the
+board at 2.42–2.44 m in 22/24 and 28/39 scans, so the position is known from
+the first second and the heading stays right through every sidestep. On a
+course rebuilt from drive 12's first scan: 27–31 s, no back-offs, one left
+sidestep past row 2.

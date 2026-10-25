@@ -203,17 +203,21 @@ class Sighting:
 
 
 def find_board(points, origin, bearing, corridor=0.06, link=0.05,
-               min_width=0.22, reach=0.6):
-    """Find the marker's board where the line of sight meets a surface.
+               min_width=0.22, reach=0.6, tries=6):
+    """Find the marker's board on the line of sight.
 
-    The first point within ``corridor`` of the line from ``origin`` along
-    ``bearing`` is where the line of sight meets something. The surface is
-    every point joined to it by steps of at most ``link``, out to ``reach``.
-    It is the board if it is at least ``min_width`` across (its longest
-    extent, so it holds when the board is seen at an angle).
+    Points within ``corridor`` of the line from ``origin`` along ``bearing``
+    are where the line of sight meets things, nearest first. Each meets a
+    surface: every point joined to it by steps of at most ``link``, out to
+    ``reach``. The board is the nearest surface at least ``min_width``
+    across (its longest extent, so it holds when the board is seen at an
+    angle). Narrower ones in front of it are passed over: the camera sees
+    the marker over a paver block the LiDAR, lower down, hits first -- from
+    the start of drive 10 the line of sight met a 14 cm block at 1.25 m and
+    the 31 cm board at 2.47 m.
 
-    Returns ``(mask, index)`` -- the surface's points and the point where the
-    line of sight meets it -- or None for nothing, or something too narrow.
+    Returns ``(mask, index)`` -- the board's points and the point where the
+    line of sight meets it -- or None if no surface on it is wide enough.
     """
     points = np.asarray(points, dtype=float).reshape(-1, 2)
     if points.size == 0:
@@ -224,9 +228,30 @@ def find_board(points, origin, bearing, corridor=0.06, link=0.05,
     along = dx * cos_b + dy * sin_b
     across = -dx * sin_b + dy * cos_b
     on_line = np.flatnonzero((along > 0.0) & (np.abs(across) <= corridor))
-    if on_line.size == 0:
-        return None
-    seed = int(on_line[np.argmin(along[on_line])])
+    on_line = on_line[np.argsort(along[on_line])]
+    seen = np.zeros(points.shape[0], dtype=bool)
+    for seed in on_line:
+        if tries <= 0:
+            break
+        if seen[seed]:
+            continue
+        tries -= 1
+        mask = _surface(points, int(seed), link, reach)
+        seen |= mask
+        surface = points[mask]
+        # Longest extent: the point furthest from any member, then the
+        # point furthest from that. Exact for a straight face.
+        far = surface[np.argmax(np.hypot(surface[:, 0] - surface[0, 0],
+                                         surface[:, 1] - surface[0, 1]))]
+        width = float(np.max(np.hypot(surface[:, 0] - far[0],
+                                      surface[:, 1] - far[1])))
+        if width >= min_width:
+            return mask, int(seed)
+    return None
+
+
+def _surface(points, seed, link, reach):
+    """Mask of the points joined to ``seed`` by steps of at most ``link``."""
     nearby = np.flatnonzero(np.hypot(points[:, 0] - points[seed, 0],
                                      points[:, 1] - points[seed, 1]) <= reach)
     local = points[nearby]
@@ -241,18 +266,9 @@ def find_board(points, origin, bearing, corridor=0.06, link=0.05,
                                         <= link))
         member[new] = True
         frontier.extend(new.tolist())
-    surface = local[member]
-    # Longest extent: the point furthest from any member, then the point
-    # furthest from that. Exact for a straight face, which a board is.
-    far = surface[np.argmax(np.hypot(surface[:, 0] - surface[0, 0],
-                                     surface[:, 1] - surface[0, 1]))]
-    width = float(np.max(np.hypot(surface[:, 0] - far[0],
-                                  surface[:, 1] - far[1])))
-    if width < min_width:
-        return None
     mask = np.zeros(points.shape[0], dtype=bool)
     mask[nearby[member]] = True
-    return mask, seed
+    return mask
 
 
 class _Leg:
