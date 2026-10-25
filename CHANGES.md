@@ -408,7 +408,12 @@ gyro bias and noise, camera latency and 1 cm LiDAR noise.
 
 Simulated on the drive-10 course: right 15° past row 1, drive, left 50°
 past row 2, turn back, approach the board, stop 0.14 m from it — about
-34 s, no contact, no reversing.
+35 s, no contact, no reversing. Over 36 variations (start moved up to
+±12 cm and ±12°, motor lag 0.10–0.25 s, drift ±2°/m, three noise seeds) all
+36 reached the board in 30–47 s (median 36), with no contact, no reversing
+and no stop for something brushing the body. From the rover's position on
+2026-10-25 15:20 (a stationary shadow check on the Pi, rebuilt as a course
+the same way): 20° right, 55–60° left, arrive in 33–37 s.
 
 **Floor checklist (seek)** — record `/target/ray` instead of `/target/pose`:
 1. Rover still at the start: `/nav_status` shows `seek=SETTLE`, then a
