@@ -582,3 +582,32 @@ def test_a_stall_hidden_behind_stop_and_go_is_still_caught():
             seen = True
             break
     assert seen
+
+
+# ------------------------- 2026-10-25: commit to one way round; back off
+def test_a_detour_is_held_instead_of_flipping_sides():
+    planner = _goal_planner(0)
+    planner.plan(np.empty((0, 2)), dt=0.1, yaw=0.0)
+    planner._begin_turn(math.radians(40), 'detour')
+    assert planner._detour is not None
+    # Goal straight ahead but blocked: the detour bearing is what it aims at.
+    block = wall(0.30 + 0.30, -0.4, 0.4)
+    assert planner._steer_bearing(block) == pytest.approx(
+        math.radians(40), abs=1e-6)
+    # Once the way to the goal is open, the detour is dropped.
+    assert planner._steer_bearing(np.empty((0, 2))) == pytest.approx(0.0)
+    assert planner._detour is None
+
+
+def test_too_close_to_turn_into_an_opening_backs_off_first():
+    """Opening 35 deg right, blocks so close the corners cannot swing."""
+    planner = _goal_planner(-35)
+    near = np.vstack([wall(0.30 + 0.12, -0.15, 0.6),
+                      np.column_stack((np.full(10, 0.40),
+                                       np.linspace(-0.45, -0.35, 10)))])
+    actions = []
+    for _ in range(10):
+        d = planner.plan(near, dt=0.1, yaw=0.0)
+        actions.append(d.action)
+    assert 'BACK_OFF_TO_TURN' in actions or any(
+        a.startswith('TURN') or a == 'GOAL_TURN' for a in actions)

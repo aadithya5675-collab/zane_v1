@@ -404,6 +404,9 @@ lidar_navigator:
     goal_turns: true
     goal_turn_angle: 0.35
     goal_turn_gain: 0.17
+    #   goal_arcs          - goal-seeking may use arcs; false = only straight
+    #                        runs, gyro turns on the spot, and reversing
+    goal_arcs: true
     #   detect_hunting     - stuck if hunting_rotation rad turned since last
     #                        progress while the heading stayed within
     #                        hunting_span rad (back-and-forth see-saw).

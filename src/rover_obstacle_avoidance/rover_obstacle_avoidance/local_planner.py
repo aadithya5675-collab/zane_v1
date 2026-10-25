@@ -389,6 +389,28 @@ class PlannerConfig:
         self.goal_turns = True
         self.goal_turn_angle = 0.35        # rad, 20 degrees
         self.goal_turn_gain = 0.17         # rad, 10 degrees
+        # Goal-seeking may use arcs. Off = only straight runs, gyro turns on
+        # the spot and reversing. On by default: in simulated block fields
+        # with a lagged plant, arcs plus the detour commitment reached the
+        # marker in 15/16 fields against 13/16 without arcs. Floor run drive7
+        # hunted with arcs alternating sides -- the commitment below is what
+        # addresses that; switch this off if arcs still misbehave.
+        self.goal_arcs = True
+        # Commit to one way round. Floor run drive7: every stop re-scored the
+        # openings from where the rover now stood, a few degrees of turning
+        # made the other side look better, and it went left, right, left,
+        # right in front of the same gap for a minute. Now, once it turns
+        # away from the goal to get round something, that heading is fixed
+        # in the world (gyro) and kept until the straight line to the goal
+        # is open for detour_clear metres, or detour_time runs out.
+        # Back off a little when an opening is in reach but the corners
+        # would hit something before the body faces it, then turn the whole
+        # way -- instead of turning part-way into a block and looping.
+        self.back_off_to_turn = True
+        self.goal_detour_commit = True
+        self.detour_clear = 1.0            # m of lane towards the goal
+        self.detour_time = 12.0            # s
+        self.detour_min_offset = 0.26      # rad (15 deg) from the goal
         # Physical stall: driving commanded for stall_window seconds while
         # the scan does not change by stall_tolerance anywhere (and the gyro
         # shows no turn) means the wheels are not moving the body -- wedged
@@ -481,6 +503,8 @@ class LocalPlanner:
         self._last_dt = 0.1
         #: True when desired_bearing is a goal rather than the start line.
         self.course_is_goal = False
+        # Committed detour: (world heading, expiry clock), or None.
+        self._detour = None
         # Recent (clock, scan signature, linear, angular, yaw) samples for
         # the physical stall test, and manoeuvres banned until a clock.
         self._motion = deque()
@@ -549,7 +573,10 @@ class LocalPlanner:
         """Every manoeuvre the rover is willing to consider this cycle."""
         cfg = self.config
         out = [Primitive('FORWARD', cfg.forward_speed, 0.0, 'forward')]
-        for radius in cfg.arc_radii:
+        radii = cfg.arc_radii
+        if self.course_is_goal and not cfg.goal_arcs:
+            radii = ()
+        for radius in radii:
             angular = min(cfg.max_arc_angular, cfg.maneuver_speed / radius)
             out.append(Primitive(f'ARC_LEFT_{radius:g}',
                                  cfg.maneuver_speed, angular, 'forward'))
@@ -999,6 +1026,13 @@ class LocalPlanner:
         self._turn_elapsed = 0.0
         self._last_angular = math.copysign(self.config.pivot_speed, bearing)
         self._note_turn_side(bearing)
+        cfg = self.config
+        if (self.course_is_goal and cfg.goal_detour_commit
+                and self._yaw is not None
+                and abs(normalise_angle(self.desired_bearing - bearing))
+                > cfg.detour_min_offset):
+            self._detour = (normalise_angle(self._yaw + bearing),
+                            self._clock + cfg.detour_time)
 
     def _note_turn_side(self, angular):
         """Remember which way the rover is working round, for the hold."""
@@ -1229,6 +1263,31 @@ class LocalPlanner:
 
         return self._choose(points, ahead, dt)
 
+    def _detour_bearing(self, points):
+        """Body bearing of the committed detour, or None if there is none.
+
+        Clears the detour once the lane straight towards the goal is open,
+        or when it has run its time, or without a heading to hold it by.
+        """
+        cfg = self.config
+        if self._detour is None:
+            return None
+        world, until = self._detour
+        if (not self.has_imu or self._clock > until
+                or free_distance(points, self.footprint,
+                                 heading=self.desired_bearing,
+                                 limit=cfg.detour_clear + 0.5)
+                >= cfg.detour_clear):
+            self._detour = None
+            return None
+        return normalise_angle(world - self._yaw)
+
+    def _steer_bearing(self, points):
+        """Where to aim: the committed detour if there is one, else goal."""
+        detour = (self._detour_bearing(points) if self.course_is_goal
+                  else None)
+        return self.desired_bearing if detour is None else detour
+
     def _goal_turn(self, points, ahead, gap=None):
         """Turn on the spot towards the goal, if that is worth doing.
 
@@ -1240,6 +1299,8 @@ class LocalPlanner:
         """
         cfg = self.config
         if not (cfg.goal_turns and self._turns_available()):
+            return None
+        if self._detour_bearing(points) is not None:
             return None
         goal = normalise_angle(self.desired_bearing)
         if abs(goal) < cfg.goal_turn_angle:
@@ -1323,6 +1384,12 @@ class LocalPlanner:
             self._last_angular = 0.0
             return straight
         if self.course_is_goal:
+            if self._detour_bearing(points) is not None:
+                self._last_angular = 0.0
+                return Decision(cfg.forward_speed, 0.0, CRUISE, 'FORWARD',
+                                f'lane clear for {ahead:.2f}m; holding the '
+                                f'detour until the way to the goal opens',
+                                front_distance=ahead)
             decision = self._goal_turn(points, ahead)
             if decision is not None:
                 return decision
@@ -1519,7 +1586,7 @@ class LocalPlanner:
         # always has an answer, and because it measures with the body's own
         # width it reports room only where the rover actually fits.
         target_heading, target_reach = best_heading(
-            points, self.footprint, preferred=self.desired_bearing,
+            points, self.footprint, preferred=self._steer_bearing(points),
             arc=cfg.gap_forward_arc, step=cfg.heading_step,
             limit=cfg.gap_search_range,
             reach_weight=cfg.gap_reach_weight,
@@ -1573,6 +1640,30 @@ class LocalPlanner:
             # flip midway because the turn owns the rover until it finishes.
             reachable = self._pivot_clearance(points, bearing)
             goal = min(wanted, max(0.0, reachable - cfg.turn_clearance_margin))
+            if (cfg.back_off_to_turn and wanted >= cfg.turn_min_angle
+                    and target_reach > cfg.stop_distance
+                    and goal < wanted - cfg.turn_tolerance
+                    and self._reversed_distance < cfg.max_backoff
+                    and not self._is_banned('REVERSE')
+                    and free_distance(points, self.footprint, reverse=True,
+                                      limit=1.0) >= 0.15):
+                # The opening is there but the corners would hit something
+                # before the body faces it: too close to turn. A real reason
+                # to reverse -- back off a little, then turn the whole way.
+                # Turning part-way instead left the rover facing a block,
+                # pivoting back, and looping (simulated block field, and
+                # what drive7 looked like on the floor).
+                back = Primitive('REVERSE', -cfg.reverse_speed, 0.0, 'reverse')
+                self.state = MANEUVER
+                self._committed = back
+                self._commit_elapsed = 0.0
+                self._begin_commit(back, 0.0)
+                self._last_angular = 0.0
+                return Decision(back.linear, 0.0, MANEUVER, 'BACK_OFF_TO_TURN',
+                                f'opening {math.degrees(bearing):+.0f}deg off '
+                                f'but only {math.degrees(reachable):.0f}deg '
+                                f'of turn clear here: backing off to turn',
+                                gap=gap, front_distance=ahead)
             if (wanted >= cfg.turn_min_angle
                     and target_reach > cfg.stop_distance
                     and goal >= cfg.turn_min_angle):
