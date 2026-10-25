@@ -249,7 +249,7 @@ def test_a_point_inside_the_margin_does_not_forbid_moving_away():
 # ------------------------------------------------ short straight runs
 def test_a_straight_run_that_would_stop_again_at_once_is_not_offered():
     # Lane ahead 0.50 m: 5 cm past stop_distance, under one commit of travel.
-    near_wall = wall(0.50 + 0.275 + 0.06, -0.31, 0.31, step=0.02)
+    near_wall = wall(0.50 + 0.30 + 0.06, -0.31, 0.31, step=0.02)
     side = np.column_stack((np.linspace(0.4, 2.0, 30), np.full(30, 0.9)))
     pts = np.vstack((near_wall, side))
     for flag in (True, False):
@@ -289,7 +289,9 @@ def test_a_steady_turn_is_not_hunting():
 
 
 def test_a_sealed_box_is_reported_trapped_quickly():
-    room = rectangle_room(-0.55, -0.50, 0.55, 0.50)
+    # Sealed around the re-measured body: 4 cm ahead, 6 cm behind, 7 cm each
+    # side -- too tight for the 0.378 m corner to swing round.
+    room = rectangle_room(-0.27, -0.30, 0.34, 0.30)
     run = drive(LocalPlanner(PlannerConfig()), room, steps=250)
     first = next(i for i, d in enumerate(run.decisions) if d.state == TRAPPED)
     assert first < 200, f'took {first / 10:.1f}s to report TRAPPED'
@@ -366,15 +368,17 @@ def test_sources_parse_as_python_3_10(name):
 def test_the_footprint_includes_the_bucket_and_no_margin():
     fp = LocalPlanner(PlannerConfig()).footprint
     assert fp.margin == 0.0
-    assert fp.front == pytest.approx(0.32) and fp.rear == pytest.approx(0.275)
-    assert fp.collides(np.array([[0.31, 0.0]]))
-    assert not fp.collides(np.array([[-0.30, 0.0]]))
-    assert fp.circumscribed_radius == pytest.approx(math.hypot(0.32, 0.25))
+    assert fp.front == pytest.approx(0.30) and fp.rear == pytest.approx(0.21)
+    assert fp.collides(np.array([[0.29, 0.0]]))
+    assert not fp.collides(np.array([[-0.22, 0.0]]))
+    assert fp.collides(np.array([[0.0, 0.225]]))
+    assert not fp.collides(np.array([[0.0, 0.24]]))
+    assert fp.circumscribed_radius == pytest.approx(math.hypot(0.30, 0.23))
 
 
 def test_it_does_not_reverse_while_any_turn_is_possible():
     """Wall 0.40 m ahead of the bucket, open sides: turn, never back off."""
-    pts = wall(0.32 + 0.40, -1.0, 1.0)
+    pts = wall(0.30 + 0.40, -1.0, 1.0)
     for flag, may_reverse in ((True, False), (False, None)):
         planner = LocalPlanner(PlannerConfig(reverse_only_when_boxed=flag))
         for _ in range(30):
@@ -385,7 +389,7 @@ def test_it_does_not_reverse_while_any_turn_is_possible():
 
 def test_it_still_reverses_when_nothing_else_is_possible():
     """Tight corridor, wall ahead: no arc or pivot fits, so back off."""
-    pts = np.vstack([wall(0.32 + 0.30, -0.5, 0.5),
+    pts = np.vstack([wall(0.30 + 0.30, -0.5, 0.5),
                      np.column_stack((np.linspace(-1.5, 0.6, 50),
                                       np.full(50, 0.28))),
                      np.column_stack((np.linspace(-1.5, 0.6, 50),

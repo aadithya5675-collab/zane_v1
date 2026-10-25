@@ -116,9 +116,14 @@ class PlannerConfig:
         # one scan of noise or one cycle of lag can mean contact; if it
         # starts touching things, a margin of 0.02-0.03 is the first thing
         # to give back.
-        self.length = 0.55
-        self.width = 0.50
-        self.front_extra = 0.045
+        # Re-measured by the operator 2026-10-25 with a tape: 51 cm overall,
+        # bucket included, 46 cm across the outside of the wheels. The LiDAR
+        # is centred across the width but 30 cm from the bucket tip and 21 cm
+        # from the back, so the footprint is a 42 cm body centred on it plus
+        # 9 cm more ahead (front 0.30, rear 0.21, sides 0.23).
+        self.length = 0.42
+        self.width = 0.46
+        self.front_extra = 0.09
         self.margin = 0.0
 
         self.forward_speed = 0.12          # m/s while cruising

@@ -324,7 +324,7 @@ def test_it_does_not_drive_straight_at_what_it_just_stopped_for(planner):
     """
     # 0.76: lane 0.44 m past the bucket edge, just inside stop_distance.
     for _ in range(8):
-        decision = planner.plan(corridor(0.76), dt=0.1)
+        decision = planner.plan(corridor(0.74), dt=0.1)
     assert not (decision.linear > 0.0 and abs(decision.angular) < 0.05), (
         f'drove straight at the wall it had just halted for: {decision}')
 

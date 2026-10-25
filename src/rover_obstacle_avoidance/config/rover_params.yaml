@@ -215,9 +215,12 @@ lidar_navigator:
     # planner reasons about the bare body (margin 0 since 2026-10-24).
     # Exact: 55 x 50 body, bucket 4.5 cm ahead of it (59.5 overall), no
     # safety margin (operator, 2026-10-24).
-    length: 0.55
-    width: 0.50
-    front_extra: 0.045
+    # Re-measured 2026-10-25: 51 cm overall (bucket included) by 46 cm
+    # across the wheels. LiDAR centred across the width, 30 cm from the
+    # bucket tip and 21 cm from the back: 0.42 m centred + 0.09 m ahead.
+    length: 0.42
+    width: 0.46
+    front_extra: 0.09
     margin: 0.0
 
     # Speeds. Deliberately slow for early runs -- slow enough to walk over and
@@ -505,7 +508,7 @@ marker_node:
     # Re-measure with tools/marker_calibrate.py --distance 2.0 for accuracy.
     camera_fx: 690.0
     # Camera at the front middle of the 55 cm body, facing forward.
-    camera_x: 0.275
+    camera_x: 0.30
     camera_y: 0.0
     camera_yaw_deg: 0.0
     rotate_180: false

@@ -76,10 +76,21 @@ def scan_to_body_points(ranges, angle_min, angle_increment, max_range=8.0):
     return np.column_stack((values * np.cos(angles), values * np.sin(angles)))
 
 
-def body_collides(pose, segments, length=0.55, width=0.50):
-    """Report whether the true (un-inflated) body overlaps any segment."""
+def body_collides(pose, segments, front=None, rear=None, width=None):
+    """Report whether the true (un-inflated) body overlaps any segment.
+
+    The body defaults to the planner's own measured geometry (PlannerConfig),
+    so the simulator and the planner cannot disagree about the rover's size:
+    they did once, after the rover was re-measured, and every pass the
+    planner judged safe showed up here as a collision with the old body.
+    """
+    from rover_obstacle_avoidance.local_planner import PlannerConfig
+    cfg = PlannerConfig()
+    front = cfg.length / 2.0 + cfg.front_extra if front is None else front
+    rear = cfg.length / 2.0 if rear is None else rear
+    width = cfg.width if width is None else width
     x, y, yaw = pose
-    half_l, half_w = length / 2.0, width / 2.0
+    half_w = width / 2.0
     cos_t, sin_t = math.cos(yaw), math.sin(yaw)
     for x1, y1, x2, y2 in segments:
         # Sample the segment finely and test each sample in the body frame.
@@ -90,7 +101,8 @@ def body_collides(pose, segments, length=0.55, width=0.50):
         py = y1 + (y2 - y1) * ts - y
         local_x = px * cos_t + py * sin_t
         local_y = -px * sin_t + py * cos_t
-        if np.any((np.abs(local_x) <= half_l) & (np.abs(local_y) <= half_w)):
+        if np.any((local_x <= front) & (local_x >= -rear)
+                  & (np.abs(local_y) <= half_w)):
             return True
     return False
 
