@@ -407,6 +407,40 @@ def best_gap(gaps, preferred_heading=0.0, footprint=None, points=None,
     return scored[0][1]
 
 
+def nearest_open_heading(points, footprint, preferred=0.0, needed=0.9,
+                         step=math.radians(5.0), limit=1.5):
+    """The bearing closest to ``preferred`` with at least ``needed`` room.
+
+    For steering to a goal. Blending room and turning into one score let a
+    long empty lane far off course beat a gap towards the goal (floor runs
+    turned 47-110 deg away from a marker that was nearly dead ahead) and a
+    short dead end at the goal beat a real gap beside it. Here the rule is
+    the plain one: the nearest direction to the goal that the body can
+    actually travel ``needed`` metres along. Ties go to the smaller turn.
+    With no such direction anywhere, the roomiest one.
+    """
+    points = np.asarray(points, dtype=float).reshape(-1, 2)
+    steps = int(math.ceil(math.pi / step))
+    best_any = (preferred, -1.0)
+    for k in range(steps + 1):
+        found = []
+        for sign in ((1,) if k == 0 else (1, -1)):
+            offset = min(math.pi, k * step) * sign
+            bearing = normalise_angle(preferred + offset)
+            reach = free_distance(points, footprint, heading=bearing,
+                                  limit=limit)
+            if reach >= needed:
+                found.append((-abs(bearing), reach, bearing))
+            if reach > best_any[1]:
+                best_any = (bearing, reach)
+        if found:
+            # Equally far from the goal either way: the smaller turn from
+            # where the rover is facing, then the one with more room.
+            _, reach, bearing = max(found)
+            return bearing, reach
+    return best_any
+
+
 def best_heading(points, footprint, preferred=0.0, arc=1.92,
                  step=0.175, limit=4.0, reach_weight=1.0,
                  heading_weight=0.9, min_useful_reach=0.6):

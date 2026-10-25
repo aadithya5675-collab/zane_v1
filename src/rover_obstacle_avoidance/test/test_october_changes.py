@@ -586,7 +586,7 @@ def test_a_stall_hidden_behind_stop_and_go_is_still_caught():
 
 # ------------------------- 2026-10-25: commit to one way round; back off
 def test_a_detour_is_held_instead_of_flipping_sides():
-    planner = _goal_planner(0)
+    planner = _goal_planner(0, goal_detour_commit=True)
     planner.plan(np.empty((0, 2)), dt=0.1, yaw=0.0)
     planner._begin_turn(math.radians(40), 'detour')
     assert planner._detour is not None
@@ -611,3 +611,29 @@ def test_too_close_to_turn_into_an_opening_backs_off_first():
         actions.append(d.action)
     assert 'BACK_OFF_TO_TURN' in actions or any(
         a.startswith('TURN') or a == 'GOAL_TURN' for a in actions)
+
+
+# --------------------- 2026-10-25: nearest opening to the goal, not the roomiest
+def test_the_opening_nearest_the_goal_wins_over_a_roomier_one_far_off():
+    """drive8: 1.3 m open straight at the marker, 4 m open 47 deg away."""
+    from rover_obstacle_avoidance.scan_geometry import nearest_open_heading
+    fp = LocalPlanner(PlannerConfig()).footprint
+    # Blocks left and right of a gap ahead; open floor far to the right.
+    pts = np.vstack([wall(1.6, -0.25, 0.25),                      # 1.3 m ahead
+                     wall(0.75, 0.40, 1.5), wall(0.75, -1.0, -0.40)])
+    bearing, reach = nearest_open_heading(fp and pts, fp, preferred=0.0,
+                                          needed=0.9, limit=1.5)
+    assert abs(math.degrees(bearing)) < 6 and reach >= 0.9
+
+
+def test_equally_near_openings_take_the_one_with_more_room():
+    from rover_obstacle_avoidance.scan_geometry import nearest_open_heading
+    fp = LocalPlanner(PlannerConfig()).footprint
+    # Wall straight across the goal, symmetric; something 1.1 m out on the
+    # left, nothing on the right. Both sides open at the same angle.
+    pts = np.vstack([wall(0.6, -0.45, 0.45),
+                     np.column_stack((np.linspace(0.2, 1.2, 30),
+                                      np.full(30, 1.35)))])
+    bearing, _ = nearest_open_heading(pts, fp, preferred=0.0, needed=0.9,
+                                      limit=1.5)
+    assert bearing < 0.0

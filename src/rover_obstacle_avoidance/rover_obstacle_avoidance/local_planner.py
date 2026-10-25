@@ -28,6 +28,7 @@ import numpy as np
 from rover_obstacle_avoidance.rover_geometry import (Footprint,
                                                      normalise_angle, rollout)
 from rover_obstacle_avoidance.scan_geometry import (best_gap, best_heading,
+                                                    nearest_open_heading,
                                                     find_gaps, free_distance)
 
 #: Planner states, reported verbatim in diagnostics.
@@ -407,7 +408,19 @@ class PlannerConfig:
         # would hit something before the body faces it, then turn the whole
         # way -- instead of turning part-way into a block and looping.
         self.back_off_to_turn = True
-        self.goal_detour_commit = True
+        # How openings are chosen when steering for a goal: the direction
+        # nearest the goal with at least goal_needed_reach of room for the
+        # body (scan_geometry.nearest_open_heading). The general ranking
+        # (reach up to 4 m minus 0.9 per rad) let a long empty lane 55-110
+        # deg off course beat a gap towards the marker: drive8 turned 55 deg
+        # away from a marker 3 deg off the nose with 1.3 m open straight
+        # ahead. Replayed on that scan, this picks +3 deg.
+        self.goal_needed_reach = 0.9       # m a direction must offer
+        self.goal_reach_limit = 1.5        # m measured at most
+        # Off by default since the nearest-opening rule: in the block-field
+        # simulation it made no difference (15/16 either way), and on the
+        # floor (drive8) it held a badly chosen heading for 12 s.
+        self.goal_detour_commit = False
         self.detour_clear = 1.0            # m of lane towards the goal
         self.detour_time = 12.0            # s
         self.detour_min_offset = 0.26      # rad (15 deg) from the goal
@@ -1305,11 +1318,9 @@ class LocalPlanner:
         goal = normalise_angle(self.desired_bearing)
         if abs(goal) < cfg.goal_turn_angle:
             return None
-        bearing, reach = best_heading(
-            points, self.footprint, preferred=goal, arc=math.pi,
-            step=cfg.heading_step, limit=cfg.gap_search_range,
-            reach_weight=cfg.gap_reach_weight,
-            heading_weight=cfg.gap_heading_weight)
+        bearing, reach = nearest_open_heading(
+            points, self.footprint, preferred=goal,
+            needed=cfg.goal_needed_reach, limit=cfg.goal_reach_limit)
         bearing = normalise_angle(bearing)
         if abs(bearing) < cfg.goal_turn_angle:
             return None
@@ -1585,12 +1596,17 @@ class LocalPlanner:
         # the obstacle a few degrees at a time and reversed back out. The sweep
         # always has an answer, and because it measures with the body's own
         # width it reports room only where the rover actually fits.
-        target_heading, target_reach = best_heading(
-            points, self.footprint, preferred=self._steer_bearing(points),
-            arc=cfg.gap_forward_arc, step=cfg.heading_step,
-            limit=cfg.gap_search_range,
-            reach_weight=cfg.gap_reach_weight,
-            heading_weight=cfg.gap_heading_weight)
+        if self.course_is_goal:
+            target_heading, target_reach = nearest_open_heading(
+                points, self.footprint, preferred=self._steer_bearing(points),
+                needed=cfg.goal_needed_reach, limit=cfg.goal_reach_limit)
+        else:
+            target_heading, target_reach = best_heading(
+                points, self.footprint, preferred=self.desired_bearing,
+                arc=cfg.gap_forward_arc, step=cfg.heading_step,
+                limit=cfg.gap_search_range,
+                reach_weight=cfg.gap_reach_weight,
+                heading_weight=cfg.gap_heading_weight)
         self._target_reach = target_reach
 
         must_clear = ahead <= cfg.stop_distance
