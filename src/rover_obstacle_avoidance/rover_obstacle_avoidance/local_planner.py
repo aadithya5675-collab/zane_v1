@@ -392,7 +392,7 @@ class PlannerConfig:
         # tried. Floor run 2026-10-24: 29 s spent "arcing" against a block
         # without moving, because on paper the arc was making progress.
         self.stall_detect = True
-        self.stall_window = 2.0            # s
+        self.stall_window = 3.0            # s
         self.stall_tolerance = 0.03        # m
         self.stall_ban = 8.0               # s
         # Stuck when it has turned this much since last making ground while
@@ -781,8 +781,13 @@ class LocalPlanner:
             return None
         linear = [s[2] for s in samples]
         angular = [s[3] for s in samples]
-        driving = (all(v >= 0.05 for v in linear)
-                   or all(v <= -0.05 for v in linear))
+        # Mostly driving one way, allowing the stops between commitments:
+        # floor run drive6 hid a 37 s stall behind 1.2 s arcs separated by
+        # 0.3 s settles, which a strict "every sample" test never saw.
+        forward = sum(v >= 0.05 for v in linear)
+        backward = sum(v <= -0.05 for v in linear)
+        driving = (max(forward, backward) >= 0.6 * len(linear)
+                   and min(forward, backward) == 0)
         turning = self.state == TURN and all(abs(w) > 0.05 for w in angular)
         if not (driving or turning):
             return None

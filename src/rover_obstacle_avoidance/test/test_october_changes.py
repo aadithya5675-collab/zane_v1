@@ -558,3 +558,23 @@ def test_gentle_arcs_are_driven_straight():
     """One side stopped and one slow does not move this rover at all."""
     left, right = _wheel_profile().wheel_speeds(0.10, 0.067)
     assert left == right == 0.10
+
+
+def test_a_stall_hidden_behind_stop_and_go_is_still_caught():
+    """drive6: 1.2 s arcs with 0.3 s settles in between, wedged on a block."""
+    planner = LocalPlanner(PlannerConfig())
+    pts = _boxed_corridor()
+    from rover_obstacle_avoidance.local_planner import Decision
+    seen = False
+    for k in range(80):
+        moving = (k % 15) < 12
+        planner._motion.append((planner._clock, planner._signature(pts),
+                                0.10 if moving else 0.0, 0.0, 0.0))
+        while planner._clock - planner._motion[0][0] > 3.0:
+            planner._motion.popleft()
+        planner._clock += 0.1
+        planner.state = 'MANEUVER'
+        if planner._check_stall(pts, True) is not None:
+            seen = True
+            break
+    assert seen
