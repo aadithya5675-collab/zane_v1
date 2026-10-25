@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Watch the webcam for the target ArUco marker and say where it is.
+"""Watch the webcam for the target ArUco marker and say which way it is.
 
-  webcam --V4L2--> this node --> /target/pose   (PoseStamped, base_link)
+  webcam --V4L2--> this node --> /target/ray    (PoseStamped, base_link)
                              --> /target/status (String)
                              --> http://<pi>:8080/  (annotated MJPEG, optional)
 
@@ -10,15 +10,20 @@ only the newest, so detection never works on a frame that sat in a buffer --
 the default V4L2 queue holds several, which on a turning rover is several
 tenths of a second of stale bearing. Detection runs at ``detect_rate``.
 
-/target/pose is published only when the marker is seen. Its position is in
-base_link (x forward, y left, rover centre), so ``atan2(y, x)`` is the
-bearing the navigator steers for. Silence means "not seen"; the navigator
-judges staleness by when the message arrived, so a stalled camera can only
-ever look like a lost marker, never like a marker still straight ahead.
+/target/ray is published only when the marker is seen. It is the line of
+sight, not a position: ``position`` is where the camera sits in base_link
+(x forward, y left, rover centre) and ``orientation`` the direction it looks
+to see the marker (a yaw). There is no distance in it -- the camera is not
+used for distance (operator, 2026-10-25); the navigator's LiDAR finds what
+stands along the ray. The stamp is when the frame was captured, so the
+navigator can pair the bearing with the gyro heading of that moment.
+Silence means "not seen": a stalled camera can only ever look like a lost
+marker, never like a marker still straight ahead.
 
 All the geometry is in :mod:`aruco_target`, which has no ROS in it.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import math
 import threading
 import time
 
@@ -41,6 +46,7 @@ class MarkerNode(Node):
         self.declare_parameter('fps', 30)
         self.declare_parameter('detect_rate', 15.0)
         self.declare_parameter('marker_id', 0)
+        # Printed size; only reported, since nothing measures distance here.
         self.declare_parameter('marker_size', 0.18)
         self.declare_parameter('marker_dictionary', '4X4_50')
         # Horizontal field of view; used only while camera_fx is 0.
@@ -48,7 +54,7 @@ class MarkerNode(Node):
         self.declare_parameter('camera_hfov_deg', 66.0)
         self.declare_parameter('camera_fx', 0.0)
         # Camera position relative to the rover centre (the LiDAR origin).
-        self.declare_parameter('camera_x', 0.275)
+        self.declare_parameter('camera_x', 0.30)
         self.declare_parameter('camera_y', 0.0)
         self.declare_parameter('camera_yaw_deg', 0.0)
         # Set true if the image is upside down (camera mounted inverted).
@@ -58,7 +64,6 @@ class MarkerNode(Node):
         get = lambda name: self.get_parameter(name).value  # noqa: E731
         self.locator = MarkerLocator(
             marker_id=int(get('marker_id')),
-            marker_size=float(get('marker_size')),
             dictionary=str(get('marker_dictionary')),
             hfov_deg=float(get('camera_hfov_deg')),
             fx=float(get('camera_fx')),
@@ -67,7 +72,7 @@ class MarkerNode(Node):
             camera_yaw_deg=float(get('camera_yaw_deg')))
         self.rotate = bool(get('rotate_180'))
 
-        self._pose_pub = self.create_publisher(PoseStamped, '/target/pose', 10)
+        self._ray_pub = self.create_publisher(PoseStamped, '/target/ray', 10)
         self._status_pub = self.create_publisher(String, '/target/status', 10)
 
         self._lock = threading.Lock()
@@ -151,10 +156,11 @@ class MarkerNode(Node):
             msg = PoseStamped()
             msg.header.stamp = stamp.to_msg()
             msg.header.frame_id = 'base_link'
-            msg.pose.position.x = sighting.x
-            msg.pose.position.y = sighting.y
-            msg.pose.orientation.w = 1.0
-            self._pose_pub.publish(msg)
+            msg.pose.position.x = sighting.origin[0]
+            msg.pose.position.y = sighting.origin[1]
+            msg.pose.orientation.z = math.sin(sighting.bearing / 2.0)
+            msg.pose.orientation.w = math.cos(sighting.bearing / 2.0)
+            self._ray_pub.publish(msg)
             self._last = sighting
         if self._stream_wanted():
             annotated = self.locator.draw(frame.copy(), sighting)

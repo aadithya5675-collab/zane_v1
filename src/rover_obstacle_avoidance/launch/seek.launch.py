@@ -2,9 +2,12 @@
 
     ros2 launch rover_obstacle_avoidance seek.launch.py
 
-The rover turns on the spot until the camera sees marker id 0, then drives to
-it round obstacles and stops about 1 m short. If it loses the marker it keeps
-heading where it was for a few seconds, then searches again.
+If marker id 0 is not in view at the start, the rover turns on the spot
+until the camera sees it -- that first time only. It then drives to it by
+gyro heading, sidestepping obstacles the LiDAR finds, and stops 15 cm short
+of the marker's board. A lost marker is not searched for again: the
+remembered heading (and, once the LiDAR has found the board, its position)
+carries on. See marker_seek.py.
 
 This is rover_navigation.launch.py with mode:=autonomous seek_marker:=true
 shadow_mode:=false enable_motor_output:=true use_camera:=false. Any of those

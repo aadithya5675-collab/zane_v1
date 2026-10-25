@@ -29,7 +29,8 @@ from rover_obstacle_avoidance.rover_geometry import (Footprint,
                                                      normalise_angle, rollout)
 from rover_obstacle_avoidance.scan_geometry import (best_gap, best_heading,
                                                     nearest_open_heading,
-                                                    find_gaps, free_distance)
+                                                    find_gaps, free_distance,
+                                                    pivot_clearance)
 
 #: Planner states, reported verbatim in diagnostics.
 CRUISE = 'CRUISE'
@@ -1010,24 +1011,9 @@ class LocalPlanner:
     def _pivot_clearance(self, points, bearing, step=0.05):
         """Return how far the body can turn on the spot towards ``bearing``.
 
-        Turning in place sweeps the corners through a circle of radius 0.372 m
-        while the body is only 0.25 m half-width, so a rover that fits where
-        it stands does not necessarily fit turned forty degrees. Every
-        intermediate angle is checked, not just the destination: what stops a
-        turn is usually something the corner meets on the way round.
+        See :func:`scan_geometry.pivot_clearance`.
         """
-        bearing = normalise_angle(bearing)
-        if abs(bearing) < 1e-9:
-            return 0.0
-        direction = 1.0 if bearing > 0.0 else -1.0
-        steps = max(1, int(math.ceil(abs(bearing) / step)))
-        cleared = 0.0
-        for index in range(1, steps + 1):
-            angle = direction * min(abs(bearing), index * step)
-            if self.footprint.collides(points, (0.0, 0.0, angle)):
-                return cleared
-            cleared = abs(angle)
-        return cleared
+        return pivot_clearance(points, self.footprint, bearing, step)
 
     def _begin_turn(self, bearing, reason):
         """Commit to turning ``bearing`` radians, measured by the IMU."""

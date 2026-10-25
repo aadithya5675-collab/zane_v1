@@ -277,24 +277,73 @@ def free_distance(points, footprint, heading=0.0, limit=5.0, reverse=False):
     distance available is how far along the lane it sits, less the half-length
     already sticking out in front.
     """
+    return lane_obstruction(points, footprint, heading, limit, reverse)[0]
+
+
+def lane_obstruction(points, footprint, heading=0.0, limit=5.0,
+                     reverse=False, clearance=0.0, beside=True):
+    """:func:`free_distance`, and the index of the point that ends the lane.
+
+    The index is None when nothing in range is in the lane. Knowing *which*
+    point blocks lets a caller ask what it belongs to -- the marker's board,
+    say, rather than an obstacle in front of it.
+
+    ``clearance`` widens the lane each side. With ``beside`` false the extra
+    width counts only ahead of the leading edge: sliding straight never
+    brings the sides nearer to what is already beside them, so for a drive
+    already under way a post 1 cm off the flank is not in the way. Choosing
+    where to go wants ``beside`` true, so it does not choose to graze.
+    """
     points = np.asarray(points, dtype=float).reshape(-1, 2)
     if points.size == 0:
-        return limit
+        return limit, None
     cos_t, sin_t = math.cos(heading), math.sin(heading)
     along = points[:, 0] * cos_t + points[:, 1] * sin_t
     lateral = -points[:, 0] * sin_t + points[:, 1] * cos_t
     if reverse:
         along = -along
     half_lane = footprint.half_width + footprint.margin
-    in_lane = (np.abs(lateral) <= half_lane) & (along > 0.0)
-    if not in_lane.any():
-        return limit
-    nearest = float(along[in_lane].min())
     # Sliding along ``heading`` the leading edge is the bucket end when going
     # forwards and the rear when reversing. For bearings well off the nose
     # this is approximate (the body is not rotated to face them), as before.
     lead = footprint.rear if reverse else footprint.front
-    return max(0.0, min(limit, nearest - lead - footprint.margin))
+    in_lane = (np.abs(lateral) <= half_lane) & (along > 0.0)
+    if clearance > 0.0:
+        start = 0.0 if beside else lead + footprint.margin
+        in_lane |= ((np.abs(lateral) <= half_lane + clearance)
+                    & (along > start))
+    if not in_lane.any():
+        return limit, None
+    candidates = np.flatnonzero(in_lane)
+    index = int(candidates[np.argmin(along[candidates])])
+    nearest = float(along[index])
+    distance = max(0.0, min(limit, nearest - lead - footprint.margin))
+    if distance >= limit:
+        return limit, None
+    return distance, index
+
+
+def pivot_clearance(points, footprint, bearing, step=0.05):
+    """Return how far the body can turn on the spot towards ``bearing``.
+
+    Turning in place sweeps the corners through a circle (0.38 m radius for
+    this body) while the sides are only 0.23 m out, so a rover that fits
+    where it stands does not necessarily fit turned forty degrees. Every
+    intermediate angle is checked, not just the destination: what stops a
+    turn is usually something the corner meets on the way round.
+    """
+    bearing = normalise_angle(bearing)
+    if abs(bearing) < 1e-9:
+        return 0.0
+    direction = 1.0 if bearing > 0.0 else -1.0
+    steps = max(1, int(math.ceil(abs(bearing) / step)))
+    cleared = 0.0
+    for index in range(1, steps + 1):
+        angle = direction * min(abs(bearing), index * step)
+        if footprint.collides(points, (0.0, 0.0, angle)):
+            return cleared
+        cleared = abs(angle)
+    return cleared
 
 
 def find_gaps(points, required_width, max_range=4.0, min_depth=0.0):

@@ -1,372 +1,932 @@
-"""Seek a marker: search for it on the spot, then drive to it round obstacles.
+"""Drive to the marker by gyro heading: camera for direction, LiDAR for room.
 
-Pure and hardware-free, like :mod:`local_planner`, which does all the
-driving here. This module only decides *where the rover should be heading*
-and hands that to the planner as its goal, so every obstacle check, turn,
-reverse and stuck test is the same tested code as before.
+The operator's algorithm (2026-10-25). The camera detects the marker and
+says in which direction -- which gyro angle -- to go. The gyro turns the
+rover to exact angles without overshoot, and that angle is kept in mind, so
+after any number of turns round obstacles the rover still knows where the
+marker is. The LiDAR detects obstacles and finds the gaps, nothing else. The
+camera is never used to measure distance.
 
-States:
+So the one thing kept about the marker is ``target``: its heading in the
+gyro's frame, the gyro heading when the frame was taken plus the marker's
+bearing in that frame. Every sighting refreshes it; losing the marker keeps
+it. Once the LiDAR has found the marker's board on the camera's line of
+sight (below), where the board is is kept too -- in a frame dead-reckoned
+from the gyro heading and the commanded speed -- and ``target`` is the
+heading to it from wherever the rover now is. A heading alone goes stale
+when the rover moves sideways: in simulation a 0.85 m sidestep near the
+marker left the remembered heading pointing past it, with the marker out of
+the camera's view, and the rover drove on along it for metres. Every leg of
+the course is then the same loop:
 
-``SEARCH``   no marker known. Turn on the spot in ``search_step`` steps,
-             stopping ``search_dwell`` seconds after each so the camera gets
-             a sharp frame (a frame grabbed mid-turn is smeared, and a small
-             marker smears out of detection first). Every step is checked
-             against the LiDAR before it starts: the corners sweep a 0.37 m
-             circle. After a whole turn with nothing seen it rests
-             ``search_rest`` seconds, then starts again. It never drives
-             forward looking for the marker -- no blind wandering.
-             SEARCH happens only until the marker is first seen.
-``TRACK``    marker seen at least once. Each sighting fixes the marker's
-             POSITION in a world frame -- heading from the gyro, position
-             dead-reckoned from the drive commands -- so when it drops out
-             of view (behind an obstacle, or out of the frame because the
-             rover turned away to get round something) the rover keeps
-             driving for where it is. Leaving the frame on the right means
-             the rover has turned left of it, and the remembered position is
-             then to the right: the side comes out of the geometry, it does
-             not need guessing. Memory does not expire (``memory_time`` 0);
-             every new sighting corrects the position.
-``ARRIVED``  marker within ``arrive_distance`` of the rover's centre -- seen,
-             or by the remembered position if the camera has lost it close
-             up -- or the obstacle dead ahead is the marker itself. Holds
-             still; if the marker is seen further away again, tracks it.
+    face the target            gyro turn, no overshoot
+    clear ahead?   ->  drive straight along it
+    blocked?       ->  sidestep: turn a little to one side, drive forward
+                       until the way along the target is past what blocked
+                       it, turn back to the target
+    repeat
 
-``arrive_distance`` must be larger than where the planner stops for the
-marker's own stand: stop_distance 0.45 plus 0.32 to the bucket edge is
-0.77 m from the centre. The 1.0 m default arrives before that.
+That is the operator's course in their words: turn a little right and cross
+layer 1, turn back to the marker angle, blocked by layer 2 so turn a little
+left and cross it, turn back, see the marker, and near it turn a little right
+round the block beside it and stop at the marker.
+
+The sidestep is planned from the stationary scan before it starts: every
+angle from 10 to 90 degrees either side, and for each the shortest straight
+leg after which the lane along the target is clear past the obstacle and the
+body can turn back without a corner touching. The cheapest -- leg length
+plus ``sidestep_angle_cost`` per radian turned -- wins. It is then driven
+closed-loop: the turn back comes when the LIVE scan says the target lane is
+past the obstacle and the turn is clear, before or after the planned length.
+
+Stopping at the marker, with no camera distance: the camera says which way
+it is, and the LiDAR finds what stands there. In drive 10 (2026-10-25) the
+camera's line of sight met a flat face 31 cm across at 2.7 m: the marker's
+board. The paver blocks are 10-17 cm. So a surface the line of sight meets
+that is at least ``mount_min_width`` across is the board. The rover drives up
+to it and stops ``arrive_gap`` short of it, bucket to board. Anything
+narrower in the way is an obstacle and gets the sidestep, even with the
+marker right behind it. Two blocks closer together than ``board_link`` would
+pass for a board; on this course none are.
+
+The body is the exact measured footprint, with no margin, for every turn and
+every collision check. Only the choice "drive straight along the target, or
+sidestep" widens the lane by ``lane_clearance`` each side ahead of the
+bucket, because a straight drive holds its line to about that: in drive 10
+the straight lane cleared the layer-1 block by 1.5 mm.
+
+States (Decision.state, and seek= in /nav_status):
+
+``WAIT``      no gyro heading; holds still. Everything here is gyro angles.
+``SEARCH``    marker never seen: turn on the spot in ``search_step`` steps,
+              looking after each. Only until the first sighting -- after that
+              the target is never forgotten. Never drives forward.
+``TURN``      gyro turn to a heading: the target, or a sidestep heading.
+``SETTLE``    still for ``settle_time`` before deciding: a clean scan and a
+              sharp camera frame.
+``DRIVE``     straight along the target until something is in the way, or up
+              to the board.
+``SIDESTEP``  straight along the sidestep heading until the target lane is
+              past the obstacle.
+``BACKUP``    straight back ``backup_distance``. Only when no forward move of
+              any kind is possible.
+``ARRIVED``   at the board; holds still.
 """
+from collections import deque
 import math
 
-from rover_obstacle_avoidance.local_planner import (Decision, LocalPlanner,
-                                                    PlannerConfig)
-from rover_obstacle_avoidance.rover_geometry import normalise_angle
-from rover_obstacle_avoidance.scan_geometry import free_distance
+import numpy as np
 
+from rover_obstacle_avoidance.local_planner import Decision, PlannerConfig
+from rover_obstacle_avoidance.rover_geometry import Footprint, normalise_angle
+from rover_obstacle_avoidance.scan_geometry import (free_distance,
+                                                    lane_obstruction,
+                                                    nearest_open_heading,
+                                                    pivot_clearance)
+
+WAIT = 'WAIT'
 SEARCH = 'SEARCH'
-TRACK = 'TRACK'
+TURN = 'TURN'
+SETTLE = 'SETTLE'
+DRIVE = 'DRIVE'
+SIDESTEP = 'SIDESTEP'
+BACKUP = 'BACKUP'
 ARRIVED = 'ARRIVED'
+
+_ANGLE_STEP = math.radians(5.0)
+_LEG_STEP = 0.05
 
 
 class SeekConfig:
-    """Tunables for the seek behaviour; the node maps parameters onto it."""
+    """Tunables for the seek behaviour; the node maps parameters onto it.
+
+    The body, speeds and turn controller come from PlannerConfig, so one
+    place says how big the rover is and how it turns.
+    """
 
     def __init__(self, **kwargs):
-        self.marker_timeout = 0.5      # s: older than this is "not in view"
-        self.memory_time = 0.0         # s to remember a lost marker; 0 = always
+        self.marker_timeout = 0.5      # s: an older sighting is not "in view"
+        # Frames taken while the rover turned faster than this are not used:
+        # smeared, and the heading that goes with them is uncertain by the
+        # turn rate times the camera's latency.
+        self.sight_max_rate = 0.2      # rad/s
         self.search_step = 0.52        # rad (30 deg) per search step
         self.search_dwell = 0.5        # s still after each step, to look
-        self.search_speed = 0.5        # rad/s while stepping
+        # Before the first step: the camera opens alongside the gyro and can
+        # be a second or two later, so a marker in view at the start must
+        # not be turned away from before the camera has had a look.
+        self.first_look = 3.0          # s
         self.search_rest = 3.0         # s pause after a full fruitless turn
-        self.step_timeout = 4.0        # s before a step is given up
-        self.unstick_time = 3.0        # s of planner escape when boxed in
-        self.arrive_distance = 1.0     # m, marker to rover centre
-        self.leave_distance = 1.4      # m, marker moved away: track again
-        # Arriving by the remembered position alone (camera lost it) is only
-        # believed if the marker was last seen this close. Dead reckoning
-        # has no encoders: a rover stuck against a block "drives" on paper,
-        # and a floor run arrived 1 m from a marker that was 2 m off to the
-        # side. Further out, reaching the remembered spot unseen means look
-        # again (a search turn) instead.
-        self.memory_arrive_range = 1.8 # m
+        self.step_timeout = 4.0        # s before a search step is given up
+        self.settle_time = 0.3         # s still before each decision
+        # A turn that has not moved a degree in this long is not going to:
+        # a small correction can fail to break the wheels free, and the
+        # planner's 10 s turn timeout three times over is half a minute.
+        self.turn_stall_time = 1.5     # s
+        self.align_tolerance = 0.05    # rad (3 deg): facing the target
+        self.drive_tolerance = 0.09    # rad (5 deg) drift before correcting
+        self.stop_distance = 0.30      # m, bucket to obstacle: stop driving
+        self.go_margin = 0.10          # m more than that to start a drive
+        self.lane_clearance = 0.02     # m each side, drive-or-sidestep only
+        self.lane_limit = 3.0          # m, longest lane worth measuring
+        # The target lane must reach this far past the face of what blocked
+        # it before the rover turns back: a paver block is 8-15 cm deep.
+        self.pass_through = 0.25       # m
+        self.rejoin_reach = 1.0        # m of target lane always turns back
+        self.sidestep_min_angle = 0.17     # rad (10 deg)
+        self.sidestep_max_angle = 1.57     # rad (90 deg)
+        self.sidestep_max_leg = 1.5        # m
+        self.sidestep_angle_cost = 0.5     # m of leg one radian is worth
+        # Turning back into a lane that ends a few centimetres on just means
+        # stopping again: each metre the lane falls short of
+        # sidestep_wanted_lane costs this much leg. A lane ending at the
+        # board falls short of nothing.
+        self.sidestep_wanted_lane = 1.0    # m
+        self.sidestep_short_lane_cost = 0.5
+        self.min_leg = 0.05            # m driven before turning back counts
+        self.leg_clearance = 0.05      # m, bucket to obstacle on a sidestep
+        self.leg_overrun = 0.30        # m past the plan before re-planning
+        self.fallback_reach = 0.5      # m wanted when no sidestep fits
+        self.mount_min_width = 0.22    # m: a surface this wide is the board
+        self.board_corridor = 0.06     # m either side of the line of sight
+        self.board_link = 0.05         # m between points of one surface
+        self.arrive_gap = 0.15         # m, bucket to board, to stop at
+        # The camera loses the marker close up (it overfills the frame), so
+        # the board is still trusted this long after the last sighting.
+        self.arrive_memory = 5.0       # s
+        # A sighting whose line of sight misses the remembered board by more
+        # than this means the board was something else: forget it.
+        self.board_agreement = 0.10    # rad (6 deg)
+        self.backup_distance = 0.15    # m
+        self.max_backups = 3           # in a row, before waiting
+        self.stall_time = 3.0          # s driving with the scan unchanged
+        self.stall_tolerance = 0.03    # m
         for key, value in kwargs.items():
             if not hasattr(self, key):
                 raise AttributeError(f'unknown seek setting: {key}')
             setattr(self, key, value)
 
 
-class _GoalPlanner(LocalPlanner):
-    """The production planner, steering for a bearing it is given."""
+class Sighting:
+    """Which way the marker is from the camera, in the body frame.
 
-    def __init__(self, config=None):
-        super().__init__(config)
-        self.goal_bearing = 0.0
-        self.course_is_goal = True
+    ``bearing`` (rad, positive left) is the direction of the line of sight
+    and ``origin`` (x, y, m) where the camera sits on the body. There is no
+    distance: the camera is not trusted with one.
+    """
 
-    @property
-    def desired_bearing(self):
-        return normalise_angle(self.goal_bearing)
+    def __init__(self, bearing, origin=(0.0, 0.0)):
+        self.bearing = float(bearing)
+        self.origin = (float(origin[0]), float(origin[1]))
+
+    def __repr__(self):
+        return (f'Sighting({math.degrees(self.bearing):+.1f}deg from '
+                f'({self.origin[0]:.2f}, {self.origin[1]:.2f}))')
+
+
+def find_board(points, origin, bearing, corridor=0.06, link=0.05,
+               min_width=0.22, reach=0.6):
+    """Find the marker's board where the line of sight meets a surface.
+
+    The first point within ``corridor`` of the line from ``origin`` along
+    ``bearing`` is where the line of sight meets something. The surface is
+    every point joined to it by steps of at most ``link``, out to ``reach``.
+    It is the board if it is at least ``min_width`` across (its longest
+    extent, so it holds when the board is seen at an angle).
+
+    Returns ``(mask, index)`` -- the surface's points and the point where the
+    line of sight meets it -- or None for nothing, or something too narrow.
+    """
+    points = np.asarray(points, dtype=float).reshape(-1, 2)
+    if points.size == 0:
+        return None
+    cos_b, sin_b = math.cos(bearing), math.sin(bearing)
+    dx = points[:, 0] - origin[0]
+    dy = points[:, 1] - origin[1]
+    along = dx * cos_b + dy * sin_b
+    across = -dx * sin_b + dy * cos_b
+    on_line = np.flatnonzero((along > 0.0) & (np.abs(across) <= corridor))
+    if on_line.size == 0:
+        return None
+    seed = int(on_line[np.argmin(along[on_line])])
+    nearby = np.flatnonzero(np.hypot(points[:, 0] - points[seed, 0],
+                                     points[:, 1] - points[seed, 1]) <= reach)
+    local = points[nearby]
+    member = np.zeros(nearby.size, dtype=bool)
+    start = int(np.flatnonzero(nearby == seed)[0])
+    member[start] = True
+    frontier = [start]
+    while frontier:
+        here = local[frontier.pop()]
+        new = np.flatnonzero(~member & (np.hypot(local[:, 0] - here[0],
+                                                 local[:, 1] - here[1])
+                                        <= link))
+        member[new] = True
+        frontier.extend(new.tolist())
+    surface = local[member]
+    # Longest extent: the point furthest from any member, then the point
+    # furthest from that. Exact for a straight face, which a board is.
+    far = surface[np.argmax(np.hypot(surface[:, 0] - surface[0, 0],
+                                     surface[:, 1] - surface[0, 1]))]
+    width = float(np.max(np.hypot(surface[:, 0] - far[0],
+                                  surface[:, 1] - far[1])))
+    if width < min_width:
+        return None
+    mask = np.zeros(points.shape[0], dtype=bool)
+    mask[nearby[member]] = True
+    return mask, seed
+
+
+class _Leg:
+    """A planned sidestep: turn to ``heading``, drive ``length``, turn back."""
+
+    def __init__(self, heading, length, alpha, lane0, cost):
+        self.heading = heading         # gyro-frame heading of the leg (rad)
+        self.length = length           # m planned
+        self.alpha = alpha             # rad off the target, unsigned
+        self.lane0 = lane0             # m of target lane when planned
+        self.cost = cost
+        self.driven = 0.0              # m so far (commanded speed x time)
 
 
 class MarkerSeeker:
-    """Turn sightings and scans into a :class:`Decision` each cycle."""
+    """Turn sightings, gyro headings and scans into a Decision each cycle."""
 
     def __init__(self, planner_config=None, seek_config=None):
-        self.planner = _GoalPlanner(planner_config or PlannerConfig())
+        self.planner_config = planner_config or PlannerConfig()
+        pc = self.planner_config
+        self.footprint = Footprint(pc.length, pc.width, pc.margin,
+                                   front_extra=pc.front_extra)
         self.config = seek_config or SeekConfig()
-        self.state = SEARCH
-        self._clock = 0.0
-        self._target_xy = None         # marker position, world frame
-        self._target_bearing = 0.0
-        self._target_range = float('inf')
-        self._heading_source = None    # 'imu' or 'dr', which frame it is in
-        self._pos = [0.0, 0.0]         # rover position, dead-reckoned
-        self._last_seen = -math.inf
-        self._last_distance = None
-        self._search_side = 1.0
-        self._search_turned = 0.0
-        self._step_goal = None         # heading the current step ends at
-        self._step_elapsed = 0.0
-        self._dwell = 0.0
-        self._rest = 0.0
-        self._unstick = 0.0
-        self._last_heading = None
-        # Dead-reckoned heading from the commands actually executed, used
-        # when there is no gyro. One integrator for every state, so search
-        # steps and remembered bearings share a frame.
-        self._dr_heading = 0.0
-        self._ahead = float('inf')
-        self._step_source = None
+        #: Marker heading in the gyro frame (rad); None until first seen.
+        self.target = None
+        self.state = WAIT
         self.status = 'starting'
-
-    # ------------------------------------------------------------ helpers
-    def _heading(self, yaw):
-        """Best heading available: the gyro, else the planner's estimate."""
-        if yaw is not None:
-            return normalise_angle(yaw), 'imu'
-        return self._dr_heading, 'dr'
-
-    def _stop(self, state, action, reason, ahead=None):
-        if ahead is None:
-            ahead = self._ahead
-        return Decision(0.0, 0.0, state, action, reason, front_distance=ahead)
+        self._clock = 0.0
+        self._dt = 0.1
+        self._executed = True
+        self._yaw = None
+        self._rate = 0.0
+        self._yaws = deque()
+        # Dead-reckoned position (gyro frame, m) and the board's, if found.
+        self._pose = [0.0, 0.0]
+        self._last_linear = 0.0
+        self._marker_xy = None
+        self._last_seen = None
+        self._ray = None
+        self._ray_board = None
+        self._board = None
+        self._turn_goal = None
+        self._turn_reason = ''
+        self._turn_elapsed = 0.0
+        self._turn_start = 0.0
+        self._turn_after = None
+        self._settle_left = 0.0
+        self._settle_after = None
+        self._settle_clouds = []
+        self._leg = None
+        self._aligns = 0
+        self._backups = 0
+        self._backup_left = 0.0
+        self._blocked_ahead = False
+        self._search_goal = None
+        self._search_elapsed = 0.0
+        self._search_dwell = self.config.first_look
+        self._search_rest = 0.0
+        self._search_turned = 0.0
+        self._search_side = 1.0
+        self._motion = deque()
 
     # ------------------------------------------------------------- update
     def update(self, points, dt, yaw=None, sighting=None, sighting_age=None,
                executed=True):
-        """One cycle; see :meth:`_update`. Also dead-reckons the heading."""
-        heading, _ = self._heading(yaw)
-        decision = self._update(points, dt, yaw, sighting, sighting_age,
-                                executed)
-        if executed:
-            # No encoders: position from the commanded speed along the
-            # measured heading. Rough, and every sighting resets the error
-            # that matters (where the marker is relative to the rover).
-            self._pos[0] += decision.linear * dt * math.cos(heading)
-            self._pos[1] += decision.linear * dt * math.sin(heading)
-            self._dr_heading = normalise_angle(
-                self._dr_heading + decision.angular * dt)
-        return decision
-
-    def _update(self, points, dt, yaw=None, sighting=None, sighting_age=None,
-                executed=True):
         """One cycle.
 
-        ``sighting`` is the latest :class:`aruco_target.Sighting` (or any
-        object with ``bearing`` and ``distance``), and ``sighting_age`` how
-        old it is in seconds. ``yaw`` is the gyro heading or None.
+        ``yaw`` is the gyro heading (rad) or None. ``sighting`` is anything
+        with ``bearing`` and ``origin`` (see :class:`Sighting`), and
+        ``sighting_age`` how long ago its frame was taken (s). ``executed``
+        says whether the command reaches the wheels.
         """
-        cfg = self.config
         self._clock += dt
-        # Lane ahead, for status lines while the planner is not driving.
-        self._ahead = free_distance(points, self.planner.footprint,
-                                    limit=self.planner.config.max_consider_range)
-        heading, source = self._heading(yaw)
-        fresh = (sighting is not None and sighting_age is not None
-                 and sighting_age <= cfg.marker_timeout)
-        if fresh:
-            world = heading + sighting.bearing
-            self._target_xy = (
-                self._pos[0] + sighting.distance * math.cos(world),
-                self._pos[1] + sighting.distance * math.sin(world))
-            self._heading_source = source
-            self._last_seen = self._clock
-            self._last_distance = sighting.distance
-            self._search_side = 1.0 if sighting.bearing >= 0.0 else -1.0
-        elif self._heading_source not in (None, source):
-            # The heading source changed (gyro dropped out or came back):
-            # a remembered position in the other frame is meaningless.
-            self._target_xy = None
-
-        remembered = (self._target_xy is not None
-                      and (cfg.memory_time <= 0.0
-                           or self._clock - self._last_seen
-                           <= cfg.memory_time))
-        if remembered:
-            dx = self._target_xy[0] - self._pos[0]
-            dy = self._target_xy[1] - self._pos[1]
-            self._target_bearing = normalise_angle(math.atan2(dy, dx)
-                                                   - heading)
-            self._target_range = math.hypot(dx, dy)
-
-        if self.state == ARRIVED:
-            if fresh and sighting.distance > cfg.leave_distance:
-                self.state = TRACK
-            elif not remembered:
-                self._begin_search()
-            else:
-                self.status = (f'arrived, marker '
-                               f'{self._target_range:.2f}m away')
-                self.planner.plan(points, dt=dt, executed=False, yaw=yaw)
-                return self._stop(ARRIVED, 'STOP', self.status)
-
-        arrived = None
-        if fresh and sighting.distance <= cfg.arrive_distance:
-            arrived = f'arrived, marker at {sighting.distance:.2f}m'
-        elif fresh and self._marker_is_ahead_obstacle(sighting):
-            arrived = (f'arrived, the marker is what is in front '
-                       f'({sighting.distance:.2f}m)')
-        elif (remembered and not fresh
-              and self._target_range <= cfg.arrive_distance):
-            if (self._last_distance is not None
-                    and self._last_distance <= cfg.memory_arrive_range):
-                arrived = (f'arrived at the remembered marker position '
-                           f'({self._target_range:.2f}m)')
-            else:
-                # Last seen far away and not in view here: the position is
-                # a dead-reckoning guess. Look for it.
-                self._begin_search()
-                self.status = ('reached the remembered spot without seeing '
-                               'the marker: searching')
-                return self._search(points, dt, yaw, heading, executed,
-                                     source)
-        if arrived:
-            self.state = ARRIVED
-            self.planner.reset(keep_heading=True)
-            self.status = arrived
-            self.planner.plan(points, dt=dt, executed=False, yaw=yaw)
-            return self._stop(ARRIVED, 'STOP', self.status)
-
-        if remembered:
-            if self.state != TRACK:
-                self.state = TRACK
-                self.planner.reset(keep_heading=True)
-            return self._track(points, dt, yaw, heading, fresh, executed)
-
-        if self.state != SEARCH:
-            self._begin_search()
-        return self._search(points, dt, yaw, heading, executed, source)
-
-    def _marker_is_ahead_obstacle(self, sighting):
-        """Is the thing blocking the lane the marker's own stand?
-
-        Then the planner would halt and try to go round it. If the marker is
-        near dead ahead and its range matches the obstacle's, it is the
-        goal, not an obstacle.
-        """
-        planner = self.planner
-        if abs(sighting.bearing) > 0.35:
-            return False
-        if self._ahead > planner.config.stop_distance + 0.10:
-            return False
-        obstacle_range = self._ahead + planner.footprint.front
-        return abs(obstacle_range - sighting.distance) <= 0.30
-
-    # -------------------------------------------------------------- track
-    def _track(self, points, dt, yaw, heading, fresh, executed):
-        bearing = self._target_bearing
-        self.planner.goal_bearing = bearing
-        decision = self.planner.plan(points, dt=dt, executed=executed,
-                                     yaw=yaw)
-        age = self._clock - self._last_seen
-        seen = ('in view' if fresh else
-                f'remembered ({age:.1f}s since seen)')
-        dist = f' {self._target_range:.2f}m'
-        self.status = (f'tracking marker {math.degrees(bearing):+.0f}deg'
-                       f'{dist}, {seen}')
-        decision.reason = f'{self.status} | {decision.reason}'
+        self._dt = dt
+        self._executed = executed
+        points = np.asarray(points, dtype=float).reshape(-1, 2)
+        if not executed:
+            self._motion.clear()
+        if yaw is None:
+            # Every heading here is a gyro angle: without one, hold still.
+            self._yaw = None
+            self._yaws.clear()
+            if self.state != ARRIVED:
+                self.state = WAIT
+                self._leg = None
+                self.status = 'no gyro heading: holding still'
+            self._last_linear = 0.0
+            return self._stop(self.state, self.status)
+        yaw = normalise_angle(float(yaw))
+        if self._yaw is not None and self._last_linear:
+            # No encoders: the last command, along the measured heading.
+            mid = self._yaw + 0.5 * normalise_angle(yaw - self._yaw)
+            self._pose[0] += self._last_linear * dt * math.cos(mid)
+            self._pose[1] += self._last_linear * dt * math.sin(mid)
+        self._note_yaw(yaw)
+        self._take_sighting(points, sighting, sighting_age)
+        if self._marker_xy is not None:
+            self.target = math.atan2(self._marker_xy[1] - self._pose[1],
+                                     self._marker_xy[0] - self._pose[0])
+        self._board = self._find_board(points)
+        if self.state == WAIT:
+            self._start_settle(SEARCH, 'gyro heading received')
+        decision = self._run(points)
+        self._last_linear = decision.linear if executed else 0.0
         return decision
 
-    # ------------------------------------------------------------- search
-    def _begin_search(self):
-        self.state = SEARCH
-        self.planner.reset(keep_heading=True)
-        self._target_xy = None
-        self._search_turned = 0.0
-        self._step_goal = None
-        self._dwell = self.config.search_dwell
-        self._rest = 0.0
-        self._unstick = 0.0
-        self._last_heading = None
+    def resume(self):
+        """Start afresh from a stop (navigation re-enabled), keeping target."""
+        self._leg = None
+        self._backups = 0
+        self._aligns = 0
+        self.state = WAIT
 
-    def _search(self, points, dt, yaw, heading, executed, source=None):
+    def _run(self, points):
+        handler = {SEARCH: self._search, TURN: self._turn,
+                   SETTLE: self._settle, DRIVE: self._drive,
+                   SIDESTEP: self._sidestep, BACKUP: self._backup,
+                   ARRIVED: self._arrived}[self.state]
+        return handler(points)
+
+    # ------------------------------------------------------------ heading
+    def _note_yaw(self, yaw):
+        if self._yaws:
+            self._rate = normalise_angle(yaw - self._yaws[-1][1]) / max(
+                1e-3, self._clock - self._yaws[-1][0])
+            if self.target is None and self.state == SEARCH:
+                self._search_turned += abs(normalise_angle(
+                    yaw - self._yaws[-1][1]))
+        self._yaw = yaw
+        self._yaws.append((self._clock, yaw))
+        while self._yaws and self._clock - self._yaws[0][0] > 2.0:
+            self._yaws.popleft()
+
+    def _yaw_at(self, when):
+        """Gyro heading at ``when`` on this clock, interpolated; or None."""
+        samples = self._yaws
+        if not samples or when < samples[0][0] - 0.15:
+            return None
+        if when <= samples[0][0]:
+            return samples[0][1]
+        for (t0, y0), (t1, y1) in zip(samples, list(samples)[1:]):
+            if t0 <= when <= t1:
+                share = (when - t0) / max(1e-6, t1 - t0)
+                return normalise_angle(y0 + share * normalise_angle(y1 - y0))
+        return samples[-1][1]
+
+    def _rate_near(self, when, half=0.15):
+        """Turn rate (rad/s, unsigned) around ``when``."""
+        before = self._yaw_at(when - half)
+        after = self._yaw_at(min(self._clock, when + half))
+        if before is None or after is None:
+            return float('inf')
+        span = min(self._clock, when + half) - (when - half)
+        return abs(normalise_angle(after - before)) / max(1e-3, span)
+
+    # ------------------------------------------------------------- marker
+    def _take_sighting(self, points, sighting, age):
+        """Fold a fresh, steady sighting into ``target``."""
         cfg = self.config
-        planner = self.planner
-        ahead = self._ahead
+        self._ray = None
+        self._ray_board = None
+        if (sighting is None or age is None or age > cfg.marker_timeout
+                or self._yaw is None):
+            return
+        when = self._clock - max(0.0, float(age))
+        then = self._yaw_at(when)
+        if then is None or self._rate_near(when) > cfg.sight_max_rate:
+            return
+        # The line of sight as it was, in today's body frame: the rover may
+        # have turned a little since the frame was taken.
+        turned = normalise_angle(then - self._yaw)
+        cos_t, sin_t = math.cos(turned), math.sin(turned)
+        ox, oy = getattr(sighting, 'origin', (0.0, 0.0))
+        origin = (cos_t * ox - sin_t * oy, sin_t * ox + cos_t * oy)
+        bearing = normalise_angle(sighting.bearing + turned)
+        # The camera sits ahead of the turning centre, so its bearing is not
+        # quite the rover's. Where its line of sight meets the board the
+        # LiDAR fixes that exactly; without the board, the camera's own
+        # bearing is used -- right far away, a few degrees off close up, and
+        # re-measured as the rover closes in.
+        centre = bearing
+        board = find_board(points, origin, bearing, cfg.board_corridor,
+                           cfg.board_link, cfg.mount_min_width)
+        cos_y, sin_y = math.cos(self._yaw), math.sin(self._yaw)
+        if board is not None:
+            # On the line of sight at the board's depth -- not the hit point
+            # itself, which can sit anywhere across the corridor.
+            hit = points[board[1]]
+            depth = ((hit[0] - origin[0]) * math.cos(bearing)
+                     + (hit[1] - origin[1]) * math.sin(bearing))
+            mx = origin[0] + depth * math.cos(bearing)
+            my = origin[1] + depth * math.sin(bearing)
+            centre = math.atan2(my, mx)
+            self._marker_xy = (self._pose[0] + cos_y * mx - sin_y * my,
+                               self._pose[1] + sin_y * mx + cos_y * my)
+        elif self._marker_xy is not None:
+            # No board on this line of sight. Keep the remembered one only
+            # if the camera still looks at it.
+            dx = self._marker_xy[0] - self._pose[0]
+            dy = self._marker_xy[1] - self._pose[1]
+            bx = cos_y * dx + sin_y * dy - origin[0]
+            by = -sin_y * dx + cos_y * dy - origin[1]
+            if abs(normalise_angle(math.atan2(by, bx) - bearing)) \
+                    > cfg.board_agreement:
+                self._marker_xy = None
+        self.target = normalise_angle(self._yaw + centre)
+        self._last_seen = self._clock
+        self._ray = (origin, bearing)
+        self._ray_board = board
 
-        # Account for rotation actually made (gyro, or the planner's dead
-        # reckoning of the commands it was given).
-        if self._step_source not in (None, source):
-            # Gyro arrived or dropped out mid-step: the step's end heading
-            # was set in the other frame. Start the step again.
-            self._step_goal = None
-            self._last_heading = None
-        self._step_source = source
-        if self._last_heading is not None and executed:
-            self._search_turned += abs(normalise_angle(
-                heading - self._last_heading))
-        self._last_heading = heading
+    def _find_board(self, points, this_scan=True):
+        """The board's points (mask over ``points``), or None.
 
-        if self._unstick > 0.0:
-            # Boxed in too tightly to turn: let the planner make room, aimed
-            # a quarter turn round, then try again.
-            self._unstick -= dt
-            planner.goal_bearing = self._search_side * math.pi / 2.0
-            decision = planner.plan(points, dt=dt, executed=executed, yaw=yaw)
-            self.status = 'search: no room to turn, making room'
-            decision.reason = f'{self.status} | {decision.reason}'
-            if self._unstick <= 0.0:
-                planner.reset(keep_heading=True)
-                self._step_goal = None
-            return decision
+        Along this cycle's line of sight when the marker is in view, else
+        along the target heading from the turning centre. ``this_scan``
+        says ``points`` is the scan the sighting was matched against, whose
+        board is already known.
+        """
+        cfg = self.config
+        if (self._last_seen is None
+                or self._clock - self._last_seen > cfg.arrive_memory):
+            return None
+        if self._ray is not None and this_scan:
+            board = self._ray_board
+        else:
+            origin, bearing = (self._ray if self._ray is not None else
+                               ((0.0, 0.0), self._target_bearing()))
+            board = find_board(points, origin, bearing, cfg.board_corridor,
+                               cfg.board_link, cfg.mount_min_width)
+        return None if board is None else board[0]
 
-        # Keep the planner's clocks and stall history honest while it is
-        # not the one driving.
-        planner.plan(points, dt=dt, executed=False, yaw=yaw)
+    def _is_board(self, index):
+        return (index is not None and self._board is not None
+                and bool(self._board[index]))
 
-        if self._rest > 0.0:
-            self._rest -= dt
-            self.status = (f'search: full turn, no marker; looking again in '
-                           f'{max(0.0, self._rest):.1f}s')
-            return self._stop(SEARCH, 'STOP', self.status, ahead)
+    @property
+    def marker_in_view(self):
+        """True when this cycle's sighting was used."""
+        return self._ray is not None
 
-        if self._search_turned >= 2.0 * math.pi:
-            self._search_turned = 0.0
-            self._rest = cfg.search_rest
-            self.status = 'search: full turn, no marker'
-            return self._stop(SEARCH, 'STOP', self.status, ahead)
+    # ------------------------------------------------------------ helpers
+    def _stop(self, state, reason, action='STOP', ahead=float('inf')):
+        self.status = reason
+        return Decision(0.0, 0.0, state, action, reason, front_distance=ahead)
 
-        if self._step_goal is None:
-            if self._dwell > 0.0:
-                self._dwell -= dt
-                self.status = (f'search: looking '
-                               f'({math.degrees(self._search_turned):.0f}deg '
-                               f'turned)')
-                return self._stop(SEARCH, 'LOOK', self.status, ahead)
-            step = self._search_side * cfg.search_step
-            clear = planner._pivot_clearance(points, step)
-            if clear < cfg.search_step - 1e-3:
-                other = -step
-                if planner._pivot_clearance(points, other) >= cfg.search_step - 1e-3:
-                    self._search_side = -self._search_side
-                    step = other
-                else:
-                    self._unstick = cfg.unstick_time
-                    self.status = 'search: corners would hit both ways'
-                    return self._stop(SEARCH, 'STOP', self.status, ahead)
-            self._step_goal = normalise_angle(heading + step)
-            self._step_elapsed = 0.0
+    def _target_bearing(self):
+        return normalise_angle(self.target - self._yaw)
 
-        self._step_elapsed += dt
-        remaining = normalise_angle(self._step_goal - heading)
-        done = (abs(remaining) <= planner.config.turn_tolerance
-                or remaining * self._search_side < 0.0
-                or self._step_elapsed >= cfg.step_timeout)
-        if not done:
-            # Re-check the rest of the sweep: people walk about.
-            if planner._pivot_clearance(points, remaining) < abs(remaining) - 1e-3:
-                done = True
-        if done:
-            self._step_goal = None
-            self._dwell = cfg.search_dwell
-            self.status = 'search: step done, looking'
-            return self._stop(SEARCH, 'LOOK', self.status, ahead)
-        rate = max(planner.config.turn_min_speed,
-                   min(cfg.search_speed, planner.config.turn_gain
-                       * abs(remaining)))
-        angular = math.copysign(rate, remaining)
-        self.status = (f'search: turning '
-                       f'{"left" if angular > 0 else "right"}, '
-                       f'{math.degrees(self._search_turned):.0f}deg so far')
-        return Decision(0.0, angular, SEARCH,
-                        'SEARCH_LEFT' if angular > 0 else 'SEARCH_RIGHT',
+    def _lane(self, points, heading=0.0, beside=True):
+        """Straight-drive lane along ``heading``: room, and what ends it.
+
+        The exact body plus ``lane_clearance`` each side, because a straight
+        drive holds its line only to about that. Choosing where to go counts
+        the extra width along the whole body (``beside``), so it never picks
+        a spot that grazes; a drive already under way counts it only ahead
+        of the bucket, so a corner it is passing 1-2 cm off the flank does
+        not read as "0.00 m ahead" (sim, 2026-10-25).
+        """
+        return lane_obstruction(points, self.footprint, heading=heading,
+                                limit=self.config.lane_limit,
+                                clearance=self.config.lane_clearance,
+                                beside=beside)
+
+    def _can_turn(self, points, bearing):
+        return (pivot_clearance(points, self.footprint, bearing)
+                >= abs(normalise_angle(bearing))
+                - self.planner_config.turn_tolerance)
+
+    def _turn_command(self, error):
+        """Rate that closes ``error`` without overshooting (planner's)."""
+        pc = self.planner_config
+        ceiling = pc.pivot_speed
+        if pc.turn_profile:
+            ceiling = min(ceiling, math.sqrt(2.0 * pc.turn_decel * abs(error)))
+        magnitude = max(pc.turn_min_speed, min(ceiling,
+                                               pc.turn_gain * abs(error)))
+        return math.copysign(magnitude, error)
+
+    def _turn_arrived(self, error):
+        """Done, counting the rotation still in flight (planner's rule)."""
+        pc = self.planner_config
+        if abs(error) <= pc.turn_tolerance:
+            return True
+        if not pc.turn_profile or self._rate * error <= 0.0:
+            return False
+        return (abs(error) - abs(self._rate) * pc.turn_lead_time
+                <= pc.turn_tolerance)
+
+    def _signature(self, points):
+        """Nearest return in each of eight sectors, for the stall test."""
+        if points.shape[0] == 0:
+            return np.full(8, np.inf)
+        angles = np.arctan2(points[:, 1], points[:, 0])
+        ranges = np.hypot(points[:, 0], points[:, 1])
+        sector = ((angles + math.pi) / (math.pi / 4.0)).astype(int) % 8
+        out = np.full(8, np.inf)
+        np.minimum.at(out, sector, ranges)
+        return out
+
+    def _stalled(self, points):
+        """Driving with the scan unchanged for ``stall_time``: stuck."""
+        cfg = self.config
+        if not self._executed:
+            self._motion.clear()
+            return False
+        signature = self._signature(points)
+        self._motion.append((self._clock, signature))
+        while (len(self._motion) > 1
+               and self._clock - self._motion[1][0] >= cfg.stall_time):
+            self._motion.popleft()
+        then, old = self._motion[0]
+        if self._clock - then < cfg.stall_time:
+            return False
+        usable = np.isfinite(old) & np.isfinite(signature) & (old < 4.0)
+        if usable.sum() < 2:
+            return False
+        return float(np.max(np.abs(signature[usable] - old[usable]))) \
+            < cfg.stall_tolerance
+
+    # --------------------------------------------------------- transitions
+    def _start_settle(self, after, reason):
+        self.state = SETTLE
+        self._settle_left = self.config.settle_time
+        self._settle_after = after
+        self._settle_clouds = []
+        self._motion.clear()
+        return self._stop(SETTLE, reason)
+
+    def _start_turn(self, heading, reason, after, points):
+        self.state = TURN
+        self._turn_goal = normalise_angle(heading)
+        self._turn_reason = reason
+        self._turn_after = after
+        self._turn_elapsed = 0.0
+        self._turn_start = self._yaw
+        self._motion.clear()
+        return self._turn(points)
+
+    # ------------------------------------------------------------- states
+    def _settle(self, points):
+        self._settle_clouds.append((self._yaw, points))
+        self._settle_left -= self._dt
+        if self._settle_left > 1e-9:
+            return self._stop(SETTLE, self.status)
+        # Decide on every scan taken while still, not just the last: a
+        # corner on the edge of the lane is in one scan and not the next
+        # (sim: 1 cm of noise flipped drive-or-sidestep on a block 1.5 cm
+        # off the body's path).
+        points = self._merged(self._settle_clouds)
+        self._board = self._find_board(points, this_scan=False)
+        after = self._settle_after
+        if after == SEARCH and self.target is None:
+            self.state = SEARCH
+            return self._search(points)
+        if after == SIDESTEP and self._leg is not None:
+            self.state = SIDESTEP
+            return self._sidestep(points)
+        return self._decide(points)
+
+    def _merged(self, clouds):
+        """Every point seen while standing still, in today's body frame."""
+        out = []
+        for yaw, cloud in clouds:
+            turn = normalise_angle(yaw - self._yaw)
+            cos_t, sin_t = math.cos(turn), math.sin(turn)
+            x, y = cloud[:, 0], cloud[:, 1]
+            out.append(np.column_stack((cos_t * x - sin_t * y,
+                                        sin_t * x + cos_t * y)))
+        return np.vstack(out) if out else np.empty((0, 2))
+
+    def _turn(self, points):
+        pc = self.planner_config
+        self._turn_elapsed += self._dt
+        error = normalise_angle(self._turn_goal - self._yaw)
+        reason = self._turn_reason
+        if self._turn_arrived(error):
+            return self._start_settle(self._turn_after, f'{reason}: done')
+        if self._turn_elapsed > pc.turn_timeout:
+            return self._start_settle(
+                None, f'{reason}: gave up {math.degrees(error):+.0f}deg short')
+        if (self._executed
+                and self._turn_elapsed >= self.config.turn_stall_time
+                and abs(normalise_angle(self._yaw - self._turn_start))
+                < math.radians(1.0)):
+            return self._start_settle(
+                None, f'{reason}: not turning, {math.degrees(error):+.0f}deg '
+                      f'to go')
+        if not self._can_turn(points, error):
+            return self._start_settle(
+                None, f'{reason}: a corner would hit with '
+                      f'{math.degrees(error):+.0f}deg to go')
+        angular = self._turn_command(error)
+        self.status = f'{reason}: {math.degrees(error):+.0f}deg to go'
+        return Decision(0.0, angular, TURN,
+                        'TURN_LEFT' if angular > 0.0 else 'TURN_RIGHT',
+                        self.status, turn_remaining=error)
+
+    def _decide(self, points):
+        """From a still scan: face the target, drive, sidestep or arrive."""
+        cfg = self.config
+        if self.target is None:
+            self.state = SEARCH
+            return self._search(points)
+        bearing = self._target_bearing()
+        if abs(bearing) <= cfg.align_tolerance:
+            self._aligns = 0
+        elif self._aligns < 3 and self._can_turn(points, bearing):
+            # A few tries: a turn can stop a few degrees short. After that
+            # the residual is accepted rather than hunted.
+            self._aligns += 1
+            return self._start_turn(
+                self.target, f'facing the marker heading '
+                             f'({math.degrees(bearing):+.0f}deg)',
+                None, points)
+        facing = abs(bearing) <= cfg.drive_tolerance
+        # Not turning, so it drives the way it points: judge that lane, not
+        # the one along the target a degree or two off it.
+        ahead, hit = self._lane(points)
+        if facing and self._is_board(hit):
+            if ahead <= cfg.arrive_gap:
+                return self._arrive(ahead)
+            return self._start_drive(points, 'the marker board is ahead')
+        if (facing and not self._blocked_ahead
+                and ahead >= cfg.stop_distance + cfg.go_margin):
+            return self._start_drive(points, f'{ahead:.2f}m clear ahead')
+        lane, _ = self._lane(points, bearing)
+        if self._blocked_ahead:
+            lane = 0.0
+        self._blocked_ahead = False
+        leg = self._plan_sidestep(points, bearing, lane)
+        if leg is not None:
+            self._leg = leg
+            side = 'left' if normalise_angle(leg.heading - self.target) > 0 \
+                else 'right'
+            return self._start_turn(
+                leg.heading, f'sidestep {math.degrees(leg.alpha):.0f}deg '
+                             f'{side} for {leg.length:.2f}m',
+                SIDESTEP, points)
+        return self._no_way_forward(points, bearing, lane)
+
+    def _start_drive(self, points, reason):
+        self.state = DRIVE
+        self._aligns = 0
+        self._motion.clear()
+        self.status = reason
+        return self._drive(points)
+
+    def _drive(self, points):
+        cfg = self.config
+        pc = self.planner_config
+        bearing = self._target_bearing()
+        if abs(bearing) > cfg.drive_tolerance:
+            return self._start_settle(
+                None, f'marker heading {math.degrees(bearing):+.0f}deg off: '
+                      f'stopping to turn')
+        # The same lane the decision to drive was made on: the exact body
+        # here let it roll past a corner the decision had seen 2 mm off.
+        lane, hit = self._lane(points, beside=False)
+        board = self._is_board(hit)
+        if board and lane <= cfg.arrive_gap:
+            return self._arrive(lane)
+        if not board and lane < cfg.stop_distance:
+            return self._start_settle(
+                None, f'obstacle {lane:.2f}m ahead: stopping to plan')
+        if self._stalled(points):
+            self._blocked_ahead = True
+            return self._start_settle(None, 'not moving: treating the way '
+                                            'ahead as blocked')
+        self._backups = 0
+        what = 'marker board' if board else 'clear'
+        self.status = (f'driving at the marker heading, {what} {lane:.2f}m '
+                       f'ahead' + ('' if self.marker_in_view else
+                                   ' (marker out of view)'))
+        return Decision(pc.forward_speed, 0.0, DRIVE, 'FORWARD', self.status,
+                        front_distance=lane)
+
+    def _sidestep(self, points):
+        cfg = self.config
+        pc = self.planner_config
+        leg = self._leg
+        off = normalise_angle(leg.heading - self._yaw)
+        if abs(off) > cfg.drive_tolerance:
+            return self._start_turn(leg.heading, 'back onto the sidestep '
+                                                 'heading', SIDESTEP, points)
+        bearing = self._target_bearing()
+        lane, hit = self._lane(points, bearing)
+        remaining = leg.lane0 - leg.driven * math.cos(leg.alpha)
+        if (leg.driven >= cfg.min_leg
+                and self._rejoins(lane, hit, remaining)
+                and self._can_turn(points, bearing)):
+            self._leg = None
+            return self._start_turn(
+                self.target, f'past it after {leg.driven:.2f}m: back to the '
+                             f'marker heading', None, points)
+        ahead, _ = self._lane(points, beside=False)
+        if ahead < cfg.leg_clearance:
+            self._leg = None
+            return self._start_settle(None, f'sidestep blocked {ahead:.2f}m '
+                                            f'ahead: planning again')
+        if leg.driven > leg.length + cfg.leg_overrun:
+            self._leg = None
+            return self._start_settle(None, 'sidestep ran long without '
+                                            'getting past: planning again')
+        if self._stalled(points):
+            self._leg = None
+            self._blocked_ahead = True
+            return self._start_settle(None, 'not moving on the sidestep: '
+                                            'planning again')
+        if self._executed:
+            leg.driven += pc.forward_speed * self._dt
+        if leg.driven > 0.10:
+            self._backups = 0
+        needs = max(cfg.stop_distance + cfg.go_margin,
+                    remaining + cfg.pass_through)
+        self.status = (f'sidestep {leg.driven:.2f}/{leg.length:.2f}m, marker '
+                       f'lane {lane:.2f}m (needs {needs:.2f})')
+        return Decision(pc.forward_speed, 0.0, SIDESTEP, 'FORWARD',
                         self.status, front_distance=ahead)
+
+    def _backup(self, points):
+        cfg = self.config
+        pc = self.planner_config
+        rear = free_distance(points, self.footprint, reverse=True,
+                             limit=cfg.lane_limit)
+        if self._backup_left <= 0.0 or rear < 0.05:
+            return self._start_settle(None, 'backed off: planning again')
+        if self._executed:
+            self._backup_left -= pc.reverse_speed * self._dt
+        self.status = (f'no way forward: backing off, '
+                       f'{max(0.0, self._backup_left):.2f}m to go')
+        return Decision(-pc.reverse_speed, 0.0, BACKUP, 'REVERSE',
+                        self.status, front_distance=rear)
+
+    def _arrive(self, lane):
+        self.state = ARRIVED
+        self._leg = None
+        return self._stop(ARRIVED, f'arrived: marker board {lane:.2f}m from '
+                                   f'the bucket', ahead=lane)
+
+    def _arrived(self, points):
+        return self._stop(ARRIVED, self.status)
+
+    def _search(self, points):
+        """Step round on the spot, looking after each step. First time only."""
+        cfg = self.config
+        if self.target is not None:
+            return self._start_settle(None, 'marker found: the search is '
+                                            'over')
+        if self._search_rest > 0.0:
+            self._search_rest -= self._dt
+            return self._stop(SEARCH, f'search: full turn, no marker; again '
+                                      f'in {max(0.0, self._search_rest):.1f}s')
+        if self._search_goal is None:
+            if self._search_dwell > 0.0:
+                self._search_dwell -= self._dt
+                turned = math.degrees(self._search_turned)
+                return self._stop(SEARCH, f'search: looking ({turned:.0f}deg '
+                                          f'turned)', action='LOOK')
+            if self._search_turned >= 2.0 * math.pi:
+                self._search_turned = 0.0
+                self._search_rest = cfg.search_rest
+                return self._stop(SEARCH, 'search: full turn, no marker')
+            step = self._search_side * cfg.search_step
+            if not self._can_turn(points, step):
+                if self._can_turn(points, -step):
+                    self._search_side = -self._search_side
+                    step = -step
+                else:
+                    return self._stop(SEARCH, 'search: a corner would hit '
+                                              'turning either way')
+            self._search_goal = normalise_angle(self._yaw + step)
+            self._search_elapsed = 0.0
+        self._search_elapsed += self._dt
+        error = normalise_angle(self._search_goal - self._yaw)
+        if (self._turn_arrived(error)
+                or self._search_elapsed > cfg.step_timeout
+                or not self._can_turn(points, error)):
+            self._search_goal = None
+            self._search_dwell = cfg.search_dwell
+            return self._stop(SEARCH, 'search: step done, looking',
+                              action='LOOK')
+        angular = self._turn_command(error)
+        self.status = (f'search: turning {"left" if angular > 0 else "right"}'
+                       f', {math.degrees(self._search_turned):.0f}deg so far')
+        return Decision(0.0, angular, SEARCH,
+                        'SEARCH_LEFT' if angular > 0.0 else 'SEARCH_RIGHT',
+                        self.status)
+
+    # ------------------------------------------------------------ planning
+    def _rejoins(self, lane, hit, remaining):
+        """Is a target lane of ``lane`` past an obstacle ``remaining`` ahead?
+
+        Past it when the lane reaches ``pass_through`` beyond the obstacle's
+        face, or is long anyway, or ends at the marker's board.
+        """
+        cfg = self.config
+        if self._is_board(hit) or lane >= cfg.rejoin_reach:
+            return True
+        return lane >= max(cfg.stop_distance + cfg.go_margin,
+                           remaining + cfg.pass_through)
+
+    def _plan_sidestep(self, points, bearing, lane0):
+        """Cheapest "turn alpha, drive L, turn back" past what blocks.
+
+        ``bearing`` is the target's body bearing and ``lane0`` the target
+        lane from here. Every candidate is checked with the exact body: the
+        turn out, the leg, the turn back, and the target lane at the end.
+        Cost is the leg, plus ``sidestep_angle_cost`` per radian, plus
+        ``sidestep_short_lane_cost`` per metre the lane after turning back
+        falls short of ``sidestep_wanted_lane``.
+        """
+        cfg = self.config
+        tolerance = self.planner_config.turn_tolerance
+        best = None
+        marker = self._marker_body()
+        angles = np.arange(cfg.sidestep_min_angle,
+                           cfg.sidestep_max_angle + 1e-6, _ANGLE_STEP)
+        for alpha in angles:
+            if best is not None and (_LEG_STEP + cfg.sidestep_angle_cost
+                                     * alpha) >= best.cost:
+                break
+            for side in (1.0, -1.0):
+                heading = normalise_angle(bearing + side * alpha)
+                if not self._can_turn(points, heading):
+                    continue
+                reach, _ = self._lane(points, heading)
+                longest = min(cfg.sidestep_max_leg, reach - cfg.leg_clearance)
+                cos_h, sin_h = math.cos(heading), math.sin(heading)
+                back = normalise_angle(bearing - heading)
+                for length in np.arange(_LEG_STEP, longest + 1e-6, _LEG_STEP):
+                    floor = length + cfg.sidestep_angle_cost * alpha
+                    if best is not None and floor >= best.cost:
+                        break
+                    if marker is not None:
+                        # The board's bearing from the end of the leg.
+                        back = normalise_angle(math.atan2(
+                            marker[1] - length * sin_h,
+                            marker[0] - length * cos_h) - heading)
+                    # The scan as seen from the end of the leg, facing along
+                    # the leg.
+                    shifted = points - (length * cos_h, length * sin_h)
+                    local = np.column_stack(
+                        (shifted[:, 0] * cos_h + shifted[:, 1] * sin_h,
+                         -shifted[:, 0] * sin_h + shifted[:, 1] * cos_h))
+                    lane, hit = self._lane(local, back)
+                    remaining = lane0 - length * math.cos(alpha)
+                    if not self._rejoins(lane, hit, remaining):
+                        continue
+                    short = (0.0 if self._is_board(hit) else
+                             max(0.0, cfg.sidestep_wanted_lane - lane))
+                    cost = floor + cfg.sidestep_short_lane_cost * short
+                    if best is not None and cost >= best.cost:
+                        continue
+                    if (pivot_clearance(local, self.footprint, back)
+                            < abs(back) - tolerance):
+                        continue
+                    best = _Leg(normalise_angle(self._yaw + heading), length,
+                                alpha, lane0, cost)
+        return best
+
+    def _marker_body(self):
+        """The remembered board in today's body frame, or None."""
+        if self._marker_xy is None:
+            return None
+        dx = self._marker_xy[0] - self._pose[0]
+        dy = self._marker_xy[1] - self._pose[1]
+        cos_y, sin_y = math.cos(self._yaw), math.sin(self._yaw)
+        return (cos_y * dx + sin_y * dy, -sin_y * dx + cos_y * dy)
+
+    def _no_way_forward(self, points, bearing, lane0):
+        """No sidestep fits: head for the most open way, else back off."""
+        cfg = self.config
+        open_bearing, reach = nearest_open_heading(
+            points, self.footprint, preferred=bearing,
+            needed=cfg.fallback_reach, limit=cfg.sidestep_max_leg)
+        if (reach >= cfg.leg_clearance + 0.10
+                and self._can_turn(points, open_bearing)):
+            alpha = abs(normalise_angle(open_bearing - bearing))
+            self._leg = _Leg(normalise_angle(self._yaw + open_bearing),
+                             reach - cfg.leg_clearance, alpha, lane0,
+                             float('inf'))
+            way = math.degrees(open_bearing)
+            return self._start_turn(
+                self._leg.heading, f'no sidestep fits: heading for the most '
+                                   f'open way ({way:+.0f}deg, {reach:.2f}m)',
+                SIDESTEP, points)
+        rear = free_distance(points, self.footprint, reverse=True,
+                             limit=cfg.lane_limit)
+        if (self._backups < cfg.max_backups
+                and rear >= cfg.backup_distance + 0.05):
+            self._backups += 1
+            self._backup_left = cfg.backup_distance
+            self.state = BACKUP
+            return self._backup(points)
+        return self._start_settle(None, 'boxed in: waiting for room')

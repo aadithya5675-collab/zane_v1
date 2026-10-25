@@ -44,8 +44,7 @@ def main():
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
     if not cap.isOpened():
         sys.exit(f'cannot open {args.device}')
-    locator = MarkerLocator(marker_id=args.id, marker_size=args.size,
-                            camera_x=0.0)
+    locator = MarkerLocator(marker_id=args.id, camera_x=0.0)
     edges, offsets = [], []
     width = None
     end = time.time() + args.seconds

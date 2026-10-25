@@ -33,9 +33,11 @@ from geometry_msgs.msg import PoseStamped, Twist
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 from rover_obstacle_avoidance.local_planner import (LocalPlanner,
                                                     PlannerConfig)
-from rover_obstacle_avoidance.marker_seek import MarkerSeeker, SeekConfig
+from rover_obstacle_avoidance.marker_seek import (MarkerSeeker, SeekConfig,
+                                                  Sighting)
 from rover_obstacle_avoidance.scan_geometry import ScanFilter, prepare_scan
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Float32, String
@@ -105,9 +107,10 @@ class LidarNavigatorNode(Node):
         # away from the marker). After the timeout it runs dead-reckoned, as
         # it always could. 0 disables the hold.
         self.declare_parameter('wait_for_imu', 15.0)
-        # Drive to the ArUco marker reported on /target/pose (marker_node)
-        # instead of along the starting line. Searches on the spot until it
-        # sees one; never wanders forward blind. See marker_seek.py.
+        # Drive to the ArUco marker seen on /target/ray (marker_node)
+        # instead of along the starting line: gyro headings, camera bearing,
+        # LiDAR for room. Searches on the spot until it first sees it; never
+        # wanders forward blind. See marker_seek.py.
         self.declare_parameter('seek_marker', False)
         for name, default in sorted(vars(SeekConfig()).items()):
             self.declare_parameter('seek_' + name, default)
@@ -119,11 +122,15 @@ class LidarNavigatorNode(Node):
                 name: self.get_parameter('seek_' + name).value
                 for name in vars(SeekConfig())})
             self.seeker = MarkerSeeker(self._planner_config(), seek)
-            self.planner = self.seeker.planner
+            self.planner = None
+            self.footprint = self.seeker.footprint
         else:
             self.planner = LocalPlanner(self._planner_config())
+            self.footprint = self.planner.footprint
+        self.max_range = float(
+            self.get_parameter('max_consider_range').value)
         self.last_sighting = None
-        self.last_sighting_time = None
+        self.last_sighting_stamp = None
         self.shadow_mode = bool(self.get_parameter('shadow_mode').value)
         self.yaw_offset = math.radians(
             float(self.get_parameter('laser_yaw_offset_deg').value))
@@ -154,6 +161,7 @@ class LidarNavigatorNode(Node):
         self.last_yaw_time = None
         self._imu_seen = False
         self._last_log = self.get_clock().now()
+        self._last_step = None
 
         self.create_subscription(LaserScan, '/scan', self._scan_cb,
                                  qos_profile_sensor_data)
@@ -162,7 +170,7 @@ class LidarNavigatorNode(Node):
         self.create_subscription(Bool, '/hand_detected', self._hand_cb, 10)
         self.create_subscription(Bool, '/nav_enable', self._enable_cb, 10)
         if self.seek_marker:
-            self.create_subscription(PoseStamped, '/target/pose',
+            self.create_subscription(PoseStamped, '/target/ray',
                                      self._target_cb, 10)
 
         self._cmd_pub = self.create_publisher(Twist, '/cmd_vel_safe', 10)
@@ -175,12 +183,12 @@ class LidarNavigatorNode(Node):
         self.create_timer(float(self.get_parameter('status_period').value),
                           self._publish_status)
 
-        footprint = self.planner.footprint
+        footprint = self.footprint
         self.get_logger().info(
-            f'LiDAR navigator up. Body {footprint.length:.2f}x'
-            f'{footprint.width:.2f}m, margin {footprint.margin:.2f}m, '
-            f'turning circle {footprint.rotation_radius * 2:.2f}m, '
-            f'needs a {self.planner.required_gap_width:.2f}m opening. '
+            f'LiDAR navigator up{" (seeking the marker)" if self.seeker else ""}.'
+            f' Body {footprint.length:.2f}x{footprint.width:.2f}m, margin '
+            f'{footprint.margin:.2f}m, turning circle '
+            f'{footprint.rotation_radius * 2:.2f}m. '
             f'Laser yaw offset {math.degrees(self.yaw_offset):.0f}deg.')
         self.get_logger().info(
             'Waiting for /imu/yaw. Until it arrives, turns are dead-reckoned '
@@ -228,18 +236,27 @@ class LidarNavigatorNode(Node):
         return self.last_yaw
 
     def _target_cb(self, msg):
-        """Cache the marker's position (base_link) and when it arrived."""
-        x, y = msg.pose.position.x, msg.pose.position.y
-        self.last_sighting = _Sighting(math.atan2(y, x), math.hypot(x, y))
-        self.last_sighting_time = self.get_clock().now()
+        """Cache the line of sight to the marker and when it was seen.
+
+        The ray's yaw is the bearing; its position is the camera. The stamp
+        is the frame's capture time, or arrival if the camera left it unset.
+        """
+        q = msg.pose.orientation
+        bearing = 2.0 * math.atan2(q.z, q.w)
+        self.last_sighting = Sighting(
+            bearing, (msg.pose.position.x, msg.pose.position.y))
+        stamp = Time.from_msg(msg.header.stamp)
+        if stamp.nanoseconds == 0:
+            stamp = self.get_clock().now()
+        self.last_sighting_stamp = stamp
 
     def _sighting(self):
-        """Latest sighting and its age in seconds, or (None, None)."""
-        if self.last_sighting_time is None:
+        """Latest sighting and how long ago it was captured (s)."""
+        if self.last_sighting_stamp is None:
             return None, None
         age = (self.get_clock().now()
-               - self.last_sighting_time).nanoseconds / 1e9
-        return self.last_sighting, age
+               - self.last_sighting_stamp).nanoseconds / 1e9
+        return self.last_sighting, max(0.0, age)
 
     def _enable_cb(self, msg):
         """Allow anything to pause the rover without killing the node."""
@@ -250,10 +267,10 @@ class LidarNavigatorNode(Node):
             # Coming back from a pause with a stale committed manoeuvre would
             # resume a move planned against a scan from before the pause.
             if enabled:
-                self.planner.reset(keep_heading=True)
                 if self.seeker is not None:
-                    self.seeker.state = 'SEARCH'
-                    self.seeker._begin_search()
+                    self.seeker.resume()
+                else:
+                    self.planner.reset(keep_heading=True)
         self.enabled = enabled
 
     def _scan_cb(self, msg):
@@ -272,9 +289,8 @@ class LidarNavigatorNode(Node):
 
         points = prepare_scan(
             msg.ranges, msg.angle_min, msg.angle_increment,
-            msg.range_min, msg.range_max, self.planner.footprint,
-            yaw_offset=self.yaw_offset,
-            max_range=self.planner.config.max_consider_range,
+            msg.range_min, msg.range_max, self.footprint,
+            yaw_offset=self.yaw_offset, max_range=self.max_range,
             despeckle_radius=float(self.get_parameter('despeckle_radius').value),
             protect_within=float(self.get_parameter('protect_within').value),
             despeckle_method=self.despeckle_method,
@@ -303,6 +319,16 @@ class LidarNavigatorNode(Node):
         # so this stays quiet while a manoeuvre is being held.
         if self.log_evaluations and decision.evaluations:
             self._log_evaluations(decision)
+        if self.seeker is not None:
+            # Seek steps last a fraction of a second: status every change, so
+            # a recording has every step, not one in five.
+            step = (decision.state, decision.action)
+            if step != self._last_step:
+                self._last_step = step
+                self._publish_status()
+                self.get_logger().info(
+                    f'[{decision.state}] {decision.action} :: '
+                    f'{decision.reason}')
 
         if self.hand_detected and self.stop_on_hand:
             self._publish(0.0, 0.0, decision, 'HAND DETECTED: holding still')
@@ -403,18 +429,28 @@ class LidarNavigatorNode(Node):
         decision = self.last_decision
         if decision is None:
             return
-        gap = decision.gap
-        gap_text = ('none' if gap is None else
-                    f'{gap.width:.2f}m@{math.degrees(gap.centre_angle):+.0f}deg')
         turn_text = ('-' if decision.turn_remaining is None else
                      f'{math.degrees(decision.turn_remaining):+.0f}deg')
+        if self.seeker is not None:
+            def degrees(angle):
+                return ('none' if angle is None else
+                        f'{math.degrees(angle):+.1f}deg')
+            seen = 'in_view' if self.seeker.marker_in_view else 'remembered'
+            where = (f'seek={self.seeker.state} '
+                     f'target={degrees(self.seeker.target)} '
+                     f'yaw={degrees(self.last_yaw)} marker={seen} ')
+        else:
+            gap = decision.gap
+            gap_text = ('none' if gap is None else
+                        f'{gap.width:.2f}m@'
+                        f'{math.degrees(gap.centre_angle):+.0f}deg')
+            where = (f'gap={gap_text} heading_off='
+                     f'{math.degrees(self.planner.heading_offset):+.0f}deg '
+                     f'imu={"yes" if self.planner.has_imu else "no"} ')
         self._status_pub.publish(String(
             data=(f'state={decision.state} action={decision.action} '
                   f'v={decision.linear:.3f} w={decision.angular:.3f} '
-                  f'front={decision.front_distance:.2f} gap={gap_text} '
-                  f'heading_off={math.degrees(self.planner.heading_offset):+.0f}deg '
-                  f'imu={"yes" if self.planner.has_imu else "no"} '
-                  + (f'seek={self.seeker.state} ' if self.seeker else '')
+                  f'front={decision.front_distance:.2f} ' + where
                   + f'turn_left={turn_text} '
                   f'shadow={self.shadow_mode} hand={self.hand_detected} '
                   f'reason={decision.reason}')))
@@ -427,14 +463,6 @@ class LidarNavigatorNode(Node):
         except Exception:
             pass
         super().destroy_node()
-
-
-class _Sighting:
-    """Bearing (rad, +left) and distance (m) of the marker from centre."""
-
-    def __init__(self, bearing, distance):
-        self.bearing = bearing
-        self.distance = distance
 
 
 def main(args=None):

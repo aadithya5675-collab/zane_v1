@@ -350,3 +350,74 @@ false`, `hold_turn_direction: false`, `margin_escape: false`,
   0.3–0.8 m under beam dropout. The baseline fails it too.
 * `test_cases/mission/test_mission.py`'s own `GoalSeekingPlanner` does not
   set `course_is_goal`; only `sim/autonomy.py`'s `GoalPlanner` does.
+
+---
+
+## 6. Driving to the marker — heading seek (2026-10-25)
+
+Replaces the planner-driven seek, which could not get past the first row
+of blocks on the floor (drives 6–10). The operator's algorithm, implemented
+as stated:
+
+* The camera gives the marker's **direction only** — never distance.
+  `aruco_target` no longer computes range; `marker_node` publishes the line
+  of sight on `/target/ray` (PoseStamped: position = camera, yaw =
+  direction, stamp = frame capture time). `/target/pose` is gone.
+* `target` = gyro heading when the frame was taken + bearing: one heading,
+  kept for the whole run, refreshed by every steady sighting (frames taken
+  while turning faster than 0.2 rad/s are skipped).
+* The 360° search happens only until the first sighting.
+* Once the LiDAR has found the marker's board on the line of sight (below),
+  the board's position is kept too — dead-reckoned from the gyro heading
+  and the commanded speed — and `target` is the heading to it from wherever
+  the rover is. A heading alone goes stale after a big sideways move near
+  the marker: in simulation a 0.85 m sidestep left it pointing past the
+  marker, out of the camera's view, and the rover drove on for metres.
+* Every leg is a gyro turn or a straight drive. Face the target; drive if
+  the lane is clear; if blocked, a **sidestep**: turn a little to one side,
+  drive until the LIVE scan says the lane along the target is past the
+  obstacle, turn back. The sidestep is planned from the still scan (every
+  10–90° either side, shortest leg + angle + how short the lane after it
+  is) with the exact body: turn out, leg, turn back, lane.
+* Arrival without camera distance: the LiDAR surface the camera's line of
+  sight meets is the board if it is ≥ `seek_mount_min_width` (0.22 m)
+  across. Drive 10's scan: board 0.31 m, paver blocks 0.10–0.17 m. The
+  rover drives up to the board and stops 0.15 m short (bucket to board).
+* Decisions use every scan taken while standing still (rotated together by
+  the gyro), so a corner flickering on the lane edge cannot flip them.
+* Reverses only when no turn and no forward move fits.
+* Body: exact (51 × 46 cm, margin 0) for every turn and collision check.
+  Only "drive straight or sidestep" widens the lane 2 cm a side
+  (`seek_lane_clearance`), because a straight drive holds its line to about
+  that; in drive 10 the straight lane cleared a block by 1.5 mm. Choosing
+  where to drive or turn back counts the 2 cm along the whole body, so it
+  never picks a spot that grazes; a drive under way counts it only ahead of
+  the bucket, so a corner it is passing does not read as "0.00 m ahead".
+* After each sighting with the board found, the camera's parallax (it is
+  0.30 m ahead of the turning centre) is removed using where the line of
+  sight meets the board.
+
+Files: `marker_seek.py` (rewritten), `aruco_target.py`, `marker_node.py`,
+`lidar_navigator_node.py` (seek wiring, `/target/ray`, status shows
+`target=` and `marker=`), `scan_geometry.py` (`lane_obstruction`,
+`pivot_clearance` moved here from the planner), `rover_params.yaml`,
+`tools/marker_calibrate.py`. Tests: `test/test_marker_seek.py` (rewritten),
+`test/course_sim.py` and `test/data/drive10_start.json` — the real course
+from drive 10's first scan, as solids, driven closed loop with motor lag,
+gyro bias and noise, camera latency and 1 cm LiDAR noise.
+
+Simulated on the drive-10 course: right 15° past row 1, drive, left 50°
+past row 2, turn back, approach the board, stop 0.14 m from it — about
+34 s, no contact, no reversing.
+
+**Floor checklist (seek)** — record `/target/ray` instead of `/target/pose`:
+1. Rover still at the start: `/nav_status` shows `seek=SETTLE`, then a
+   `target=` within a degree or two of `yaw + bearing` on `/target/status`.
+2. First moves: a turn of a few degrees to face the marker, then the
+   sidestep (`TURN … sidestep NNdeg right`), then `SIDESTEP FORWARD`, then
+   `past it after …: back to the marker heading`.
+3. Watch for: a turn ending more than ~3° from its goal (`turn_left=`), a
+   sidestep leg that "ran long", and any `BACKUP`.
+4. At the board: `ARRIVED … marker board 0.1x m from the bucket`. If it
+   instead sidesteps round the board, the board reads narrower than
+   0.22 m — lower `seek_mount_min_width` (blocks are ≤ 0.17 m).

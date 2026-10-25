@@ -446,25 +446,25 @@ lidar_navigator:
     status_period: 0.5
     log_period: 1.0
 
-    # --- Seeking an ArUco marker (launch with seek_marker:=true; see
-    # marker_seek.py). Not set here: seek_marker itself, so the launch
-    # argument wins. Unverified on hardware.
-    #   seek_arrive_distance - stop when the marker is this close to the
-    #     rover centre (m). Must exceed ~0.79 m, where the planner halts for
-    #     the marker's own stand, or the rover tries to drive round it.
-    #   seek_memory_time     - forget a lost marker after this long (s); 0 = never
-    #   seek_search_step     - search turn per step (rad), then
-    #   seek_search_dwell    - stand still this long to look (s)
-    seek_arrive_distance: 1.0
-    seek_leave_distance: 1.4
-    seek_memory_time: 0.0
-    seek_marker_timeout: 0.5
-    seek_search_step: 0.52
-    seek_search_dwell: 0.5
-    seek_search_speed: 0.5
-    seek_search_rest: 3.0
-    seek_step_timeout: 4.0
-    seek_unstick_time: 3.0
+    # --- Seeking the ArUco marker (seek.launch.py, or seek_marker:=true).
+    # Not set here: seek_marker itself, so the launch argument wins.
+    # marker_seek.py has the algorithm: the camera gives the marker's
+    # DIRECTION only (gyro heading + bearing = the target heading, kept all
+    # run); gyro turns to exact headings; the LiDAR checks lanes, plans
+    # sidesteps, and finds the marker's board along the line of sight. The
+    # body and turn controller are the planner settings above.
+    #
+    # Every SeekConfig setting is a parameter named seek_<setting>, with
+    # SeekConfig's own default; add one here only to override it. The ones
+    # most likely to want it:
+    #   seek_stop_distance    m, bucket to obstacle where a drive stops
+    #   seek_arrive_gap       m, bucket to the marker's board to stop at
+    #   seek_mount_min_width  m: a surface at least this wide on the line of
+    #                         sight is the board. Drive 10: board 0.31 m,
+    #                         paver blocks 0.10-0.17 m.
+    #   seek_lane_clearance   m each side, only for "drive straight or
+    #                         sidestep"; turns and gaps use the exact body
+    #   seek_search_step      rad per search turn, seek_search_dwell s still
 
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).
@@ -497,8 +497,8 @@ marker_node:
     fps: 30
     detect_rate: 15.0
     # The printed marker: docs/markers/aruco_4x4_50_id0_180mm_A4.pdf.
-    # marker_size is the BLACK square's side as actually printed -- measure
-    # it; range scales directly with it.
+    # marker_size is only reported: the camera gives direction, never
+    # distance (operator, 2026-10-25).
     marker_id: 0
     marker_size: 0.18
     marker_dictionary: 4X4_50
@@ -507,10 +507,12 @@ marker_node:
     # the camera_fx it prints here; it then overrides the field of view.
     camera_hfov_deg: 66.0
     # Measured 2026-10-24 from two taped distances (1.05 m and 0.49 m, lens
-    # to marker): the 66 deg guess read 1.4x too far. 690 px is about 85 deg.
+    # to marker): the 66 deg guess was 1.4x out. 690 px is about 85 deg.
+    # It sets how far off-centre a pixel is in degrees, so the bearing.
     # Re-measure with tools/marker_calibrate.py --distance 2.0 for accuracy.
     camera_fx: 690.0
-    # Camera at the front middle of the 55 cm body, facing forward.
+    # Camera at the bucket tip, centred, facing forward: 0.30 m ahead of the
+    # LiDAR. The line of sight on /target/ray starts here.
     camera_x: 0.30
     camera_y: 0.0
     camera_yaw_deg: 0.0
