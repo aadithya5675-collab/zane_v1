@@ -176,21 +176,47 @@ def test_lane_obstruction_names_the_point_that_ends_the_lane():
     assert lane_obstruction(np.empty((0, 2)), fp, limit=2.0) == (2.0, None)
 
 
-def test_lane_clearance_beside_the_body_is_for_choosing_not_driving():
-    # Under way, driving straight never brings the flank nearer to what is
-    # beside it: a block 1.5 cm off the side must not read "0.00 m ahead".
-    # Choosing where to drive still counts it, so it never picks a graze.
+def test_lane_clearance_grows_with_distance_ahead_of_the_bucket():
+    # A straight drive wanders off its line in proportion to how far it
+    # goes: no extra width at the bucket, the full 2 cm a metre on, none
+    # beside the body (driving straight never brings the flank nearer).
     fp = Footprint(0.42, 0.46, 0.0, front_extra=0.09)
-    beside = np.array([[0.15, 0.245]])
-    ahead = np.array([[0.60, 0.245]])
-    assert lane_obstruction(beside, fp, limit=3.0, clearance=0.02,
-                            beside=False) == (3.0, None)
-    assert lane_obstruction(beside, fp, limit=3.0, clearance=0.02) == (0.0, 0)
-    for flank in (True, False):
-        lane, index = lane_obstruction(ahead, fp, limit=3.0, clearance=0.02,
-                                       beside=flank)
-        assert index == 0 and lane == pytest.approx(0.30)
-    assert lane_obstruction(ahead, fp, limit=3.0) == (3.0, None)
+    one_cm_out = 0.23 + 0.01
+    beside = np.array([[0.15, one_cm_out]])
+    near = np.array([[0.30 + 0.20, one_cm_out]])      # band 4 mm here
+    far = np.array([[0.30 + 0.80, one_cm_out]])       # band 16 mm here
+    for pts in (beside, near):
+        assert lane_obstruction(pts, fp, limit=3.0, clearance=0.02) == (
+            3.0, None)
+    lane, index = lane_obstruction(far, fp, limit=3.0, clearance=0.02)
+    assert index == 0 and lane == pytest.approx(0.80)
+    assert lane_obstruction(far, fp, limit=3.0) == (3.0, None)
+
+
+def test_drive11_row2_it_goes_a_little_left_through_the_gap():
+    """Drive 11, after row 2: facing the marker, the right-hand block's
+    corner 3 cm inside the path. The planner had only one plan, 70 deg right
+    for 1.1 m round the far side of two blocks, because the extra lane
+    width blocked every move left out of the 53 cm gap. It must go a little
+    left through the gap."""
+    import json
+    import os
+    with open(os.path.join(os.path.dirname(__file__), 'data',
+                           'drive11_row2.json')) as handle:
+        data = json.load(handle)
+    pts = np.asarray(data['points'])
+    sight = Sighting(data['sight_bearing'], data['sight_origin'])
+    seeker = MarkerSeeker()
+    for _ in range(5):
+        d = seeker.update(pts, 0.1, yaw=0.0, sighting=sight,
+                          sighting_age=0.05)
+        if seeker._leg is not None:
+            break
+    leg = seeker._leg
+    assert leg is not None, d
+    alpha = math.degrees(normalise_angle(leg.heading - seeker.target))
+    assert 0.0 < alpha <= 30.0, alpha
+    assert leg.length <= 0.6
 
 
 def test_pivot_clearance_stops_where_a_corner_would_hit():
@@ -315,6 +341,33 @@ def test_a_turn_that_does_not_move_is_given_up_quickly():
         run_length = run_length + 1 if d.angular else 0
         longest = max(longest, run_length)
     assert 0 < longest <= 16, longest
+
+
+def test_turns_never_command_less_than_the_rover_turns_at():
+    # Drive 11: 0.22 rad/s turned it at 2 deg/s; under 0.33 it crawls.
+    cfg = SeekConfig()
+    seeker = MarkerSeeker()
+    yaw = 0.0
+    commands = []
+    for _ in range(40):
+        d = seeker.update(EMPTY, 0.1, yaw=yaw, sighting=Sighting(
+            normalise_angle(0.25 - yaw)), sighting_age=0.05)
+        if d.angular:
+            commands.append(abs(d.angular))
+        yaw = normalise_angle(yaw + d.angular * 0.1)
+    assert commands and min(commands) >= cfg.turn_min_rate - 1e-9
+
+
+def test_a_turn_the_gyro_says_is_not_moving_pushes_harder():
+    # A small turn, so the command sits on the floor; the gyro never moves.
+    seeker = MarkerSeeker()
+    commands = []
+    for _ in range(16):
+        d = seeker.update(EMPTY, 0.1, yaw=0.0, sighting=Sighting(0.12),
+                          sighting_age=0.05)
+        commands.append(abs(d.angular))
+    turning = [c for c in commands if c]
+    assert turning[-1] > turning[0] + 0.03, commands
 
 
 def test_frames_taken_while_turning_fast_are_not_used():

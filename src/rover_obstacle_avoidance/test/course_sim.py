@@ -127,15 +127,28 @@ class Result:
         return math.hypot(marker[0] - tip[0], marker[1] - tip[1])
 
 
+def turn_response(command, deadband=0.27, slope=1.6):
+    """Rate (rad/s) the rover turns on the spot for a commanded rate.
+
+    Measured in drive 11 (2026-10-25): 0.20-0.25 rad/s commanded turned it
+    at 2-4 deg/s, 0.33 at 6-13, 0.6 at 30 -- about (command - 0.27) x 1.6.
+    """
+    magnitude = max(0.0, abs(command) - deadband) * slope
+    return math.copysign(magnitude, command)
+
+
 def run(seeker, segments, marker, start=(0.0, 0.0, 0.0), steps=1200, dt=0.1,
         lag=0.15, drift=math.radians(1.0), gyro_noise=math.radians(0.2),
-        gyro_bias=math.radians(0.05), scan_noise=0.01, latency=1, seed=1,
-        see=camera_sees):
+        gyro_bias=math.radians(0.05), scan_noise=0.005, latency=1, seed=1,
+        see=camera_sees, turning=turn_response):
     """Drive ``seeker`` through the world until it arrives or time is up.
 
     ``lag`` is the plant's time constant (s); ``drift`` the heading the rover
     wanders off by per metre driven straight; ``gyro_bias`` (rad/s) the
-    gyro's uncorrected drift; ``latency`` the camera's delay in cycles.
+    gyro's uncorrected drift; ``latency`` the camera's delay in cycles;
+    ``turning`` maps a commanded turn rate to the one the rover makes;
+    ``scan_noise`` (m) is the LiDAR's: drive 11's scans scatter 3-10 mm off
+    flat block faces, typically 5.
     """
     rng = np.random.default_rng(seed)
     result = Result()
@@ -156,7 +169,7 @@ def run(seeker, segments, marker, start=(0.0, 0.0, 0.0), steps=1200, dt=0.1,
         result.decisions.append(decision)
         blend = 1.0 - math.exp(-dt / lag) if lag > 0.0 else 1.0
         v_act += (decision.linear - v_act) * blend
-        w_act += (decision.angular - w_act) * blend
+        w_act += (turning(decision.angular) - w_act) * blend
         x, y, heading = pose
         turn = w_act + drift * v_act
         x += v_act * math.cos(heading) * dt

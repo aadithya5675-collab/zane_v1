@@ -426,3 +426,34 @@ the same way): 20° right, 55–60° left, arrive in 33–37 s.
 4. At the board: `ARRIVED … marker board 0.1x m from the bucket`. If it
    instead sidesteps round the board, the board reads narrower than
    0.22 m — lower `seek_mount_min_width` (blocks are ≤ 0.17 m).
+
+### Drive 11 (2026-10-25, first floor run of the heading seek)
+
+Row 1 and row 2 went as designed: face the marker, 20° right past row 1,
+drive, 60° left past row 2, back to the marker heading — the remembered
+heading held to within a degree through every turn. Two faults:
+
+1. **Turns crawled.** Measured turn rate for a commanded one, on the spot:
+   0.20–0.25 rad/s → 2–4°/s, ~0.33 → 6–13°/s, 0.6 → 30°/s (about
+   (command − 0.27) × 1.6). The planner's 0.22 rad/s floor and proportional
+   taper left the last ~12° of every turn crawling — 13 s of the run at
+   1.8°/s, one 23° turn took 6 s. The seeker now never commands less than
+   `seek_turn_min_rate` 0.38 rad/s, calls the stop `seek_turn_lead_time`
+   0.18 s early, and raises its floor while the gyro says a turn is not
+   moving. The simulator's plant now has this measured response.
+2. **Wrong way round after row 2.** Facing the marker in row 2's 53 cm gap,
+   with the right-hand block's corner 3 cm inside the path, every move left
+   was "blocked" by the full 2 cm lane allowance against the gap's left
+   block 17 cm away; the only plan left was 70° right for 1.1 m round the
+   far side of two blocks, which ran long. The allowance now grows with
+   distance — none at the bucket, 2 cm a metre ahead — and the same scans
+   give 15° left for 0.40 m through the gap
+   (`test_drive11_row2_it_goes_a_little_left_through_the_gap`).
+3. **Tight is allowed, room is preferred.** With the allowance gone at the
+   bucket, the planner happily took passes of 7–14 mm in simulation. Each
+   sidestep now costs up to `seek_sidestep_snug_cost` (0.3 m of leg) more
+   the nearer than `seek_sidestep_comfort` (3 cm) its leg or the first
+   0.8 m after turning back passes anything, so a roomier way wins when
+   there is one; row 2's gap still gets the 15° left move. The simulator's
+   LiDAR noise is now 5 mm, as measured off flat faces in drive 11's scans
+   (3–10 mm), not 1 cm.

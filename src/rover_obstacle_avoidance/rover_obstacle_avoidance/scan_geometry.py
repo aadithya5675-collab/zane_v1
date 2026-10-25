@@ -281,18 +281,18 @@ def free_distance(points, footprint, heading=0.0, limit=5.0, reverse=False):
 
 
 def lane_obstruction(points, footprint, heading=0.0, limit=5.0,
-                     reverse=False, clearance=0.0, beside=True):
+                     reverse=False, clearance=0.0, clearance_over=1.0):
     """:func:`free_distance`, and the index of the point that ends the lane.
 
     The index is None when nothing in range is in the lane. Knowing *which*
     point blocks lets a caller ask what it belongs to -- the marker's board,
     say, rather than an obstacle in front of it.
 
-    ``clearance`` widens the lane each side. With ``beside`` false the extra
-    width counts only ahead of the leading edge: sliding straight never
-    brings the sides nearer to what is already beside them, so for a drive
-    already under way a post 1 cm off the flank is not in the way. Choosing
-    where to go wants ``beside`` true, so it does not choose to graze.
+    ``clearance`` widens the lane each side, growing from nothing at the
+    leading edge to the full amount ``clearance_over`` metres ahead of it:
+    the room a straight drive needs because its heading wanders a little,
+    which matters in proportion to how far it goes. Nothing beside the body
+    gets any -- driving straight never brings the flank nearer to it.
     """
     points = np.asarray(points, dtype=float).reshape(-1, 2)
     if points.size == 0:
@@ -309,9 +309,9 @@ def lane_obstruction(points, footprint, heading=0.0, limit=5.0,
     lead = footprint.rear if reverse else footprint.front
     in_lane = (np.abs(lateral) <= half_lane) & (along > 0.0)
     if clearance > 0.0:
-        start = 0.0 if beside else lead + footprint.margin
-        in_lane |= ((np.abs(lateral) <= half_lane + clearance)
-                    & (along > start))
+        ahead = along - (lead + footprint.margin)
+        band = clearance * np.clip(ahead / clearance_over, 0.0, 1.0)
+        in_lane |= (ahead > 0.0) & (np.abs(lateral) <= half_lane + band)
     if not in_lane.any():
         return limit, None
     candidates = np.flatnonzero(in_lane)

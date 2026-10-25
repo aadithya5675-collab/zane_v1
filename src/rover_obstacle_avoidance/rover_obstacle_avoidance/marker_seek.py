@@ -123,11 +123,22 @@ class SeekConfig:
         # a small correction can fail to break the wheels free, and the
         # planner's 10 s turn timeout three times over is half a minute.
         self.turn_stall_time = 1.5     # s
+        # Drive 11 (2026-10-25), measured turn rates for a commanded rate on
+        # the spot: 0.20-0.25 rad/s -> 2-4 deg/s, 0.33 -> 6-13, 0.6 -> 30.
+        # Roughly (command - 0.27) x 1.6. The planner's 0.22 floor and its
+        # proportional taper left the last 12 deg of every turn crawling:
+        # 13 s of that run were spent at 1.8 deg/s. So the floor is where
+        # this rover still turns, the stop is called a little earlier, and
+        # a turn the gyro says is not moving raises the floor.
+        self.turn_min_rate = 0.38      # rad/s commanded, never less
+        self.turn_lead_time = 0.18     # s of rotation still in flight
+        self.turn_stuck_rate = 0.05    # rad/s measured: "not moving"
+        self.turn_floor_step = 0.04    # rad/s added each 0.4 s stuck
         self.align_tolerance = 0.05    # rad (3 deg): facing the target
         self.drive_tolerance = 0.09    # rad (5 deg) drift before correcting
         self.stop_distance = 0.30      # m, bucket to obstacle: stop driving
         self.go_margin = 0.10          # m more than that to start a drive
-        self.lane_clearance = 0.02     # m each side, drive-or-sidestep only
+        self.lane_clearance = 0.02     # m each side a metre ahead, see _lane
         self.lane_limit = 3.0          # m, longest lane worth measuring
         # The target lane must reach this far past the face of what blocked
         # it before the rover turns back: a paver block is 8-15 cm deep.
@@ -143,6 +154,13 @@ class SeekConfig:
         # board falls short of nothing.
         self.sidestep_wanted_lane = 1.0    # m
         self.sidestep_short_lane_cost = 0.5
+        # Tight is allowed -- row 2's gap leaves 3.5 cm a side -- but room is
+        # preferred: a sidestep whose leg or first stretch after turning back
+        # passes nearer than sidestep_comfort to anything costs up to
+        # sidestep_snug_cost more, so a roomier way wins when there is one.
+        # (Sim with the LiDAR's 5 mm noise: without it, passes of 7-14 mm.)
+        self.sidestep_comfort = 0.03       # m
+        self.sidestep_snug_cost = 0.3      # m of leg
         self.min_leg = 0.05            # m driven before turning back counts
         self.leg_clearance = 0.05      # m, bucket to obstacle on a sidestep
         self.leg_overrun = 0.30        # m past the plan before re-planning
@@ -281,6 +299,8 @@ class MarkerSeeker:
         self._turn_elapsed = 0.0
         self._turn_start = 0.0
         self._turn_after = None
+        self._turn_floor = self.config.turn_min_rate
+        self._stuck_for = 0.0
         self._settle_left = 0.0
         self._settle_after = None
         self._settle_clouds = []
@@ -483,20 +503,19 @@ class MarkerSeeker:
     def _target_bearing(self):
         return normalise_angle(self.target - self._yaw)
 
-    def _lane(self, points, heading=0.0, beside=True):
+    def _lane(self, points, heading=0.0):
         """Straight-drive lane along ``heading``: room, and what ends it.
 
-        The exact body plus ``lane_clearance`` each side, because a straight
-        drive holds its line only to about that. Choosing where to go counts
-        the extra width along the whole body (``beside``), so it never picks
-        a spot that grazes; a drive already under way counts it only ahead
-        of the bucket, so a corner it is passing 1-2 cm off the flank does
-        not read as "0.00 m ahead" (sim, 2026-10-25).
+        The exact body, plus up to ``lane_clearance`` each side ahead of the
+        bucket: none at the bucket, all of it a metre on, because a straight
+        drive wanders off its heading by about that much over a metre. Drive
+        11 (2026-10-25): with the full 2 cm everywhere, a block 24.8 cm off
+        the centre of a leg 17 cm away blocked every move left out of row
+        2's 53 cm gap, and the only plan left was 70 deg the wrong way.
         """
         return lane_obstruction(points, self.footprint, heading=heading,
                                 limit=self.config.lane_limit,
-                                clearance=self.config.lane_clearance,
-                                beside=beside)
+                                clearance=self.config.lane_clearance)
 
     def _can_turn(self, points, bearing):
         return (pivot_clearance(points, self.footprint, bearing)
@@ -504,23 +523,38 @@ class MarkerSeeker:
                 - self.planner_config.turn_tolerance)
 
     def _turn_command(self, error):
-        """Rate that closes ``error`` without overshooting (planner's)."""
+        """Rate that closes ``error`` without overshooting.
+
+        The planner's profile (proportional, capped by what can be shed
+        before the goal) but never below ``_turn_floor``: under it this
+        rover does not turn. While the gyro says it is not moving, the
+        floor rises (and stays risen for the rest of the run).
+        """
         pc = self.planner_config
+        cfg = self.config
+        if abs(self._rate) < cfg.turn_stuck_rate and self._executed:
+            self._stuck_for += self._dt
+            if self._stuck_for >= 0.4:
+                self._stuck_for = 0.0
+                self._turn_floor = min(pc.pivot_speed, self._turn_floor
+                                       + cfg.turn_floor_step)
+        else:
+            self._stuck_for = 0.0
         ceiling = pc.pivot_speed
         if pc.turn_profile:
             ceiling = min(ceiling, math.sqrt(2.0 * pc.turn_decel * abs(error)))
-        magnitude = max(pc.turn_min_speed, min(ceiling,
-                                               pc.turn_gain * abs(error)))
-        return math.copysign(magnitude, error)
+        magnitude = max(self._turn_floor, min(ceiling,
+                                              pc.turn_gain * abs(error)))
+        return math.copysign(min(pc.pivot_speed, magnitude), error)
 
     def _turn_arrived(self, error):
-        """Done, counting the rotation still in flight (planner's rule)."""
+        """Done, counting the rotation still in flight."""
         pc = self.planner_config
         if abs(error) <= pc.turn_tolerance:
             return True
-        if not pc.turn_profile or self._rate * error <= 0.0:
+        if self._rate * error <= 0.0:
             return False
-        return (abs(error) - abs(self._rate) * pc.turn_lead_time
+        return (abs(error) - abs(self._rate) * self.config.turn_lead_time
                 <= pc.turn_tolerance)
 
     def _signature(self, points):
@@ -570,6 +604,7 @@ class MarkerSeeker:
         self._turn_after = after
         self._turn_elapsed = 0.0
         self._turn_start = self._yaw
+        self._stuck_for = 0.0
         self._motion.clear()
         return self._turn(points)
 
@@ -692,7 +727,7 @@ class MarkerSeeker:
                       f'stopping to turn')
         # The same lane the decision to drive was made on: the exact body
         # here let it roll past a corner the decision had seen 2 mm off.
-        lane, hit = self._lane(points, beside=False)
+        lane, hit = self._lane(points)
         board = self._is_board(hit)
         if board and lane <= cfg.arrive_gap:
             return self._arrive(lane)
@@ -729,7 +764,7 @@ class MarkerSeeker:
             return self._start_turn(
                 self.target, f'past it after {leg.driven:.2f}m: back to the '
                              f'marker heading', None, points)
-        ahead, _ = self._lane(points, beside=False)
+        ahead, _ = self._lane(points)
         if ahead < cfg.leg_clearance:
             self._leg = None
             return self._start_settle(None, f'sidestep blocked {ahead:.2f}m '
@@ -807,6 +842,7 @@ class MarkerSeeker:
                                               'turning either way')
             self._search_goal = normalise_angle(self._yaw + step)
             self._search_elapsed = 0.0
+            self._stuck_for = 0.0
         self._search_elapsed += self._dt
         error = normalise_angle(self._search_goal - self._yaw)
         if (self._turn_arrived(error)
@@ -888,12 +924,35 @@ class MarkerSeeker:
                     cost = floor + cfg.sidestep_short_lane_cost * short
                     if best is not None and cost >= best.cost:
                         continue
+                    room = min(self._side_room(points, heading, length),
+                               self._side_room(local, back, min(lane, 0.8)))
+                    cost += cfg.sidestep_snug_cost * max(
+                        0.0, 1.0 - room / cfg.sidestep_comfort)
+                    if best is not None and cost >= best.cost:
+                        continue
                     if (pivot_clearance(local, self.footprint, back)
                             < abs(back) - tolerance):
                         continue
                     best = _Leg(normalise_angle(self._yaw + heading), length,
                                 alpha, lane0, cost)
         return best
+
+    def _side_room(self, points, heading, length):
+        """Least gap beside the body over a straight move of ``length``.
+
+        Everything alongside the swept strip, from the back at the start to
+        the bucket at the end, by how far it is off the side; what is
+        straight ahead of the body is the lane's business, not this.
+        """
+        fp = self.footprint
+        cos_h, sin_h = math.cos(heading), math.sin(heading)
+        along = points[:, 0] * cos_h + points[:, 1] * sin_h
+        lateral = np.abs(-points[:, 0] * sin_h + points[:, 1] * cos_h)
+        beside = ((along >= -fp.rear) & (along <= fp.front + length)
+                  & (lateral > fp.half_width))
+        if not beside.any():
+            return float('inf')
+        return float(np.min(lateral[beside])) - fp.half_width
 
     def _marker_body(self):
         """The remembered board in today's body frame, or None."""
