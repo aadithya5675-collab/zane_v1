@@ -1301,6 +1301,21 @@ class LocalPlanner:
                   else None)
         return self.desired_bearing if detour is None else detour
 
+    def _partial_turn_is_useful(self, points, amount, bearing):
+        """May a turn stop at ``amount`` short of ``bearing``?
+
+        A full turn always may. One that stops short must leave the nose
+        facing room to drive, or it is just a turn into the next obstacle:
+        drive9 swung 115 of a wanted 135 deg between blocks, ended facing
+        one 0.10 m away, turned back, and repeated that for 25 s.
+        """
+        cfg = self.config
+        if amount >= abs(bearing) - cfg.turn_tolerance:
+            return True
+        end = math.copysign(amount, bearing)
+        return (free_distance(points, self.footprint, heading=end,
+                              limit=1.0) >= cfg.stop_distance + 0.10)
+
     def _goal_turn(self, points, ahead, gap=None):
         """Turn on the spot towards the goal, if that is worth doing.
 
@@ -1336,6 +1351,8 @@ class LocalPlanner:
         amount = min(abs(bearing), max(0.0, reachable
                                        - cfg.turn_clearance_margin))
         if amount < cfg.turn_min_angle:
+            return None
+        if not self._partial_turn_is_useful(points, amount, bearing):
             return None
         self._begin_turn(math.copysign(amount, bearing),
                          f'goal {math.degrees(goal):+.0f}deg off, '
@@ -1682,7 +1699,10 @@ class LocalPlanner:
                                 gap=gap, front_distance=ahead)
             if (wanted >= cfg.turn_min_angle
                     and target_reach > cfg.stop_distance
-                    and goal >= cfg.turn_min_angle):
+                    and goal >= cfg.turn_min_angle
+                    and (not self.course_is_goal
+                         or self._partial_turn_is_useful(points, goal,
+                                                         bearing))):
                 partial = '' if goal >= wanted - cfg.turn_tolerance else (
                     f' (as far as {math.degrees(goal):.0f}deg for now)')
                 self._begin_turn(
