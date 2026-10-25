@@ -515,7 +515,11 @@ marker_node:
     # LiDAR. The line of sight on /target/ray starts here.
     camera_x: 0.30
     camera_y: 0.0
-    camera_yaw_deg: 0.0
+    # The camera is mounted turned 3.9 deg left of the rover's front: at the
+    # start of drives 11, 12 and 13 it put the marker 3.7-4.0 deg right of
+    # the middle of its board as the LiDAR saw it. This corrects it, so the
+    # front faces the marker when the camera says it does.
+    camera_yaw_deg: 3.9
     rotate_180: false
     # Annotated view at http://192.168.137.5:8080/ ; 0 turns it off.
     stream_port: 8080

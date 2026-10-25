@@ -70,7 +70,12 @@ States (Decision.state, and seek= in /nav_status):
               past the obstacle.
 ``BACKUP``    straight back ``backup_distance``. Only when no forward move of
               any kind is possible.
-``ARRIVED``   at the board; holds still.
+``LOOK``      facing where the marker is remembered, and it is not there:
+              not seen for ``relook_after`` and still not seen after a
+              moment's look. The remembered position has drifted (no wheel
+              encoders: drive 13 ended in front of the board facing 90 deg
+              away from it), so turn on the spot until the camera finds it.
+``ARRIVED``   at the board, turned to face the marker; holds still.
 """
 from collections import deque
 import math
@@ -91,6 +96,7 @@ SETTLE = 'SETTLE'
 DRIVE = 'DRIVE'
 SIDESTEP = 'SIDESTEP'
 BACKUP = 'BACKUP'
+LOOK = 'LOOK'
 ARRIVED = 'ARRIVED'
 
 _ANGLE_STEP = math.radians(5.0)
@@ -119,6 +125,16 @@ class SeekConfig:
         self.search_rest = 3.0         # s pause after a full fruitless turn
         self.step_timeout = 4.0        # s before a search step is given up
         self.settle_time = 0.3         # s still before each decision
+        # The remembered marker is wrong when the rover faces it and does not
+        # see it: unseen this long, then still unseen after relook_wait of
+        # looking, it turns round in relook_step steps to find it -- at most
+        # once a lap, then not again for relook_quiet. Never when the board
+        # is right there in the LiDAR (the camera loses it close up).
+        self.relook_after = 10.0       # s since the marker was last seen
+        self.relook_wait = 1.0         # s of looking first
+        self.relook_step = 0.79        # rad (45 deg): the camera sees 85
+        self.relook_quiet = 20.0       # s
+        self.face_turns = 3            # tries to face the marker on arrival
         # A turn that has not moved a degree in this long is not going to:
         # a small correction can fail to break the wheels free, and the
         # planner's 10 s turn timeout three times over is half a minute.
@@ -331,6 +347,15 @@ class MarkerSeeker:
         self._search_rest = 0.0
         self._search_turned = 0.0
         self._search_side = 1.0
+        self._face_tries = 0
+        self._look_waited = False
+        self._relook_quiet_until = float('-inf')
+        self._look_goal = None
+        self._look_from = 0.0
+        self._look_elapsed = 0.0
+        self._look_dwell = 0.0
+        self._look_turned = 0.0
+        self._look_side = 1.0
         self._motion = deque()
 
     # ------------------------------------------------------------- update
@@ -382,13 +407,14 @@ class MarkerSeeker:
         self._leg = None
         self._backups = 0
         self._aligns = 0
+        self._face_tries = 0
         self.state = WAIT
 
     def _run(self, points):
         handler = {SEARCH: self._search, TURN: self._turn,
                    SETTLE: self._settle, DRIVE: self._drive,
                    SIDESTEP: self._sidestep, BACKUP: self._backup,
-                   ARRIVED: self._arrived}[self.state]
+                   LOOK: self._look, ARRIVED: self._arrived}[self.state]
         return handler(points)
 
     # ------------------------------------------------------------ heading
@@ -478,6 +504,7 @@ class MarkerSeeker:
                 self._marker_xy = None
         self.target = normalise_angle(self._yaw + centre)
         self._last_seen = self._clock
+        self._look_waited = False
         self._ray = (origin, bearing)
         self._ray_board = board
 
@@ -605,9 +632,9 @@ class MarkerSeeker:
             < cfg.stall_tolerance
 
     # --------------------------------------------------------- transitions
-    def _start_settle(self, after, reason):
+    def _start_settle(self, after, reason, wait=None):
         self.state = SETTLE
-        self._settle_left = self.config.settle_time
+        self._settle_left = self.config.settle_time if wait is None else wait
         self._settle_after = after
         self._settle_clouds = []
         self._motion.clear()
@@ -701,12 +728,19 @@ class MarkerSeeker:
                              f'({math.degrees(bearing):+.0f}deg)',
                 None, points)
         facing = abs(bearing) <= cfg.drive_tolerance
+        if facing and self._memory_failed(points):
+            if not self._look_waited:
+                self._look_waited = True
+                return self._start_settle(
+                    None, 'facing the remembered marker heading: looking',
+                    wait=cfg.relook_wait)
+            return self._start_look(points)
         # Not turning, so it drives the way it points: judge that lane, not
         # the one along the target a degree or two off it.
         ahead, hit = self._lane(points)
         if facing and self._is_board(hit):
             if ahead <= cfg.arrive_gap:
-                return self._arrive(ahead)
+                return self._arrive(points, ahead)
             return self._start_drive(points, 'the marker board is ahead')
         if (facing and not self._blocked_ahead
                 and ahead >= cfg.stop_distance + cfg.go_margin):
@@ -746,7 +780,7 @@ class MarkerSeeker:
         lane, hit = self._lane(points)
         board = self._is_board(hit)
         if board and lane <= cfg.arrive_gap:
-            return self._arrive(lane)
+            return self._arrive(points, lane)
         if not board and lane < cfg.stop_distance:
             return self._start_settle(
                 None, f'obstacle {lane:.2f}m ahead: stopping to plan')
@@ -754,6 +788,11 @@ class MarkerSeeker:
             self._blocked_ahead = True
             return self._start_settle(None, 'not moving: treating the way '
                                             'ahead as blocked')
+        if not self.marker_in_view and self._memory_failed(points):
+            # Drive 13: 15 s driving on a remembered heading 90 deg off,
+            # the marker beside it the whole time.
+            return self._start_settle(None, 'the marker should be ahead and '
+                                            'is not: stopping to look')
         self._backups = 0
         what = 'marker board' if board else 'clear'
         self.status = (f'driving at the marker heading, {what} {lane:.2f}m '
@@ -819,14 +858,103 @@ class MarkerSeeker:
         return Decision(-pc.reverse_speed, 0.0, BACKUP, 'REVERSE',
                         self.status, front_distance=rear)
 
-    def _arrive(self, lane):
+    def _arrive(self, points, lane):
+        """At the board: turn to face the marker squarely, then hold.
+
+        Arriving while driving can leave it up to drive_tolerance off; the
+        operator wants the front facing the marker when it stops.
+        """
+        cfg = self.config
+        bearing = self._target_bearing()
+        if (abs(bearing) > cfg.align_tolerance
+                and self._face_tries < cfg.face_turns
+                and self._can_turn(points, bearing)):
+            self._face_tries += 1
+            return self._start_turn(
+                self.target, f'at the marker: turning '
+                             f'{math.degrees(bearing):+.0f}deg to face it',
+                None, points)
         self.state = ARRIVED
         self._leg = None
         return self._stop(ARRIVED, f'arrived: marker board {lane:.2f}m from '
-                                   f'the bucket', ahead=lane)
+                                   f'the bucket, facing it '
+                                   f'({math.degrees(bearing):+.0f}deg)',
+                          ahead=lane)
 
     def _arrived(self, points):
         return self._stop(ARRIVED, self.status)
+
+    def _memory_failed(self, points):
+        """Facing the remembered marker, long unseen, and no board there."""
+        cfg = self.config
+        if (self._last_seen is None or self._clock < self._relook_quiet_until
+                or self._clock - self._last_seen < cfg.relook_after):
+            return False
+        # The camera loses the marker close up; if the LiDAR sees a board
+        # along the remembered heading close by, the memory is fine.
+        board = find_board(points, (0.0, 0.0), self._target_bearing(),
+                           cfg.board_corridor, cfg.board_link,
+                           cfg.mount_min_width)
+        if board is None:
+            return True
+        hit = points[board[1]]
+        return math.hypot(hit[0], hit[1]) > 1.0
+
+    def _start_look(self, points):
+        self.state = LOOK
+        self._look_goal = None
+        self._look_turned = 0.0
+        self._look_dwell = 0.0
+        self._look_waited = False
+        return self._look(points)
+
+    def _look(self, points):
+        """Turn round on the spot until the camera finds the marker again."""
+        cfg = self.config
+        if self._ray is not None:
+            self._relook_quiet_until = self._clock + cfg.relook_quiet
+            return self._start_settle(None, 'marker found again')
+        if self._look_goal is None:
+            if self._look_dwell > 0.0:
+                self._look_dwell -= self._dt
+                turned = math.degrees(self._look_turned)
+                return self._stop(LOOK, f'looking for the marker '
+                                        f'({turned:.0f}deg turned)',
+                                  action='LOOK')
+            if self._look_turned >= 2.0 * math.pi - 0.5 * cfg.relook_step:
+                self._relook_quiet_until = self._clock + cfg.relook_quiet
+                return self._start_settle(None, 'looked all round, no '
+                                                'marker: going on memory')
+            step = self._look_side * cfg.relook_step
+            if not self._can_turn(points, step):
+                if self._can_turn(points, -step):
+                    self._look_side = -self._look_side
+                    step = -step
+                else:
+                    self._relook_quiet_until = (self._clock
+                                                + cfg.relook_quiet)
+                    return self._start_settle(None, 'no room to look '
+                                                    'round: going on memory')
+            self._look_goal = normalise_angle(self._yaw + step)
+            self._look_from = self._yaw
+            self._look_elapsed = 0.0
+            self._stuck_for = 0.0
+        self._look_elapsed += self._dt
+        error = normalise_angle(self._look_goal - self._yaw)
+        if (self._turn_arrived(error)
+                or self._look_elapsed > cfg.step_timeout
+                or not self._can_turn(points, error)):
+            self._look_turned += abs(normalise_angle(self._yaw
+                                                     - self._look_from))
+            self._look_goal = None
+            self._look_dwell = cfg.search_dwell
+            return self._stop(LOOK, 'look step done', action='LOOK')
+        angular = self._turn_command(error)
+        self.status = (f'looking for the marker: turning '
+                       f'{"left" if angular > 0 else "right"}')
+        return Decision(0.0, angular, LOOK,
+                        'LOOK_LEFT' if angular > 0.0 else 'LOOK_RIGHT',
+                        self.status)
 
     def _search(self, points):
         """Step round on the spot, looking after each step. First time only."""

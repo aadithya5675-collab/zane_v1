@@ -478,3 +478,34 @@ board at 2.42–2.44 m in 22/24 and 28/39 scans, so the position is known from
 the first second and the heading stays right through every sidestep. On a
 course rebuilt from drive 12's first scan: 27–31 s, no back-offs, one left
 sidestep past row 2.
+
+### Drive 13 (2026-10-25) — stop facing the marker
+
+The operator's verdict: navigation right, but when it stopped the front did
+not face the marker. It ended in front of the board facing 90° away: after a
+long detour left round row 2 the remembered board position (dead-reckoned,
+no encoders) had drifted, the marker was not seen for the last 50 s, and it
+drove on the wrong remembered heading until time ran out. Three changes:
+
+1. **Faces the marker on arrival.** Arriving while driving can leave it up
+   to 5° off; it now turns to face the marker (within the 3° turn
+   tolerance) before holding still, up to `seek_face_turns` tries.
+2. **Looks round when the memory has failed** (new state `LOOK`). Facing,
+   or driving at, the remembered marker heading with the marker unseen for
+   `seek_relook_after` (10 s) and still unseen after `seek_relook_wait`
+   (1 s) of looking — and no board along that heading in the LiDAR within
+   1 m (close up the camera loses the marker but the memory is fine) — it
+   turns on the spot in 45° steps until the camera finds it, then carries
+   on. At most one lap, then not again for 20 s. It never happens while the
+   marker is in view.
+3. **Camera mounted 3.9° left.** At the start of drives 11, 12 and 13 the
+   camera put the marker 3.7–4.0° right of the middle of its board as the
+   LiDAR saw it; `camera_yaw_deg: 3.9` corrects it, so "facing the marker"
+   by the camera is facing it.
+
+Simulated with the rover 30% slower and 30% faster than it is commanded (the
+dead reckoning wrong both ways), on the drive 10 and drive 12 courses: all
+12 runs reach the board and stop with the front within 3.5° of the marker.
+
+Also measured, not changed: straight drives show the LiDAR mounted about 1°
+off the rover's axis (fixed blocks slide back at +0.8–1.2°).

@@ -141,7 +141,7 @@ def turn_response(command, deadband=0.27, slope=1.6):
 def run(seeker, segments, marker, start=(0.0, 0.0, 0.0), steps=1200, dt=0.1,
         lag=0.15, drift=math.radians(1.0), gyro_noise=math.radians(0.2),
         gyro_bias=math.radians(0.05), scan_noise=0.005, latency=1, seed=1,
-        see=camera_sees, turning=turn_response):
+        see=camera_sees, turning=turn_response, speed_scale=1.0):
     """Drive ``seeker`` through the world until it arrives or time is up.
 
     ``lag`` is the plant's time constant (s); ``drift`` the heading the rover
@@ -149,7 +149,9 @@ def run(seeker, segments, marker, start=(0.0, 0.0, 0.0), steps=1200, dt=0.1,
     gyro's uncorrected drift; ``latency`` the camera's delay in cycles;
     ``turning`` maps a commanded turn rate to the one the rover makes;
     ``scan_noise`` (m) is the LiDAR's: drive 11's scans scatter 3-10 mm off
-    flat block faces, typically 5.
+    flat block faces, typically 5. ``speed_scale`` is how fast the rover
+    really drives for a commanded speed; the seeker, with no encoders,
+    assumes 1.
     """
     rng = np.random.default_rng(seed)
     result = Result()
@@ -172,7 +174,7 @@ def run(seeker, segments, marker, start=(0.0, 0.0, 0.0), steps=1200, dt=0.1,
                                  None)
         result.decisions.append(decision)
         blend = 1.0 - math.exp(-dt / lag) if lag > 0.0 else 1.0
-        v_act += (decision.linear - v_act) * blend
+        v_act += (decision.linear * speed_scale - v_act) * blend
         w_act += (turning(decision.angular) - w_act) * blend
         x, y, heading = pose
         turn = w_act + drift * v_act

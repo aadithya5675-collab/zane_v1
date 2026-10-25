@@ -17,9 +17,10 @@ from course_sim import load_course, run, solids, surfaces
 from rover_obstacle_avoidance.aruco_target import MarkerLocator
 from rover_obstacle_avoidance.local_planner import PlannerConfig
 from rover_obstacle_avoidance.marker_seek import (ARRIVED, BACKUP, DRIVE,
-                                                  SEARCH, SIDESTEP, WAIT,
-                                                  MarkerSeeker, SeekConfig,
-                                                  Sighting, find_board)
+                                                  LOOK, SEARCH, SIDESTEP,
+                                                  WAIT, MarkerSeeker,
+                                                  SeekConfig, Sighting,
+                                                  find_board)
 from rover_obstacle_avoidance.rover_geometry import Footprint, normalise_angle
 from rover_obstacle_avoidance.scan_geometry import (free_distance,
                                                     lane_obstruction,
@@ -310,12 +311,20 @@ def _looking(seeker, yaw, world, points=EMPTY, n=1):
 
 
 def test_once_seen_it_never_searches_again():
+    # Never seen again: it faces and drives the remembered heading, looks
+    # round once when that keeps showing nothing (LOOK, not the first-time
+    # SEARCH), and comes back to the remembered heading.
     seeker = MarkerSeeker()
     yaw, _ = _looking(seeker, 0.0, 1.0, n=4)
     assert seeker.target == pytest.approx(1.0, abs=1e-6)
-    for _ in range(200):
+    looks = 0
+    previous = None
+    for _ in range(400):
         yaw, d = _step(seeker, yaw)
         assert d.state != SEARCH
+        looks += d.state == LOOK and previous != LOOK
+        previous = d.state
+    assert looks == 1
     assert seeker.target == pytest.approx(1.0, abs=1e-6), \
         'the remembered heading must not move'
     assert abs(normalise_angle(yaw - 1.0)) < 0.06, 'it turned to face it'
@@ -507,6 +516,65 @@ def test_the_board_further_off_is_driven_up_to():
                       for dy in np.linspace(-0.16, 0.16, 33)])
     seeker, yaw, d = _facing_target(board)
     assert d.state == DRIVE and d.linear > 0.0
+
+
+def _world_board(yaw, distance, centre_y=0.0, half=0.16):
+    """A board fixed in the world, as the rover sees it after turning."""
+    pts = np.array([[distance, centre_y + dy]
+                    for dy in np.linspace(-half, half, 33)])
+    c, s = math.cos(-yaw), math.sin(-yaw)
+    return np.column_stack((c * pts[:, 0] - s * pts[:, 1],
+                            s * pts[:, 0] + c * pts[:, 1]))
+
+
+def test_it_stops_facing_the_marker():
+    """Operator, drive 13: when it stops, the front must face the marker.
+    Arriving off-centre, it turns to face it before holding still."""
+    marker_world = math.radians(4.5)
+    seeker = MarkerSeeker()
+    yaw = 0.0
+    for _ in range(80):
+        board = _world_board(yaw, 0.30 + 0.12, centre_y=0.035)
+        sight = Sighting(normalise_angle(marker_world - yaw))
+        d = seeker.update(board, 0.1, yaw=yaw, sighting=sight,
+                          sighting_age=0.05)
+        yaw = normalise_angle(yaw + d.angular * 0.1)
+        if d.state == ARRIVED:
+            break
+    assert d.state == ARRIVED, d
+    assert abs(math.degrees(normalise_angle(seeker.target - yaw))) <= 3.0
+
+
+def test_a_remembered_marker_that_is_not_there_is_looked_for():
+    """Drive 13: after a long detour the remembered position was 90 deg off
+    and it drove on it, the marker beside it, until time ran out."""
+    seeker = MarkerSeeker()
+    yaw, _ = _looking(seeker, 0.0, 0.0, n=4)
+    states = []
+    for _ in range(200):                # 20 s, never seen again
+        yaw, d = _step(seeker, yaw)
+        states.append(d.state)
+        if d.state == LOOK and d.angular:
+            break
+    assert LOOK in states, sorted(set(states))
+    assert DRIVE in states, 'it drove on memory first'
+    # A sighting during a look ends it.
+    for _ in range(40):
+        yaw, d = _looking(seeker, yaw, 0.0)
+        if d.state != LOOK:
+            break
+    assert d.state != LOOK and seeker._clock - seeker._last_seen < 1.0
+
+
+def test_no_look_round_when_the_board_is_right_there():
+    # Close up the camera loses the marker; the LiDAR still sees its board
+    # along the remembered heading, so the memory is trusted.
+    board = _world_board(0.0, 0.30 + 0.30)
+    seeker = MarkerSeeker()
+    yaw, _ = _looking(seeker, 0.0, 0.0, board, n=4)
+    for _ in range(160):
+        d = seeker.update(board, 0.1, yaw=0.0)
+        assert d.state != LOOK
 
 
 def test_a_block_as_close_as_the_board_would_be_is_not_arrival():
