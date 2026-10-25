@@ -22,6 +22,7 @@ import numpy as np
 
 from rover_obstacle_avoidance.marker_seek import ARRIVED, Sighting
 from rover_obstacle_avoidance.rover_geometry import normalise_angle
+from rover_obstacle_avoidance.scan_geometry import drop_self_returns
 from sim_world import body_collides, cast_scan, scan_to_body_points
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
@@ -158,7 +159,10 @@ def run(seeker, segments, marker, start=(0.0, 0.0, 0.0), steps=1200, dt=0.1,
     for step in range(steps):
         ranges, amin, inc = cast_scan(pose, segments, beams=720,
                                       noise=scan_noise, rng=rng)
-        points = scan_to_body_points(ranges, amin, inc)
+        # As the node does: returns within 2 cm of the body are the rover
+        # seeing itself, and are dropped before the seeker sees them.
+        points = drop_self_returns(scan_to_body_points(ranges, amin, inc),
+                                   seeker.footprint)
         yaw = normalise_angle(pose[2] + gyro_bias * step * dt
                               + rng.normal(0.0, gyro_noise))
         seen_from = history[max(0, len(history) - 1 - latency)]
