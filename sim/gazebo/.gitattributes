@@ -1,0 +1,2 @@
+# These run in WSL: a Windows checkout must not give them CRLF line endings.
+*.sh text eol=lf

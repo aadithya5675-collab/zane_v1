@@ -27,6 +27,10 @@ stack in the drone-swarm project (`HackOrbital-DroneSwarm/sim`):
                                                                                          fx 690 px, 15 fps
 ```
 
+| Gazebo | The rover's webcam (annotated by its own `aruco_target`) | A calibrated run, from ground truth |
+|---|---|---|
+| ![Gazebo](media/gazebo.png) | ![webcam](media/webcam.png) | ![run](media/calibrated_run.png) |
+
 What runs as on the rover: `seek.launch.py` → `rover_navigation.launch.py`, the static
 `base_link → laser` transform with its 180° yaw, `rover_motor_driver` (software PWM through
 lgpio, exactly as `rover_params.yaml` configures it), `imu_node` with the `MPU6050` class
