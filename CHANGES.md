@@ -509,3 +509,61 @@ dead reckoning wrong both ways), on the drive 10 and drive 12 courses: all
 
 Also measured, not changed: straight drives show the LiDAR mounted about 1°
 off the rover's axis (fixed blocks slide back at +0.8–1.2°).
+
+## 7. Gazebo simulation running the real code (2026-11-05)
+
+The Unreal renderer is gone (commit `a0771cb`; its build output went to
+the Recycle Bin and the UE 5.8 install is the operator's to uninstall).
+In its place, `sim/gazebo/`: Gazebo Harmonic in WSL Ubuntu 24.04 running
+this package **unchanged** against emulated hardware, the way the drone
+swarm's simulation runs PX4's real firmware. `sim/gazebo/README.md` has the
+diagram, install and run.
+
+* `rover_motor_driver` drives software PWM through lgpio exactly as
+  `rover_params.yaml` configures it; in the simulation `lgpio` is
+  `sim/gazebo/zane_gazebo/hw/lgpio.py`, whose pins are files that the
+  emulated ESC samples once per 20 ms pulse. Duty → volts is fitted to the
+  floor's speed table; each wheel is a JointController whose force law is
+  the OG555's torque–speed line (kt·ke/R), with gearbox friction, rotor
+  inertia and the ESC's current limit.
+* `imu_node` and the `MPU6050` class talk I2C through `smbus2`; in the
+  simulation that is an emulated bus with a register-level MPU6050 behind
+  it (reset NAK window, sleep, accelerometer standby, DLPF, ±500 °/s,
+  16 bit, 1.8 °/s zero-rate offset, noise) fed by Gazebo's IMU.
+* `/scan` comes from `rplidar_sim`, which samples Gazebo's lidar as the A1
+  spins (13.6 rev/s, 8 kHz, 5 mm noise, 8 % dropout, all measured on this
+  unit) and bins it with sllidar_node's own angle compensation. This is the
+  one piece that is a model rather than the real driver.
+* `marker_node` reads the simulated webcam from a topic.
+
+Changes to this package, all inert on the rover:
+
+| File | Change |
+|---|---|
+| `launch/rover_navigation.launch.py` | `use_sim_time` (default false), `params_file` (default the package's `rover_params.yaml`), `start_lidar` (default true) |
+| `marker_node.py` | `video_device: ros:<topic>` reads frames from a sensor_msgs/Image topic; `/dev/video0` is untouched |
+| `aruco_target.py` | on OpenCV before 4.7 (no `ArucoDetector`), the same detector through `cv2.aruco.detectMarkers` |
+
+The world is drive 12's first scan rebuilt in 3-D (blocks 0.20 m, the
+board 0.31 m with the marker where the camera, corrected for its 3.9°
+mounting yaw, saw it).
+
+**Calibrated to the floor** (`sim/gazebo/tools/calibrate.py`, through the
+real `DutyProfile`): the seven straight duty→speed points of 2026-10-24
+match exactly, and drive 11's turn table within 0.003–0.034 rad/s
+(commanded 0.30/0.38/0.45/0.60/0.80 → floor 0.048/0.176/0.288/0.528/0.848,
+sim 0.054/0.190/0.308/0.562/0.851 rad/s). A rigid tyre turned 2.2–2.6× too
+fast; the fit needed tyre slip (WheelSlip, 0.64 × F/N) with sideways μ
+0.46 — skid-steer tyres slip hard in a pivot and hardly at all rolling.
+
+**Calibrated run** (headless, ground truth from Gazebo): 20° right past
+row 1, 60° left round row 2, 25° right past row 3 — the shape of drives
+12 and 13 — ARRIVED at 46.4 s, bucket 0.142 m from the board, the front
+3.9° off the marker (3 cm off the centre line), no contact (closest
+4.4 cm). Simulation runs at about 0.7× real time with the camera and LiDAR
+rendering.
+
+Not verified: the block and board heights, the camera's height and tilt,
+and the body mass are estimates (the scan only sees the scan plane; nobody
+has weighed the rover). The sand is not in this world — the MuJoCo arena
+remains the place for that.

@@ -1,0 +1,8 @@
+# Laid over src/rover_obstacle_avoidance/config/rover_params.yaml for the
+# simulation, by sim.launch.py. Everything not here is the rover's own
+# configuration, unchanged. Keep this list short: every line is a way the
+# simulation differs from the rover.
+marker_node:
+  ros__parameters:
+    # Gazebo has no V4L2 device; its webcam is a topic.
+    video_device: ros:/sim/camera/image

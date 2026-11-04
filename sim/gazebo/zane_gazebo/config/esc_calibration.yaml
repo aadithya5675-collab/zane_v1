@@ -1,0 +1,59 @@
+# The ESC and tyres, fitted to the floor by tools/calibrate.py. Do not tune
+# by hand: re-run the calibration (it rewrites this file).
+#
+# forward / reverse: (duty %, volts on the motors) from the edge of the
+# deadband outwards. The edges are the bench's: forward from 7.6 (1.52 ms),
+# reverse only cleanly from 7.2 ("reverse jitters at 0.1 and 0.2 below
+# neutral", motor_duty.py). The other duties are the ones timed with the
+# LiDAR on the floor on 2026-10-24 (rover_params.yaml forward_/reverse_
+# speeds and duties); each voltage is the one that makes the simulated rover
+# drive that speed on a straight line.
+forward:
+- [7.6, 0.0]
+- [7.81, 0.4491]
+- [7.85, 0.9422]
+- [7.9, 1.3531]
+- [8.0, 1.7639]
+reverse:
+- [7.22, 0.0]
+- [7.18, 1.0518]
+- [7.15, 1.7365]
+- [7.1, 1.9557]
+battery: 22.2
+# The tyre on the floor. mu_lateral: sideways Coulomb friction, which sets
+# the command a pivot starts at. slip_longitudinal: Gazebo WheelSlip
+# compliance -- a tyre pushing with force F slips by 0.64 * F/N of its
+# rolling speed -- which sets how fast the turn rate rises after that. Both
+# fitted to drive 11's turn table. mu_longitudinal is not fitted (straight
+# runs never reach it); joint_damping 0: no viscous loss in the drive train.
+tyre:
+  mu_lateral: 0.46
+  mu_longitudinal: 0.9
+  joint_damping: 0.0
+  slip_longitudinal: 0.64
+  slip_lateral: 0.0
+# What the fit got (simulated, flat floor, rover alone):
+#   straight: [direction, duty %, floor m/s, sim m/s]
+#   turn: [commanded rad/s, drive 11's turn table rad/s, sim rad/s]
+#   pivot_by_side_speed: [each side m/s, older pivot table rad/s, sim rad/s]
+#     -- shown, not fitted: it disagrees with drive 11's table itself.
+fit:
+  date: '2026-11-05'
+  straight:
+  - [forward, 7.81, 0.07, 0.07]
+  - [forward, 7.85, 0.25, 0.25]
+  - [forward, 7.9, 0.4, 0.4]
+  - [forward, 8.0, 0.55, 0.55]
+  - [reverse, 7.18, 0.29, 0.29]
+  - [reverse, 7.15, 0.54, 0.54]
+  - [reverse, 7.1, 0.62, 0.62]
+  turn:
+  - [0.3, 0.048, 0.054]
+  - [0.38, 0.176, 0.19]
+  - [0.45, 0.288, 0.308]
+  - [0.6, 0.528, 0.562]
+  - [0.8, 0.848, 0.851]
+  pivot_by_side_speed:
+  - [0.33, 0.07, 0.0]
+  - [0.6, 0.4, 0.25]
+  - [0.9, 0.8, 0.855]

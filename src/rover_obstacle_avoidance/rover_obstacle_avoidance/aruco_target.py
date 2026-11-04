@@ -33,6 +33,35 @@ DICTIONARIES = {
 }
 
 
+def _make_detector(dictionary):
+    """An ArUco detector with sub-pixel corners, on any OpenCV 4.
+
+    OpenCV 4.7 moved detection into ``cv2.aruco.ArucoDetector``. Older
+    versions -- Ubuntu 24.04's python3-opencv is 4.6, which is what the
+    Gazebo simulation runs on -- have the same detector as free functions,
+    so they get a small object with the same ``detectMarkers`` method.
+    """
+    if hasattr(cv2.aruco, 'ArucoDetector'):
+        params = cv2.aruco.DetectorParameters()
+        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        return cv2.aruco.ArucoDetector(dictionary, params)
+    params = cv2.aruco.DetectorParameters_create()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    return _LegacyDetector(dictionary, params)
+
+
+class _LegacyDetector:
+    """``ArucoDetector.detectMarkers`` on OpenCV before 4.7."""
+
+    def __init__(self, dictionary, params):
+        self.dictionary = dictionary
+        self.params = params
+
+    def detectMarkers(self, gray):  # noqa: N802 -- OpenCV's name
+        return cv2.aruco.detectMarkers(gray, self.dictionary,
+                                       parameters=self.params)
+
+
 class Sighting:
     """One detection of the target: a line of sight in the body frame."""
 
@@ -68,11 +97,8 @@ class MarkerLocator:
         self.camera_x = float(camera_x)
         self.camera_y = float(camera_y)
         self.camera_yaw = math.radians(float(camera_yaw_deg))
-        params = cv2.aruco.DetectorParameters()
-        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-        self.detector = cv2.aruco.ArucoDetector(
-            cv2.aruco.getPredefinedDictionary(DICTIONARIES[dictionary]),
-            params)
+        self.detector = _make_detector(
+            cv2.aruco.getPredefinedDictionary(DICTIONARIES[dictionary]))
 
     def focal_px(self, width):
         """Horizontal focal length in pixels for a frame ``width`` wide."""

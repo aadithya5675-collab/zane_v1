@@ -27,6 +27,10 @@ Examples:
 Launch arguments are passed as ``name:=value``. ``ros2 launch`` has no ``-p``
 flag -- that belongs to ``ros2 run`` -- and passing one here launches the
 defaults instead of what was asked for.
+
+The Gazebo simulation (sim/gazebo) runs this same file with
+``use_sim_time:=true start_lidar:=false`` and its own ``params_file``: this
+config plus the one sim-only line (the camera comes from a topic).
 """
 import os
 
@@ -35,13 +39,13 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
-from launch_ros.actions import Node
+from launch_ros.actions import Node, SetParameter
 
 
 def generate_launch_description():
     """Build the launch description for the selected mode."""
     pkg_dir = get_package_share_directory('rover_obstacle_avoidance')
-    config_file = os.path.join(pkg_dir, 'config', 'rover_params.yaml')
+    config_file = LaunchConfiguration('params_file')
 
     mode = LaunchConfiguration('mode')
     autonomous = PythonExpression(["'", mode, "' == 'autonomous'"])
@@ -94,6 +98,17 @@ def generate_launch_description():
             'require_imu', default_value='false',
             description='Hold the rover still unless a fresh IMU heading is '
                         'arriving. For runs only worth doing measured.'),
+        DeclareLaunchArgument(
+            'params_file',
+            default_value=os.path.join(pkg_dir, 'config', 'rover_params.yaml'),
+            description='Parameter file for every node.'),
+        DeclareLaunchArgument(
+            'use_sim_time', default_value='false',
+            description='Run every node on /clock (the Gazebo simulation).'),
+        DeclareLaunchArgument(
+            'start_lidar', default_value='true',
+            description='Start sllidar_node. False when something else '
+                        'publishes /scan (the Gazebo simulation).'),
     ]
 
     # The LiDAR sits at the centre of the deck, so the only transform between
@@ -113,7 +128,8 @@ def generate_launch_description():
             'inverted': False,
             'angle_compensate': True,
             'scan_mode': LaunchConfiguration('scan_mode'),
-        }], output='screen')
+        }], output='screen',
+        condition=IfCondition(LaunchConfiguration('start_lidar')))
 
     # The core pinning and the real-time priority travel together: pinning
     # only matters because the thread is real-time, and a real-time thread
@@ -189,6 +205,8 @@ def generate_launch_description():
         condition=IfCondition(seek))
 
     return LaunchDescription(arguments + [
+        SetParameter(name='use_sim_time',
+                     value=LaunchConfiguration('use_sim_time')),
         tf_laser_node, lidar_node, motor_driver_node, motor_driver_node_plain,
         imu_node, navigator_node, avoidance_node, teleop_node, image_node,
         marker_node,

@@ -21,6 +21,10 @@ Silence means "not seen": a stalled camera can only ever look like a lost
 marker, never like a marker still straight ahead.
 
 All the geometry is in :mod:`aruco_target`, which has no ROS in it.
+
+``video_device`` may also be ``ros:<topic>``: frames then come from a
+sensor_msgs/Image topic instead of V4L2 -- the Gazebo simulation's camera
+(sim/gazebo), or a recorded bag. Everything after the capture is the same.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import math
@@ -29,10 +33,82 @@ import time
 
 import cv2
 from geometry_msgs.msg import PoseStamped
+import numpy as np
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rover_obstacle_avoidance.aruco_target import MarkerLocator
+from sensor_msgs.msg import Image
 from std_msgs.msg import String
+
+
+class RosImageCapture:
+    """The part of ``cv2.VideoCapture`` this node uses, fed by an Image topic.
+
+    ``read`` blocks for the next frame, like a camera, and hands it over as
+    BGR. Frames that arrive while nobody is reading replace each other, so
+    the capture loop always gets the newest one.
+    """
+
+    ENCODINGS = {'rgb8': (3, cv2.COLOR_RGB2BGR), 'bgr8': (3, None),
+                 'mono8': (1, None), 'rgba8': (4, cv2.COLOR_RGBA2BGR),
+                 'bgra8': (4, cv2.COLOR_BGRA2BGR)}
+
+    def __init__(self, node, topic, timeout=2.0):
+        self._node = node
+        self._timeout = timeout
+        self._ready = threading.Condition()
+        self._frame = None
+        self._size = (0, 0)
+        self._sub = node.create_subscription(Image, topic, self._image_cb,
+                                             qos_profile_sensor_data)
+
+    def _image_cb(self, msg):
+        channels, conversion = self.ENCODINGS.get(msg.encoding, (None, None))
+        if channels is None:
+            self._node.get_logger().error(
+                f'unsupported image encoding {msg.encoding!r}',
+                throttle_duration_sec=5.0)
+            return
+        rows = np.frombuffer(msg.data, dtype=np.uint8).reshape(
+            msg.height, msg.step)
+        frame = rows[:, :msg.width * channels].reshape(
+            msg.height, msg.width, channels)
+        if conversion is not None:
+            frame = cv2.cvtColor(frame, conversion)
+        elif channels == 1:
+            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+        else:
+            frame = frame.copy()
+        with self._ready:
+            self._frame = frame
+            self._size = (msg.width, msg.height)
+            self._ready.notify_all()
+
+    def isOpened(self):  # noqa: N802 -- cv2.VideoCapture's name
+        return self._sub is not None
+
+    def read(self):
+        with self._ready:
+            if self._frame is None:
+                self._ready.wait(self._timeout)
+            frame, self._frame = self._frame, None
+        return frame is not None, frame
+
+    def set(self, prop, value):
+        return False
+
+    def get(self, prop):
+        if prop == cv2.CAP_PROP_FRAME_WIDTH:
+            return float(self._size[0])
+        if prop == cv2.CAP_PROP_FRAME_HEIGHT:
+            return float(self._size[1])
+        return 0.0
+
+    def release(self):
+        if self._sub is not None:
+            self._node.destroy_subscription(self._sub)
+            self._sub = None
 
 
 class MarkerNode(Node):
@@ -103,6 +179,10 @@ class MarkerNode(Node):
     def _open_camera(self):
         get = lambda name: self.get_parameter(name).value  # noqa: E731
         device = str(get('video_device'))
+        if device.startswith('ros:'):
+            self._cap = RosImageCapture(self, device[len('ros:'):])
+            self.get_logger().info(f'camera frames from topic {device[4:]}')
+            return
         cap = cv2.VideoCapture(device, cv2.CAP_V4L2)
         if not cap.isOpened():
             self.get_logger().error(

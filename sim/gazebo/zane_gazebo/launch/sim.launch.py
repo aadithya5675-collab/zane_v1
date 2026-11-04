@@ -1,0 +1,202 @@
+"""The rover in Gazebo, running its own code against emulated hardware.
+
+    ros2 launch zane_gazebo sim.launch.py                 # with the GUI
+    ros2 launch zane_gazebo sim.launch.py gui:=false      # headless
+
+In order:
+
+1. Gazebo Harmonic with worlds/marker_course.sdf (server, and the GUI
+   unless gui:=false), and ros_gz_bridge for /clock, the webcam and the
+   ground truth.
+2. The rover's hardware, emulated: esc_sim (the ESC and four OG555s behind
+   lgpio), mpu6050_sim (I2C bus 1 behind smbus2), rplidar_sim (the A1 and
+   the /scan sllidar_node would publish).
+3. When the simulation is live (wait_ready), the rover's own software:
+   rover_obstacle_avoidance's seek.launch.py, unchanged, with
+   use_sim_time:=true start_lidar:=false and params_file = rover_params.yaml
+   with config/sim_overrides.yaml laid over it -- and hw/ first on
+   PYTHONPATH, so the motor driver's lgpio and the IMU driver's smbus2 are
+   the emulated ones.
+4. run_monitor, which writes the run's report into run_dir.
+"""
+import os
+import time
+
+from ament_index_python.packages import (get_package_prefix,
+                                         get_package_share_directory)
+from launch import LaunchDescription
+from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess,
+                            IncludeLaunchDescription, OpaqueFunction,
+                            RegisterEventHandler, SetEnvironmentVariable)
+from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+import yaml
+
+WORLD = 'marker_course'
+
+
+def _merge(base, over):
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def _gui_config(path, camera_pose):
+    """Gazebo's default GUI with the webcam beside the 3D view."""
+    source = os.path.join(get_package_prefix('gz_sim_vendor'), 'opt',
+                          'gz_sim_vendor', 'share', 'gz', 'gz-sim8', 'gui',
+                          'gui.config')
+    with open(source) as handle:
+        text = handle.read()
+    text = text.replace('show_again="true"', 'show_again="false"')
+    text = text.replace('<width>1000</width>', '<width>1600</width>')
+    text = text.replace('<height>845</height>', '<height>950</height>')
+    text = text.replace('<dialog_on_exit>true</dialog_on_exit>',
+                        '<dialog_on_exit>false</dialog_on_exit>')
+    text = text.replace('<start_paused>true</start_paused>',
+                        '<start_paused>false</start_paused>')
+    text = text.replace('<camera_pose>-6 0 6 0 0.5 0</camera_pose>',
+                        f'<camera_pose>{camera_pose}</camera_pose>')
+    # the inspector and entity tree give way to what the rover's camera sees
+    for plugin in ('ComponentInspector', 'EntityTree'):
+        start = text.find(f'<plugin filename="{plugin}"')
+        if start >= 0:
+            end = text.find('</plugin>', start) + len('</plugin>')
+            text = text[:start] + text[end:]
+    text += """
+<plugin filename="ImageDisplay" name="Webcam: what marker_node sees">
+  <gz-gui>
+    <title>Webcam (Lenovo FHD, 1280x720)</title>
+    <property type="string" key="state">docked</property>
+  </gz-gui>
+  <topic>/zane/camera/image</topic>
+  <topic_picker>false</topic_picker>
+</plugin>
+"""
+    with open(path, 'w') as handle:
+        handle.write(text)
+
+
+def _setup(context):
+    share = get_package_share_directory('zane_gazebo')
+    lib = os.path.join(get_package_prefix('zane_gazebo'), 'lib', 'zane_gazebo')
+    rover_share = get_package_share_directory('rover_obstacle_avoidance')
+    run_dir = os.path.expanduser(LaunchConfiguration('run_dir').perform(context))
+    if not run_dir:
+        run_dir = os.path.expanduser(
+            os.path.join('~', 'zane_sim', 'runs', time.strftime('%Y%m%d_%H%M%S')))
+    os.makedirs(run_dir, exist_ok=True)
+
+    # The rover's configuration, with the few sim-only lines laid over it.
+    with open(os.path.join(rover_share, 'config', 'rover_params.yaml')) as f:
+        params = yaml.safe_load(f)
+    with open(os.path.join(share, 'config', 'sim_overrides.yaml')) as f:
+        _merge(params, yaml.safe_load(f))
+    params_file = os.path.join(run_dir, 'rover_params_sim.yaml')
+    with open(params_file, 'w') as f:
+        f.write('# rover_params.yaml + zane_gazebo/config/sim_overrides.yaml\n')
+        yaml.safe_dump(params, f, sort_keys=False)
+
+    world = os.path.join(share, 'worlds', f'{WORLD}.sdf')
+    resources = os.pathsep.join(filter(None, [
+        os.path.join(share, 'models'), os.environ.get('GZ_SIM_RESOURCE_PATH')]))
+    gz_env = {'GZ_SIM_RESOURCE_PATH': resources}
+    calibration = os.path.join(share, 'config', 'esc_calibration.yaml')
+    gui_config = os.path.join(run_dir, 'gui.config')
+    _gui_config(gui_config, LaunchConfiguration('camera_pose').perform(context))
+
+    server = ExecuteProcess(
+        name='gz_server', output='screen', additional_env=gz_env,
+        cmd=['gz', 'sim', '-s', '-r', '-v', '2', world])
+    actions = [
+        server,
+        # without the world there is nothing to run: stop everything
+        RegisterEventHandler(OnProcessExit(
+            target_action=server,
+            on_exit=[EmitEvent(event=Shutdown(reason='Gazebo exited'))])),
+        ExecuteProcess(
+            name='gz_gui', output='log', additional_env=gz_env,
+            cmd=['gz', 'sim', '-g', '--gui-config', gui_config],
+            condition=IfCondition(LaunchConfiguration('gui'))),
+        Node(package='ros_gz_bridge', executable='parameter_bridge',
+             name='zane_gz_bridge', output='log',
+             parameters=[{'config_file': os.path.join(
+                 share, 'config', 'bridge.yaml')}]),
+        # -------------------------------------------- the rover's hardware
+        ExecuteProcess(
+            name='esc_sim', output='screen',
+            cmd=[os.path.join(lib, 'esc_sim'), '--world', WORLD,
+                 '--calibration', calibration]),
+        ExecuteProcess(
+            name='mpu6050_sim', output='screen',
+            cmd=[os.path.join(lib, 'mpu6050_sim'), '--bus', '1']),
+        Node(package='zane_gazebo', executable='rplidar_sim',
+             name='rplidar_a1_sim', output='screen',
+             parameters=[{'use_sim_time': True}]),
+    ]
+
+    # ------------------------------------------- the rover's own software
+    wait = ExecuteProcess(
+        name='wait_ready', output='screen',
+        cmd=[os.path.join(lib, 'wait_ready'), '--world', WORLD])
+    hw = os.path.join(share, 'hw')
+    rover = [
+        SetEnvironmentVariable(
+            'PYTHONPATH', os.pathsep.join(filter(None, [
+                hw, os.environ.get('PYTHONPATH')]))),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                os.path.join(rover_share, 'launch', 'seek.launch.py')),
+            launch_arguments={
+                'use_sim_time': 'true',
+                'start_lidar': 'false',
+                'params_file': params_file,
+                'realtime_motor': LaunchConfiguration('realtime_motor'),
+            }.items()),
+        Node(package='zane_gazebo', executable='run_monitor',
+             name='run_monitor', output='screen',
+             parameters=[{'use_sim_time': True,
+                          'course': os.path.join(share, 'worlds',
+                                                 f'{WORLD}.json'),
+                          'run_dir': run_dir,
+                          'timeout': float(LaunchConfiguration(
+                              'timeout').perform(context))}]),
+    ]
+    actions += [wait, RegisterEventHandler(OnProcessExit(
+        target_action=wait,
+        on_exit=lambda event, _: rover if event.returncode == 0 else []))]
+    print(f'[sim.launch] run directory: {run_dir}')
+    return actions
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('gui', default_value='true',
+                              description='Open the Gazebo GUI.'),
+        DeclareLaunchArgument(
+            'run_dir', default_value='',
+            description='Where the report, the merged parameters and the GUI '
+                        'config go (default ~/zane_sim/runs/<time>).'),
+        DeclareLaunchArgument(
+            'timeout', default_value='240.0',
+            description='Simulated seconds before the monitor calls the run '
+                        'a failure.'),
+        DeclareLaunchArgument(
+            'realtime_motor', default_value='true',
+            description='As on the rover: the motor driver pinned to core 3 '
+                        'asking for SCHED_FIFO (refused without rtprio, and '
+                        'then it says so and carries on).'),
+        DeclareLaunchArgument(
+            'camera_pose', default_value='-1.3 -1.4 1.6 0 0.45 0.55',
+            description='GUI camera: x y z roll pitch yaw.'),
+        SetEnvironmentVariable('ZANE_SIM_ROOT', os.environ.get(
+            'ZANE_SIM_ROOT', '/dev/shm/zane_sim')),
+        OpaqueFunction(function=_setup),
+    ])

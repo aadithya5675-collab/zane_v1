@@ -4,6 +4,9 @@ A physics model of the Caterpillar Autonomy Challenge arena and of *this*
 rover (built from the CAD export), so the autonomy stack can be driven
 thousands of times before it is driven once on sand.
 
+For the rover's actual ROS 2 code running unchanged against emulated
+hardware (Gazebo Harmonic in WSL), see [gazebo/README.md](gazebo/README.md).
+
 ```bash
 pip install mujoco trimesh opencv-python scipy pyyaml networkx
 python sim/prepare_assets.py "path/to/Rover Test'27.stl"   # once, after CAD changes

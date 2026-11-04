@@ -1,0 +1,3 @@
+# copied from sim/assets/rover_v2 by gen_models.py and tools/sync.sh
+zane_gazebo/models/zane_rover/meshes/
+__pycache__/
