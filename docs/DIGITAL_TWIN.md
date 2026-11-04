@@ -53,7 +53,7 @@ flowchart LR
 | Floor course of drives 11–13 | **done** | calibrated seek: ARRIVED 46 s, bucket 0.14 m from the board, 0 contacts — the route the real drives took |
 | **2026 competition arena** (rulebook p. 3, 8–9, 12–15), random per run | **done** | seed 7: the real code crossed into the excavation zone at 52.8 s, 0 rock contacts, 0 craters → 300/300 travel automation |
 | Judge model (zones, rock/crater/wall contacts, travel-automation points) | **done** | `run_monitor` → `report.json` `competition:` |
-| **v2 rear excavator in CAD** | **done (unsaved branch)** | Fusion interference analysis: no clashes in dig / carry / dump; dig 15 mm below the tyres, carry 52 mm clear |
+| **v2 rear excavator in CAD** | **done** — saved in Fusion as `Zane v2 - rear excavator` (New Project, v1) | Fusion interference analysis: no clashes in dig / carry / dump; dig 15 mm below the tyres, carry 52 mm clear |
 | v2 geometry in the simulation | next | needs the weights (Phase 2) |
 | Planner footprint with a rear overhang (`rear_extra`) | next | `Footprint` only has `front_extra` today |
 | Excavation & dump control code (lift motor, servo) | not started | no ROS code drives the bucket yet |

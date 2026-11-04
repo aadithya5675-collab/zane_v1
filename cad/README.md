@@ -3,7 +3,8 @@
 The rover is designed in Autodesk Fusion. The master design is **`Rover Test'27`** in the
 Fusion project *New Project*; this folder holds what is derived from it: the **v2 branch**
 with the excavation and dump mechanism moved to the back, its fabrication files, and the
-scripts that built it.
+scripts that built it. The branch is saved in Fusion beside the master as **`Zane v2 -
+rear excavator`** (*New Project*, version 1, saved 2026-11-05).
 
 | Path | What |
 |---|---|
@@ -108,11 +109,11 @@ nominal 8.0 and meant as a press fit):
   in this nested assembly while the branch was not the active document, and the active
   document belonged to someone else working in Fusion at the time. In Fusion: *Assemble →
   As-built Joint*, bucket and servo, *Revolute*, pick the bucket's Ø10 hub — limits ±135°.
-* **Nothing is saved to the cloud.** The branch is open in Fusion as an unsaved
-  "Untitled" design; the `.f3d` here is the record. Save it into the project when you are
-  happy with it. The master `Rover Test'27` shows as modified only because screenshots
-  toggled part visibility while it was being read; everything was switched back on. Close
-  it without saving.
+* **Saved on request** (2026-11-05) as `Zane v2 - rear excavator`, version 1, in *New
+  Project*, next to the master; the `.f3d` here is the same design. The master `Rover
+  Test'27` was never saved: it shows as modified only because screenshots toggled part
+  visibility while it was being read (everything was switched back on). Close it without
+  saving.
 * **Masses**: every body in the master is "Steel" as a placeholder, so no mass from the
   CAD is meaningful yet; `parts.json` has the volumes for when the weights are in.
 
