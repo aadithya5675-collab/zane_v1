@@ -42,11 +42,6 @@ shows speed, slip and sinkage, the PWM duty, battery volts/amps/Wh, motor
 currents, servo torque as a share of its 60 kg-cm, and the payload against
 the 1 kg target.
 
-**Photoreal view:** `python sim/view_unreal.py` runs the same physics and
-has Unreal Engine 5.8 draw it (Lumen, sky and sun, the rover's webcam view,
-same keys). Build the Unreal side once with `python sim/unreal/build.py`;
-see [unreal/README.md](unreal/README.md).
-
 ### What is modelled
 
 | | |
