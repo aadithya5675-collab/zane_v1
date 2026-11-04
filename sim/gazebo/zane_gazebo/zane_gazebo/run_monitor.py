@@ -57,6 +57,20 @@ def _segment_distance(p, a, b):
     return math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy)
 
 
+def _inside(point, poly):
+    """Whether ``point`` lies inside the convex polygon ``poly``."""
+    sign = 0
+    for i in range(len(poly)):
+        (ax, ay), (bx, by) = poly[i], poly[(i + 1) % len(poly)]
+        cross = (bx - ax) * (point[1] - ay) - (by - ay) * (point[0] - ax)
+        if cross != 0.0:
+            if sign == 0:
+                sign = 1 if cross > 0 else -1
+            elif (cross > 0) != (sign > 0):
+                return False
+    return True
+
+
 def _separated(p, q):
     for poly in (p, q):
         for i in range(len(poly)):
@@ -109,11 +123,21 @@ class RunMonitor(Node):
         self.obstacles = [('board', rectangle(
             face[0] + math.cos(yaw) * 0.015, face[1] + math.sin(yaw) * 0.015,
             yaw, 0.03, board['width']))]
+        self.blocks = {}
         for k, block in enumerate(self.course['blocks']):
-            self.obstacles.append((f'{block["kind"]}_{k}', rectangle(
+            name = f'{block["kind"]}_{k}'
+            self.blocks[name] = block
+            self.obstacles.append((name, rectangle(
                 block['x'], block['y'], block['yaw'], block['length'],
                 block['depth'])))
         self.marker = tuple(board['marker'])
+        # The competition arena: what the judges would count (rulebook p. 8).
+        self.arena = self.course.get('arena')
+        self.events = {'left_start': None, 'entered_excavation': None,
+                       'rock_contacts': [], 'crater_crossings': [],
+                       'excavation_rock_contacts': [], 'column_contacts': [],
+                       'board_contacts': [], 'wall_contacts': []}
+        self._touching = set()
 
         self.start = None
         self.path = []                 # (t, x, y, yaw, v)
@@ -146,6 +170,7 @@ class RunMonitor(Node):
         v = math.hypot(msg.twist.twist.linear.x, msg.twist.twist.linear.y)
         self.path.append((t - self.start, p.x, p.y, yaw, v))
         outline = body(p.x, p.y, yaw, *self.dims)
+        touching = set()
         for name, poly in self.obstacles:
             if abs(poly[0][0] - p.x) > 1.2 or abs(poly[0][1] - p.y) > 1.2:
                 continue
@@ -154,6 +179,54 @@ class RunMonitor(Node):
                 self.closest[name] = gap
             if gap <= 0.0:
                 self.contacts.append((t - self.start, name))
+                touching.add(name)
+        if self.arena is not None:
+            self._judge(t - self.start, outline, touching)
+
+    def _judge(self, t, outline, touching):
+        """Count what the arena judges count, from the ground truth."""
+        a = self.arena
+        zones = a['zones']
+        xs = [x for x, _ in outline]
+        if self.events['left_start'] is None and not any(
+                zones['start']['x0'] <= x <= zones['start']['x1']
+                and zones['start']['y0'] <= y <= zones['start']['y1']
+                for x, y in outline):
+            self.events['left_start'] = round(t, 2)
+        # "any part of the robot has crossed into the excavation zone"
+        if (self.events['entered_excavation'] is None
+                and max(xs) >= zones['excavation']['x0']):
+            self.events['entered_excavation'] = round(t, 2)
+            self.get_logger().info(f'crossed into the excavation zone at '
+                                   f'{t:.1f} s')
+        for name in touching - self._touching:      # a new contact
+            block = self.blocks.get(name, {'kind': name})
+            if block['kind'] == 'rock':
+                key = ('rock_contacts' if block.get('zone') == 'obstacle'
+                       else 'excavation_rock_contacts')
+            else:
+                key = f'{block["kind"]}_contacts'
+            self.events.setdefault(key, []).append((round(t, 2), name))
+            self.get_logger().warn(f'contact with {name} at {t:.1f} s')
+        for k, crater in enumerate(a['craters']):
+            key = f'crater_{k}'
+            centre = (crater['x'], crater['y'])
+            depth_in = crater['d'] / 2 - (0.0 if _inside(centre, outline) else min(
+                _segment_distance(centre, outline[i], outline[(i + 1) % 4])
+                for i in range(4)))
+            if depth_in > 0.05:                     # a wheel's width over it
+                touching.add(key)
+                if key not in self._touching:
+                    self.events['crater_crossings'].append((round(t, 2), key))
+                    self.get_logger().warn(f'drove over {key} at {t:.1f} s')
+        if (min(xs) < 0.0 or max(xs) > a['length']
+                or min(y for _, y in outline) < 0.0
+                or max(y for _, y in outline) > a['width']):
+            touching.add('wall')
+            if 'wall' not in self._touching:
+                self.events['wall_contacts'].append((round(t, 2), 'wall'))
+                self.get_logger().error(f'hit the arena wall at {t:.1f} s')
+        self._touching = touching
 
     def _status_cb(self, msg):
         match = SEEK.search(msg.data)
@@ -216,6 +289,8 @@ class RunMonitor(Node):
             'closest_m': {name: round(gap, 3) for name, gap in nearest},
             'seek_states': self.states,
         }
+        if self.arena is not None:
+            report['competition'] = self._score()
         with open(os.path.join(self.run_dir, 'report.json'), 'w') as out:
             json.dump(report, out, indent=1)
         with open(os.path.join(self.run_dir, 'path.csv'), 'w', newline='') as out:
@@ -230,6 +305,31 @@ class RunMonitor(Node):
             f'{len(self.contacts)} contact samples, path '
             f'{length:.2f} m. Report: {self.run_dir}')
 
+    def _score(self):
+        """What a judge would write down for travel automation (p. 7-8).
+
+        300 points if the rover crossed from the starting zone into the
+        excavation zone hands-free, less 20 for each contact with a rock or
+        drive across a crater in the obstacle zone. Only the travel part:
+        the excavation and berm scores need sand, which this world has not.
+        """
+        e = self.events
+        penalties = len(e['rock_contacts']) + len(e['crater_crossings'])
+        crossed = e['entered_excavation'] is not None
+        return {
+            'arena_seed': self.arena.get('seed'),
+            'left_start_s': e['left_start'],
+            'entered_excavation_s': e['entered_excavation'],
+            'rock_contacts': e['rock_contacts'],
+            'crater_crossings': e['crater_crossings'],
+            'other_contacts': {k: v for k, v in e.items()
+                               if k.endswith('_contacts')
+                               and k != 'rock_contacts' and v},
+            'travel_automation_points': (300 - 20 * penalties) if crossed else 0,
+            'note': 'travel automation only; one camera scores 60 of the 120 '
+                    'camera points (rulebook p. 2)',
+        }
+
     def _plot(self, report):
         try:
             import matplotlib
@@ -237,11 +337,32 @@ class RunMonitor(Node):
             import matplotlib.pyplot as plt
         except ImportError:
             return
-        fig, ax = plt.subplots(figsize=(8, 7))
+        arena = self.arena
+        fig, ax = plt.subplots(figsize=(11, 6.5) if arena else (8, 7))
+        if arena:
+            colours = {'start': '#2ca02c', 'excavation': '#ff7f0e',
+                       'construction': '#9467bd'}
+            for name, z in arena['zones'].items():
+                if name in colours:
+                    ax.add_patch(plt.Rectangle(
+                        (z['x0'], z['y0']), z['x1'] - z['x0'], z['y1'] - z['y0'],
+                        fill=True, alpha=0.08, color=colours[name], lw=0))
+                    ax.text(z['x0'] + 0.08, z['y0'] + 0.08, name, fontsize=8,
+                            color=colours[name])
+            tg = arena['target']
+            ax.add_patch(plt.Rectangle(
+                (tg['x'] - tg['length'] / 2, tg['y'] - tg['width'] / 2),
+                tg['length'], tg['width'], fill=False, color='#d62728', lw=1.2))
+            for c in arena['craters']:
+                ax.add_patch(plt.Circle((c['x'], c['y']), c['d'] / 2,
+                                        color='#8c564b', alpha=0.35, lw=0))
+            ax.add_patch(plt.Rectangle((0, 0), arena['length'], arena['width'],
+                                       fill=False, color='k', lw=1.5))
         for name, poly in self.obstacles:
             xs, ys = zip(*(poly + poly[:1]))
             colour = '#8a6d3b' if name == 'board' else (
-                '#777' if name.startswith('block') else '#bbb')
+                '#777' if name.startswith(('block', 'rock', 'column'))
+                else '#bbb')
             ax.fill(xs, ys, color=colour, alpha=0.8, lw=0)
         ax.plot(*self.marker, 'k*', ms=12, label='marker')
         xs = [p[1] for p in self.path]
@@ -252,15 +373,26 @@ class RunMonitor(Node):
             bx, by = zip(*(outline + outline[:1]))
             ax.plot(bx, by, color=colour, lw=1.5)
         ax.set_aspect('equal')
-        ax.set_xlim(min(xs + [0]) - 0.8, max(xs + [3.2]) + 0.5)
-        ax.set_ylim(min(ys + [-1.0]) - 0.8, max(ys + [1.0]) + 0.8)
+        if arena:
+            ax.set_xlim(-0.2, arena['length'] + 0.2)
+            ax.set_ylim(-0.2, arena['width'] + 0.2)
+        else:
+            ax.set_xlim(min(xs + [0]) - 0.8, max(xs + [3.2]) + 0.5)
+            ax.set_ylim(min(ys + [-1.0]) - 0.8, max(ys + [1.0]) + 0.8)
         ax.grid(alpha=0.3)
         ax.legend(loc='upper left', fontsize=8)
-        ax.set_title(
-            f'{report["result"]}: {report["time_s"]} s, bucket '
-            f'{report["bucket_to_board_m"]} m from board, front '
-            f'{report["front_off_marker_deg"]:+} deg off marker, '
-            f'{report["contacts"]} contacts', fontsize=9)
+        title = (f'{report["result"]}: {report["time_s"]} s, bucket '
+                 f'{report["bucket_to_board_m"]} m from board, front '
+                 f'{report["front_off_marker_deg"]:+} deg off marker, '
+                 f'{report["contacts"]} contacts')
+        if arena:
+            comp = report['competition']
+            title += (f'\narena seed {comp["arena_seed"]}: excavation zone at '
+                      f'{comp["entered_excavation_s"]} s, '
+                      f'{len(comp["rock_contacts"])} rock contacts, '
+                      f'{len(comp["crater_crossings"])} craters crossed -> '
+                      f'travel automation {comp["travel_automation_points"]} pts')
+        ax.set_title(title, fontsize=9)
         fig.tight_layout()
         fig.savefig(os.path.join(self.run_dir, 'run.png'), dpi=110)
         plt.close(fig)

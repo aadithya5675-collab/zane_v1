@@ -2,12 +2,17 @@
 
     ros2 launch zane_gazebo sim.launch.py                 # with the GUI
     ros2 launch zane_gazebo sim.launch.py gui:=false      # headless
+    ros2 launch zane_gazebo sim.launch.py world:=arena    # 2026 arena, random
+    ros2 launch zane_gazebo sim.launch.py world:=arena seed:=7
 
 In order:
 
-1. Gazebo Harmonic with worlds/marker_course.sdf (server, and the GUI
-   unless gui:=false), and ros_gz_bridge for /clock, the webcam and the
-   ground truth.
+1. Gazebo Harmonic with the world (server, and the GUI unless gui:=false),
+   and ros_gz_bridge for /clock, the webcam and the ground truth. The
+   world is worlds/marker_course.sdf (the floor course of drives 11-13) or,
+   with world:=arena, the 2026 competition arena drawn by zane_gazebo.arena
+   into the run directory: rocks, craters and the start pose at random
+   within the rulebook's limits, the seed printed and kept.
 2. The rover's hardware, emulated: esc_sim (the ESC and four OG555s behind
    lgpio), mpu6050_sim (I2C bus 1 behind smbus2), rplidar_sim (the A1 and
    the /scan sllidar_node would publish).
@@ -19,6 +24,7 @@ In order:
    the emulated ones.
 4. run_monitor, which writes the run's report into run_dir.
 """
+import json
 import os
 import time
 
@@ -35,8 +41,9 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import yaml
+from zane_gazebo import arena
 
-WORLD = 'marker_course'
+DEFAULT_CAMERA = '-1.3 -1.4 1.6 0 0.45 0.55'
 
 
 def _merge(base, over):
@@ -104,13 +111,42 @@ def _setup(context):
         f.write('# rover_params.yaml + zane_gazebo/config/sim_overrides.yaml\n')
         yaml.safe_dump(params, f, sort_keys=False)
 
-    world = os.path.join(share, 'worlds', f'{WORLD}.sdf')
-    resources = os.pathsep.join(filter(None, [
-        os.path.join(share, 'models'), os.environ.get('GZ_SIM_RESOURCE_PATH')]))
+    model_dirs = [os.path.join(share, 'models')]
+    choice = LaunchConfiguration('world').perform(context)
+    camera_pose = LaunchConfiguration('camera_pose').perform(context)
+    if choice == 'arena':
+        # The competition arena, drawn afresh as the judges would: a random
+        # seed unless one is given, kept in the run directory with the layout.
+        seed_text = LaunchConfiguration('seed').perform(context)
+        seed = (int(time.time()) % 100000 if seed_text in ('', 'random')
+                else int(seed_text))
+        world, layout = arena.build(
+            run_dir, seed, os.path.join(share, 'models', 'cac2026_sand',
+                                        'sand_albedo.jpg'),
+            glass_walls=LaunchConfiguration('glass_walls').perform(context)
+            == 'true',
+            target=LaunchConfiguration('target').perform(context))
+        world_name = 'cac2026_arena'
+        model_dirs.insert(0, os.path.join(run_dir, 'models'))
+        course = os.path.join(run_dir, 'course.json')
+        with open(os.path.join(share, 'worlds', 'marker_course.json')) as f:
+            body = json.load(f)['body']
+        with open(course, 'w') as f:
+            json.dump(arena.course_json(layout, body), f, indent=1)
+        if camera_pose == DEFAULT_CAMERA:
+            camera_pose = '-1.6 -2.2 4.2 0 0.62 0.5'
+        print(f'[sim.launch] arena seed {seed}: {len(layout["rocks"])} rocks, '
+              f'{len(layout["craters"])} craters, start {layout["start"]}')
+    else:
+        world_name = 'marker_course'
+        world = os.path.join(share, 'worlds', 'marker_course.sdf')
+        course = os.path.join(share, 'worlds', 'marker_course.json')
+    resources = os.pathsep.join(filter(None, model_dirs + [
+        os.environ.get('GZ_SIM_RESOURCE_PATH')]))
     gz_env = {'GZ_SIM_RESOURCE_PATH': resources}
     calibration = os.path.join(share, 'config', 'esc_calibration.yaml')
     gui_config = os.path.join(run_dir, 'gui.config')
-    _gui_config(gui_config, LaunchConfiguration('camera_pose').perform(context))
+    _gui_config(gui_config, camera_pose)
 
     server = ExecuteProcess(
         name='gz_server', output='screen', additional_env=gz_env,
@@ -132,7 +168,7 @@ def _setup(context):
         # -------------------------------------------- the rover's hardware
         ExecuteProcess(
             name='esc_sim', output='screen',
-            cmd=[os.path.join(lib, 'esc_sim'), '--world', WORLD,
+            cmd=[os.path.join(lib, 'esc_sim'), '--world', world_name,
                  '--calibration', calibration]),
         ExecuteProcess(
             name='mpu6050_sim', output='screen',
@@ -145,7 +181,7 @@ def _setup(context):
     # ------------------------------------------- the rover's own software
     wait = ExecuteProcess(
         name='wait_ready', output='screen',
-        cmd=[os.path.join(lib, 'wait_ready'), '--world', WORLD])
+        cmd=[os.path.join(lib, 'wait_ready'), '--world', world_name])
     hw = os.path.join(share, 'hw')
     rover = [
         SetEnvironmentVariable(
@@ -163,8 +199,7 @@ def _setup(context):
         Node(package='zane_gazebo', executable='run_monitor',
              name='run_monitor', output='screen',
              parameters=[{'use_sim_time': True,
-                          'course': os.path.join(share, 'worlds',
-                                                 f'{WORLD}.json'),
+                          'course': course,
                           'run_dir': run_dir,
                           'timeout': float(LaunchConfiguration(
                               'timeout').perform(context))}]),
@@ -194,8 +229,25 @@ def generate_launch_description():
                         'asking for SCHED_FIFO (refused without rtprio, and '
                         'then it says so and carries on).'),
         DeclareLaunchArgument(
-            'camera_pose', default_value='-1.3 -1.4 1.6 0 0.45 0.55',
+            'camera_pose', default_value=DEFAULT_CAMERA,
             description='GUI camera: x y z roll pitch yaw.'),
+        DeclareLaunchArgument(
+            'world', default_value='marker_course',
+            choices=['marker_course', 'arena'],
+            description='marker_course: the floor course of drives 11-13. '
+                        'arena: the 2026 competition arena (zane_gazebo.arena).'),
+        DeclareLaunchArgument(
+            'seed', default_value='random',
+            description='arena only: layout seed (rocks, craters, start pose); '
+                        '"random" draws one, as the judges do.'),
+        DeclareLaunchArgument(
+            'glass_walls', default_value='false',
+            description='arena only: walls the rover sensors cannot see, to '
+                        'prove nothing navigates by them (rule p. 4).'),
+        DeclareLaunchArgument(
+            'target', default_value='rules', choices=['rules', 'schematic'],
+            description='arena only: berm target 1.5 x 0.9 m (rule text) or '
+                        '1.9 x 1.03 m (the label on the schematic).'),
         SetEnvironmentVariable('ZANE_SIM_ROOT', os.environ.get(
             'ZANE_SIM_ROOT', '/dev/shm/zane_sim')),
         OpaqueFunction(function=_setup),

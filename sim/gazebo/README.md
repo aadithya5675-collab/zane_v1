@@ -51,7 +51,47 @@ What is *not* the real thing:
 | Camera height and tilt | 0.22 m, 10° up | estimated; the yaw (3.9° left) and fx (690 px) are measured |
 | Block and board heights | blocks 0.20 m, board 0.45 m with the marker centre at 0.30 m | the course is rebuilt from a LiDAR scan, which only sees the scan plane |
 
-## The world
+## The worlds
+
+Two, chosen with `world:=`:
+
+* **`marker_course`** (default): the floor course of drives 11–13, below.
+* **`arena`**: the **2026 Caterpillar Autonomy Challenge arena**, built from the rulebook by
+  `zane_gazebo/arena.py` into the run directory at every launch — drawn at random within
+  the rules, as the judges do before each attempt, unless a `seed:=` is given. The seed and
+  the full layout are kept in `cac2026_arena.json`.
+
+### The 2026 arena
+
+| Rulebook (pp. 3, 8–9, 12–15) | In the world |
+|---|---|
+| ~9 × 5 m, ~30 cm of tilled dry sand | a 9 × 5 m sand surface (a mesh, textured with `sim/assets`' granite M-sand), the bin floor 0.3 m below, walls 0.6 m above the sand (height assumed) |
+| starting zone 2 × 2 m in the corner; start pose and heading random; no rocks or craters in it | the rover is placed at a random pose and heading inside it |
+| obstacle zone x 0–5 m: ≥3 boulders 30–40 cm across, random heights | 3–5 ellipsoid rocks, 30–40 cm, 15–40 cm tall, ≥0.75 m apart so a slalom exists |
+| ≥3 craters, no wider or deeper than 40–50 cm | 3–4 craters 35–50 cm across, 10–25 cm deep (the bed is 30 cm) with a 4 cm rim, dug into the mesh |
+| excavation zone x 5–9 m, may hold smaller boulders | 0–2 rocks up to 40 cm |
+| construction zone 2.6 × 2.0 m, berm target 1.5 × 0.9 m (text) or 1.9 × 1.03 m (schematic label) | top-right corner; the target outlined; `target:=rules` or `target:=schematic` |
+| a central support column, to be avoided | 0.3 m square at the arena centre (position and size assumed) |
+| markers ≤60 cm high, not in the obstacle zone, the construction zone, on the floor or walls — except one on the start-zone wall | marker 0 on a board in the excavation zone (what the seek drives to), marker 1 on the start-zone wall |
+| walls may not be used for navigation | `glass_walls:=true` makes the walls invisible to the LiDAR and camera |
+
+Zone lines and the target outline are painted for the eye only: the rover's sensors do not
+see them, and nothing collides with them.
+
+The run monitor judges an arena run as the rulebook does for **travel automation**: when
+the rover left the start zone, when any part of it crossed into the excavation zone, each
+contact with a rock and each drive across a crater in the obstacle zone (−20 points each),
+contacts with the column, the marker board or the walls, and the points: `report.json`
+→ `competition`.
+
+Seed 7 (5 rocks in the obstacle zone and 2 in the excavation zone, 4 craters, start facing
+84° away from the marker): the seek turned to find the marker, sidestepped twice past
+rocks (closest 4.2 cm), crossed into the excavation zone at 52.8 s and stopped 0.13 m from
+the board at 61.4 s — no contact, no crater: **300 / 300**.
+
+![arena seed 7](media/arena_seed7.png)
+
+### The marker course
 
 `worlds/marker_course.sdf` is generated from the first LiDAR scan of drive 12
 (`src/rover_obstacle_avoidance/test/data/drive12_start.json`), the same data
@@ -114,6 +154,8 @@ wsl -d Ubuntu-24.04 -- bash ~/zane_sim/tools/build.sh
 ```
 wsl -d Ubuntu-24.04 -- bash ~/zane_sim/tools/run.sh                  # Gazebo GUI + the webcam view
 wsl -d Ubuntu-24.04 -- bash ~/zane_sim/tools/run.sh gui:=false       # headless
+wsl -d Ubuntu-24.04 -- bash ~/zane_sim/tools/run.sh world:=arena     # the 2026 arena, random layout
+wsl -d Ubuntu-24.04 -- bash ~/zane_sim/tools/run.sh world:=arena seed:=7 glass_walls:=true
 wsl -d Ubuntu-24.04 -- bash ~/zane_sim/tools/kill_all.sh             # stop it
 ```
 

@@ -567,3 +567,35 @@ Not verified: the block and board heights, the camera's height and tilt,
 and the body mass are estimates (the scan only sees the scan plane; nobody
 has weighed the rover). The sand is not in this world — the MuJoCo arena
 remains the place for that.
+
+## 8. The 2026 arena, the v2 rear excavator, the digital-twin layout (2026-11-05)
+
+**Arena.** `sim/gazebo/zane_gazebo/zane_gazebo/arena.py` builds the 2026 Caterpillar
+Autonomy Challenge arena from the rulebook (9 × 5 m of sand; start zone 2 × 2 m with a
+random pose and heading; obstacle zone x 0–5 with ≥3 rocks of 30–40 cm and ≥3 craters
+≤50 cm, drawn at random ≥0.75 m apart; excavation zone x 5–9; construction zone 2.6 × 2.0 m
+with the 1.5 × 0.9 m berm target; the central column; markers only where the rules allow).
+`sim.launch.py world:=arena [seed:=N] [glass_walls:=true] [target:=schematic]`. Craters are
+real depressions in a terrain mesh. `test_arena.py` checks 40 seeds against the rules (it
+caught two generator bugs: a crowded field leaving only two craters, and spacing checked
+before rounding). The run monitor judges travel automation as the rulebook does — first run,
+seed 7: excavation zone at 52.8 s, 0 rocks, 0 craters, 300/300.
+
+The MuJoCo arena (`sim/arena.py`) still follows the earlier edition's drawing (construction
+zone beside the start); it was not changed.
+
+**v2 rear excavator (CAD).** The master Fusion design `Rover Test'27` already has a
+lead-screw lift and a servo bucket at the front; in a branch (a copy — the master was read,
+never changed or saved) they move to the back and are made to dig: lift travel −25…+30 mm
+(was 0…+30) on longer rods and screw, a printed rod tie plate, the superseded fixed brackets
+removed, the electronics moved to the front. Fusion's interference analysis finds no clash
+in the dig, carry or dump poses; the lip now reaches 15 mm below the tyres (it was 8.6 mm
+above them) and carries 52 mm clear. Archive, STEP, STLs and the scripts that built it:
+`cad/`. Not yet: the bucket's revolute joint (add in the Fusion UI), any mass (the CAD's
+materials are placeholders), and the planner's footprint, which has no rear overhang
+(`Footprint` only knows `front_extra`).
+
+**Layout and documentation.** A new top-level `README.md` maps the repository and the
+rules; the previous one is `docs/rover_software.md` unchanged but for a note.
+`docs/DIGITAL_TWIN.md` is the twin's architecture, status, phases and the measurements
+still needed.
