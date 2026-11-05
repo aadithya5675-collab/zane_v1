@@ -365,14 +365,17 @@ def test_sources_parse_as_python_3_10(name):
 
 
 # ----------------------------------------- 2026-10-24: exact body, no reverse
-def test_the_footprint_includes_the_bucket_and_no_margin():
+def test_the_footprint_includes_the_front_and_a_3cm_margin():
+    # margin 0 from 2026-10-24, 3 cm from 2026-11-05 (operator)
     fp = LocalPlanner(PlannerConfig()).footprint
-    assert fp.margin == 0.0
+    assert fp.margin == 0.03
     assert fp.front == pytest.approx(0.30) and fp.rear == pytest.approx(0.21)
     assert fp.collides(np.array([[0.29, 0.0]]))
-    assert not fp.collides(np.array([[-0.22, 0.0]]))
-    assert fp.collides(np.array([[0.0, 0.225]]))
-    assert not fp.collides(np.array([[0.0, 0.24]]))
+    # the 3 cm skin: behind the 0.21 m rear to 0.24, beside the 0.23 m side to 0.26
+    assert fp.collides(np.array([[-0.235, 0.0]]))
+    assert not fp.collides(np.array([[-0.25, 0.0]]))
+    assert fp.collides(np.array([[0.0, 0.255]]))
+    assert not fp.collides(np.array([[0.0, 0.27]]))
     assert fp.circumscribed_radius == pytest.approx(math.hypot(0.30, 0.23))
 
 

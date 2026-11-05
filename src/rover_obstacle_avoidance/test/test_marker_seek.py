@@ -204,7 +204,8 @@ def test_drive11_row2_it_goes_a_little_left_through_the_gap():
     corner 3 cm inside the path. The planner had only one plan, 70 deg right
     for 1.1 m round the far side of two blocks, because the extra lane
     width blocked every move left out of the 53 cm gap. It must go a little
-    left through the gap."""
+    left through the gap. At zero margin, as on that drive: with the 3 cm
+    margin (2026-11-05) the 53 cm gap, 3.5 cm a side, no longer fits."""
     import json
     import os
     with open(os.path.join(os.path.dirname(__file__), 'data',
@@ -212,7 +213,7 @@ def test_drive11_row2_it_goes_a_little_left_through_the_gap():
         data = json.load(handle)
     pts = np.asarray(data['points'])
     sight = Sighting(data['sight_bearing'], data['sight_origin'])
-    seeker = MarkerSeeker()
+    seeker = MarkerSeeker(PlannerConfig(margin=0.0))
     for _ in range(5):
         d = seeker.update(pts, 0.1, yaw=0.0, sighting=sight,
                           sighting_age=0.05)
@@ -722,7 +723,7 @@ def test_the_world_used_for_the_course_matches_the_scan():
 def test_seek_config_rejects_unknown_settings():
     with pytest.raises(AttributeError):
         SeekConfig(arrive_distance=1.0)
-    assert PlannerConfig().margin == 0.0
+    assert PlannerConfig().margin == 0.03      # operator, 2026-11-05
 
 
 # ------------------------------------------- no marker: gyro 0 (2026-11-05)
@@ -783,7 +784,7 @@ def test_the_wiggle_turns_only_as_far_as_fits_then_drives_a_short_leg():
     """The last forward move before backing off: parallel to a wall 5 cm
     off the right side, the goal far to the left. A left turn fits until the
     rear corner meets the wall (about 19 deg); that much, then a short leg."""
-    world = ROOM + [(-1.5, -0.283, 4.0, -0.283)]
+    world = ROOM + [(-1.5, -0.313, 4.0, -0.313)]   # 5 cm off the side + margin
     points = _scan_of(world)
     seeker = MarkerSeeker()
     seeker.update(points, 0.1, yaw=0.0)

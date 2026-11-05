@@ -686,6 +686,8 @@ default stays. Craters are the next autonomy problem.
 
 **Planner margin 0 → 0.03 m (operator, 2026-11-05)**, in `rover_params.yaml`, after the
 scoreboard above (0 cm: 4 rock contacts over 5 arenas; 3 cm: none, and faster). On the
-rover this keeps 3 cm between the body and anything the LiDAR sees; tight gaps the floor
-course passed with 3.5 cm a side now have less room — check drive 13's course first.
-Rollback: `margin: 0.0`.
+rover this keeps 3 cm between the body and anything the LiDAR sees. **Trade-off:** drive 11's
+row-2 gap on the floor course (53 cm, 3.5 cm a side) no longer fits — the planner now goes
+round instead (that test now pins margin 0); the arena's gaps (≥75 cm) are unaffected. Also
+in `PlannerConfig` (the config test requires yaml = defaults). 385 tests pass; three tests
+marked expected-to-fail now pass. Rollback: `margin: 0.0` in both.

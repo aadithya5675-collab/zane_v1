@@ -126,7 +126,8 @@ class PlannerConfig:
         self.length = 0.42
         self.width = 0.46
         self.front_extra = 0.09
-        self.margin = 0.0
+        # 3 cm (operator, 2026-11-05), was 0: see rover_params.yaml.
+        self.margin = 0.03
 
         self.forward_speed = 0.12          # m/s while cruising
         self.maneuver_speed = 0.10         # m/s while arcing past something
