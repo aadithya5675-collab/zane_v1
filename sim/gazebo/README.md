@@ -91,6 +91,20 @@ the board at 61.4 s — no contact, no crater: **300 / 300**.
 
 ![arena seed 7](media/arena_seed7.png)
 
+Seed 57039 (5 rocks, 4 craters, start 0.6 m from the start-zone wall). The first run found a
+**bug in the arena**: every marker model used a texture called `marker.png`, Gazebo caches
+textures by name, and so the start-wall marker (id 1) was drawn as id 0. The seek locked
+onto it and "arrived" 0.24 m from where it started (0 points). Each marker's files are now
+named after it, and `test_arena.py` checks every texture decodes to its own id. After the
+fix: turned off the wall, drove 5.9 m, crossed into the excavation zone at 72.9 s, and stopped
+0.14 m from the board at 80.1 s. It **brushed one rock** on the way (rock 0 at 55.6 s,
+−20): **280 / 300**. Frames in [`media/arena_seed57039/`](media/arena_seed57039/).
+They come from cameras added to the running world, because the Gazebo window kept crashing
+once WSL's D3D12 device was lost. This run rendered on the CPU (llvmpipe).
+
+![arena seed 57039](media/arena_seed57039/4_crossing_overview.png)
+![arena seed 57039 result](media/arena_seed57039/7_run_plot.png)
+
 ### The marker course
 
 `worlds/marker_course.sdf` is generated from the first LiDAR scan of drive 12

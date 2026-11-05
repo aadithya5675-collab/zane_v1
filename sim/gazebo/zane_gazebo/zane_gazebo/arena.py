@@ -386,11 +386,19 @@ def marker_models(models_dir, ids, png_writer, page_obj_writer, board_sdf):
         for suffix, with_board in (('', True), ('_page', False)):
             folder = os.path.join(models_dir, name + suffix, 'meshes')
             os.makedirs(folder, exist_ok=True)
-            png_writer(os.path.join(folder, 'marker.png'), marker_id)
-            page_obj_writer(os.path.join(folder, 'page.obj'), 'marker.png')
+            # Every file name carries the model's name: Gazebo caches
+            # textures and meshes by name, so when every model used
+            # 'marker.png' the first pattern loaded was drawn on all of them
+            # (the start-wall marker, id 1, rendered as id 0 and the seek
+            # drove to it; arena seed 57039).
+            texture = f'marker_{name + suffix}.png'
+            mesh = f'page_{name + suffix}.obj'
+            png_writer(os.path.join(folder, texture), marker_id)
+            page_obj_writer(os.path.join(folder, mesh), texture)
             with open(os.path.join(models_dir, name + suffix, 'model.sdf'),
                       'w') as out:
-                out.write(board_sdf(name + suffix, with_board))
+                out.write(board_sdf(name + suffix, with_board, mesh=mesh,
+                                    texture=texture))
             with open(os.path.join(models_dir, name + suffix, 'model.config'),
                       'w') as out:
                 out.write(f'<?xml version="1.0"?><model><name>{name + suffix}'
@@ -416,17 +424,18 @@ def _marker_png(path, marker_id, px_per_mm=5, page=(0.210, 0.297), side=0.180):
 
 def _page_obj(path, texture, page=(0.210, 0.297)):
     w, h = page[0] / 2, page[1] / 2
+    stem = os.path.splitext(os.path.basename(path))[0]     # unique per model
     with open(path, 'w') as out:
-        out.write('mtllib page.mtl\n'
+        out.write(f'mtllib {stem}.mtl\n'
                   f'v 0 {w} {-h}\nv 0 {-w} {-h}\nv 0 {-w} {h}\nv 0 {w} {h}\n'
                   'vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn -1 0 0\n'
-                  'usemtl page\nf 1/1/1 2/2/1 3/3/1 4/4/1\n')
-    with open(os.path.join(os.path.dirname(path), 'page.mtl'), 'w') as out:
-        out.write(f'newmtl page\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nmap_Kd {texture}\n')
+                  f'usemtl {stem}\nf 1/1/1 2/2/1 3/3/1 4/4/1\n')
+    with open(os.path.join(os.path.dirname(path), stem + '.mtl'), 'w') as out:
+        out.write(f'newmtl {stem}\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nmap_Kd {texture}\n')
 
 
 def _board_sdf(name, with_board, width=0.31, height=0.45, thickness=0.03,
-               marker_z=0.30):
+               marker_z=0.30, mesh='page.obj', texture='marker.png'):
     """Origin on the floor at the middle of the face; the face looks along
     -x. A bare page (no board) is taped to a wall: its origin is the wall."""
     board = ''
@@ -446,10 +455,10 @@ def _board_sdf(name, with_board, width=0.31, height=0.45, thickness=0.03,
     <link name="board">{board}
       <visual name="marker_page">
         <pose>{_fmt(-0.0008, 0, marker_z, 0, 0, 0)}</pose>
-        <geometry><mesh><uri>model://{name}/meshes/page.obj</uri></mesh></geometry>
+        <geometry><mesh><uri>model://{name}/meshes/{mesh}</uri></mesh></geometry>
         <material>
           <diffuse>1 1 1 1</diffuse><ambient>1 1 1 1</ambient><specular>0 0 0 1</specular>
-          <pbr><metal><albedo_map>model://{name}/meshes/marker.png</albedo_map>
+          <pbr><metal><albedo_map>model://{name}/meshes/{texture}</albedo_map>
             <metalness>0</metalness><roughness>1</roughness></metal></pbr>
         </material>
       </visual>

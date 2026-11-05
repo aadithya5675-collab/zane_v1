@@ -609,3 +609,11 @@ Each part's material density gives it its datasheet or estimated mass: 1.11 kg i
 clashes with the rover in any mechanism pose, and nothing comes within 5 mm of the LiDAR's scan
 plane: the v2 webcam sits below it. Scripts: `cad/fusion/09_*.py` and `10_*.py`; the archive,
 STEP, `parts.json` and the two new printed STLs were exported again.
+
+**Arena marker bug (found by running seed 57039).** Every marker model in the arena used a
+texture called `marker.png`. Gazebo caches textures by name, so the start-wall marker (id 1)
+was drawn with id 0's pattern. The seek drove to the wall and "arrived" after 0.24 m. Marker
+textures, meshes and materials are now named after their model, and a test decodes every
+texture to its own id. After the fix the same arena scores 280/300: one rock brushed at 55.6 s,
+and the rover stopped 0.14 m from the board. `sim/gazebo/tools/camcap.py` takes screenshots
+from cameras spawned into the world, for when the Gazebo window can't open.

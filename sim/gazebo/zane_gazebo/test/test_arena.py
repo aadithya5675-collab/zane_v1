@@ -50,6 +50,32 @@ def test_markers_where_the_rules_allow():
     assert on_walls <= 1
 
 
+def test_each_marker_model_shows_its_own_id(tmp_path):
+    """Gazebo caches textures and meshes by file name: two marker models
+    sharing 'marker.png' both showed the first one's pattern (seed 57039:
+    the start-wall marker read as id 0 and the seek stopped at it)."""
+    cv2 = pytest.importorskip('cv2')
+    models = tmp_path / 'models'
+    arena.marker_models(str(models), [0, 1], arena._marker_png, arena._page_obj,
+                        arena._board_sdf)
+    seen = {}
+    for model in sorted(os.listdir(models)):
+        meshes = models / model / 'meshes'
+        for name in os.listdir(meshes):
+            assert name not in seen, f'{name} in both {seen.get(name)} and {model}'
+            seen[name] = model
+        sdf = (models / model / 'model.sdf').read_text()
+        pngs = [n for n in os.listdir(meshes) if n.endswith('.png')]
+        assert len(pngs) == 1 and pngs[0] in sdf
+        image = cv2.imread(str(meshes / pngs[0]), cv2.IMREAD_GRAYSCALE)
+        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        if hasattr(cv2.aruco, 'ArucoDetector'):
+            _, ids, _ = cv2.aruco.ArucoDetector(dictionary).detectMarkers(image)
+        else:
+            _, ids, _ = cv2.aruco.detectMarkers(image, dictionary)
+        assert ids is not None and int(ids[0][0]) == int(model.split('_id')[1].split('_')[0])
+
+
 def test_target_sizes():
     assert arena.generate(1)['target']['length'] == 1.5
     schematic = arena.generate(1, target='schematic')['target']
