@@ -112,8 +112,13 @@ def _setup(context):
     for item in filter(None, LaunchConfiguration('set').perform(context).split(',')):
         key, value = item.split('=', 1)
         node, name = key.strip().split('.', 1)
-        if name not in params.get(node, {}).get('ros__parameters', {}):
-            raise RuntimeError(f'set:= {key} is not a parameter in rover_params.yaml')
+        known = name in params.get(node, {}).get('ros__parameters', {})
+        if not known and node == 'lidar_navigator' and name.startswith('seek_'):
+            # declared from SeekConfig's own defaults, not listed in the yaml
+            from rover_obstacle_avoidance.marker_seek import SeekConfig
+            known = hasattr(SeekConfig(), name[len('seek_'):])
+        if not known:
+            raise RuntimeError(f'set:= {key} is not a parameter of the rover')
         slot = trial.setdefault(node, {'ros__parameters': {}})['ros__parameters']
         slot[name] = yaml.safe_load(value)
     _merge(params, trial)
@@ -143,9 +148,11 @@ def _setup(context):
         model_dirs.insert(0, os.path.join(run_dir, 'models'))
         course = os.path.join(run_dir, 'course.json')
         with open(os.path.join(share, 'worlds', 'marker_course.json')) as f:
-            body = json.load(f)['body']
+            floor_course = json.load(f)
+        course_data = arena.course_json(layout, floor_course['body'])
+        course_data['camera'] = floor_course['camera']    # the same webcam
         with open(course, 'w') as f:
-            json.dump(arena.course_json(layout, body), f, indent=1)
+            json.dump(course_data, f, indent=1)
         if camera_pose == DEFAULT_CAMERA:
             camera_pose = '-1.6 -2.2 4.2 0 0.62 0.5'
         print(f'[sim.launch] arena seed {seed}: {len(layout["rocks"])} rocks, '
@@ -209,6 +216,11 @@ def _setup(context):
                 'params_file': params_file,
                 'realtime_motor': LaunchConfiguration('realtime_motor'),
             }.items()),
+        *([Node(package='zane_gazebo', executable='hazard_oracle',
+                name='hazard_oracle', output='screen',
+                parameters=[{'use_sim_time': True, 'course': course}])]
+          if LaunchConfiguration('hazards').perform(context) == 'oracle'
+          else []),
         Node(package='zane_gazebo', executable='run_monitor',
              name='run_monitor', output='screen',
              parameters=[{'use_sim_time': True,
@@ -261,6 +273,12 @@ def generate_launch_description():
             'target', default_value='rules', choices=['rules', 'schematic'],
             description='arena only: berm target 1.5 x 0.9 m (rule text) or '
                         '1.9 x 1.03 m (the label on the schematic).'),
+        DeclareLaunchArgument(
+            'hazards', default_value='none', choices=['none', 'oracle'],
+            description='Camera hazards on /camera/hazards: oracle = what a '
+                        'perfect detector would see through the webcam '
+                        '(docs/CAMERA_HAZARDS.md stage 1). Pair with '
+                        'set:=lidar_navigator.seek_camera_hazards=true.'),
         DeclareLaunchArgument(
             'set', default_value='',
             description='Trial parameters for this run only, e.g. '

@@ -141,7 +141,8 @@ def turn_response(command, deadband=0.27, slope=1.6):
 def run(seeker, segments, marker, start=(0.0, 0.0, 0.0), steps=1200, dt=0.1,
         lag=0.15, drift=math.radians(1.0), gyro_noise=math.radians(0.2),
         gyro_bias=math.radians(0.05), scan_noise=0.005, latency=1, seed=1,
-        see=camera_sees, turning=turn_response, speed_scale=1.0):
+        see=camera_sees, turning=turn_response, speed_scale=1.0,
+        camera_hazards=None):
     """Drive ``seeker`` through the world until it arrives or time is up.
 
     ``lag`` is the plant's time constant (s); ``drift`` the heading the rover
@@ -151,7 +152,8 @@ def run(seeker, segments, marker, start=(0.0, 0.0, 0.0), steps=1200, dt=0.1,
     ``scan_noise`` (m) is the LiDAR's: drive 11's scans scatter 3-10 mm off
     flat block faces, typically 5. ``speed_scale`` is how fast the rover
     really drives for a commanded speed; the seeker, with no encoders,
-    assumes 1.
+    assumes 1. ``camera_hazards(pose)``, if given, returns the body-frame
+    points a camera hazard detector would report from ``pose`` this cycle.
     """
     rng = np.random.default_rng(seed)
     result = Result()
@@ -169,6 +171,10 @@ def run(seeker, segments, marker, start=(0.0, 0.0, 0.0), steps=1200, dt=0.1,
                               + rng.normal(0.0, gyro_noise))
         seen_from = history[max(0, len(history) - 1 - latency)]
         sighting = see(seen_from, marker)
+        if camera_hazards is not None:
+            seen = camera_hazards(seen_from)
+            if seen is not None and len(seen):
+                seeker.add_hazards(seen, age=latency * dt)
         decision = seeker.update(points, dt, yaw=yaw, sighting=sighting,
                                  sighting_age=latency * dt if sighting else
                                  None)

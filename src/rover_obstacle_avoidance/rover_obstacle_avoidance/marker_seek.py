@@ -85,6 +85,7 @@ import math
 
 import numpy as np
 
+from rover_obstacle_avoidance.hazard_memory import HazardMemory
 from rover_obstacle_avoidance.local_planner import Decision, PlannerConfig
 from rover_obstacle_avoidance.rover_geometry import Footprint, normalise_angle
 from rover_obstacle_avoidance.scan_geometry import (free_distance,
@@ -213,6 +214,12 @@ class SeekConfig:
         self.wiggle_max_angle = 0.79   # rad (45 deg)
         self.wiggle_leg = 0.35         # m
         self.max_wiggles = 4           # in a row, before backing off
+        # Camera hazards (docs/CAMERA_HAZARDS.md): rocks and craters the
+        # camera placed on the ground, remembered in the gyro frame and
+        # planned around like LiDAR returns -- never taken for the board.
+        self.camera_hazards = False
+        self.hazard_radius = 2.5       # m: remembered hazards handed back
+        self.hazard_max_age = 90.0     # s unseen before one is dropped
         self.backup_distance = 0.15    # m
         self.max_backups = 3           # in a row, before waiting
         self.stall_time = 3.0          # s driving with the scan unchanged
@@ -336,6 +343,9 @@ class MarkerSeeker:
         #: True while ``target`` is the fallback heading, not the marker.
         self.heading_only = False
         self._wiggles = 0
+        #: Camera hazards in the gyro frame (used when ``camera_hazards``).
+        self.hazards = HazardMemory(max_age=self.config.hazard_max_age)
+        self._n_lidar = 0              # points[:n] are the LiDAR's
         self.state = WAIT
         self.status = 'starting'
         self._clock = 0.0
@@ -417,6 +427,13 @@ class MarkerSeeker:
             self._pose[0] += self._last_linear * dt * math.cos(mid)
             self._pose[1] += self._last_linear * dt * math.sin(mid)
         self._note_yaw(yaw)
+        self._n_lidar = points.shape[0]
+        if self.config.camera_hazards:
+            self.hazards.forget_old(self._clock)
+            extra = self.hazards.near((self._pose[0], self._pose[1], self._yaw),
+                                      self.config.hazard_radius)
+            if len(extra):
+                points = np.vstack([points, extra])
         self._take_sighting(points, sighting, sighting_age)
         if self._marker_xy is not None:
             self.target = math.atan2(self._marker_xy[1] - self._pose[1],
@@ -427,6 +444,16 @@ class MarkerSeeker:
         decision = self._run(points)
         self._last_linear = decision.linear if executed else 0.0
         return decision
+
+    def add_hazards(self, points, age=0.0):
+        """Camera hazards (N x 2, body frame when the frame was taken,
+        ``age`` s ago): remembered where they are. Ignored unless
+        ``camera_hazards``, or before the gyro heading is known."""
+        if not self.config.camera_hazards or self._yaw is None:
+            return
+        then = self._yaw_at(self._clock - max(0.0, float(age)))
+        yaw = self._yaw if then is None else then
+        self.hazards.add(points, (self._pose[0], self._pose[1], yaw), self._clock)
 
     def resume(self):
         """Start afresh from a stop (navigation re-enabled), keeping target."""
@@ -504,8 +531,9 @@ class MarkerSeeker:
         # bearing is used -- right far away, a few degrees off close up, and
         # re-measured as the rover closes in.
         centre = bearing
-        board = find_board(points, origin, bearing, cfg.board_corridor,
-                           cfg.board_link, cfg.mount_min_width)
+        board = find_board(points[:self._n_lidar], origin, bearing,
+                           cfg.board_corridor, cfg.board_link,
+                           cfg.mount_min_width)
         cos_y, sin_y = math.cos(self._yaw), math.sin(self._yaw)
         if board is not None:
             # On the line of sight at the board's depth -- not the hit point
@@ -552,13 +580,14 @@ class MarkerSeeker:
         else:
             origin, bearing = (self._ray if self._ray is not None else
                                ((0.0, 0.0), self._target_bearing()))
-            board = find_board(points, origin, bearing, cfg.board_corridor,
-                               cfg.board_link, cfg.mount_min_width)
+            board = find_board(points[:self._n_lidar], origin, bearing,
+                               cfg.board_corridor, cfg.board_link,
+                               cfg.mount_min_width)
         return None if board is None else board[0]
 
     def _is_board(self, index):
         return (index is not None and self._board is not None
-                and bool(self._board[index]))
+                and index < len(self._board) and bool(self._board[index]))
 
     @property
     def marker_in_view(self):
@@ -644,7 +673,9 @@ class MarkerSeeker:
         if not self._executed:
             self._motion.clear()
             return False
-        signature = self._signature(points)
+        # the LiDAR's own returns: remembered hazards move with dead
+        # reckoning even when the wheels are stuck
+        signature = self._signature(points[:self._n_lidar])
         self._motion.append((self._clock, signature))
         while (len(self._motion) > 1
                and self._clock - self._motion[1][0] >= cfg.stall_time):
@@ -680,7 +711,8 @@ class MarkerSeeker:
 
     # ------------------------------------------------------------- states
     def _settle(self, points):
-        self._settle_clouds.append((self._yaw, points))
+        self._settle_clouds.append((self._yaw, points[:self._n_lidar]))
+        hazards = points[self._n_lidar:]
         self._settle_left -= self._dt
         if self._settle_left > 1e-9:
             return self._stop(SETTLE, self.status)
@@ -689,6 +721,9 @@ class MarkerSeeker:
         # (sim: 1 cm of noise flipped drive-or-sidestep on a block 1.5 cm
         # off the body's path).
         points = self._merged(self._settle_clouds)
+        self._n_lidar = points.shape[0]
+        if len(hazards):
+            points = np.vstack([points, hazards])
         self._board = self._find_board(points, this_scan=False)
         after = self._settle_after
         if after == SEARCH and self.target is None:
@@ -920,7 +955,8 @@ class MarkerSeeker:
             return False
         # The camera loses the marker close up; if the LiDAR sees a board
         # along the remembered heading close by, the memory is fine.
-        board = find_board(points, (0.0, 0.0), self._target_bearing(),
+        board = find_board(points[:self._n_lidar], (0.0, 0.0),
+                           self._target_bearing(),
                            cfg.board_corridor, cfg.board_link,
                            cfg.mount_min_width)
         if board is None:

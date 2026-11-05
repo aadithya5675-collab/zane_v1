@@ -20,17 +20,19 @@ reverse:
 - [7.15, 1.7365]
 - [7.1, 1.9557]
 battery: 22.2
-# The tyre on the floor. mu_lateral: sideways Coulomb friction, which sets
+# The tyre on the floor -- a SPHERE of the tyre's radius since 2026-11-05
+# (a cylinder on sloped mesh terrain could not pivot; refitted, error 0.0022
+# vs the cylinder's 0.0018). mu_lateral: sideways Coulomb friction, which sets
 # the command a pivot starts at. slip_longitudinal: Gazebo WheelSlip
-# compliance -- a tyre pushing with force F slips by 0.64 * F/N of its
+# compliance -- a tyre pushing with force F slips by 1.2 * F/N of its
 # rolling speed -- which sets how fast the turn rate rises after that. Both
 # fitted to drive 11's turn table. mu_longitudinal is not fitted (straight
 # runs never reach it); joint_damping 0: no viscous loss in the drive train.
 tyre:
-  mu_lateral: 0.46
+  mu_lateral: 0.5
   mu_longitudinal: 0.9
   joint_damping: 0.0
-  slip_longitudinal: 0.64
+  slip_longitudinal: 1.2
   slip_lateral: 0.0
 # What the fit got (simulated, flat floor, rover alone):
 #   straight: [direction, duty %, floor m/s, sim m/s]
@@ -48,12 +50,12 @@ fit:
   - [reverse, 7.15, 0.54, 0.54]
   - [reverse, 7.1, 0.62, 0.62]
   turn:
-  - [0.3, 0.048, 0.054]
-  - [0.38, 0.176, 0.19]
-  - [0.45, 0.288, 0.308]
-  - [0.6, 0.528, 0.562]
-  - [0.8, 0.848, 0.851]
+  - [0.3, 0.048, 0.063]
+  - [0.38, 0.176, 0.195]
+  - [0.45, 0.288, 0.311]
+  - [0.6, 0.528, 0.56]
+  - [0.8, 0.848, 0.841]
   pivot_by_side_speed:
   - [0.33, 0.07, 0.0]
-  - [0.6, 0.4, 0.25]
-  - [0.9, 0.8, 0.855]
+  - [0.6, 0.4, 0.254]
+  - [0.9, 0.8, 0.846]

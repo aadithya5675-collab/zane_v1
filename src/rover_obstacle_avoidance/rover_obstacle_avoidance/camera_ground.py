@@ -1,0 +1,102 @@
+"""Where on the sand a pixel is: the camera's ray cut with the ground plane.
+
+A detected rock or crater is a box in the image; where it meets the sand is
+a place on the ground, and with the camera's height and tilt known that
+place is fixed by geometry (inverse perspective mapping) -- not by how big
+the thing looks. Body frame as the rest of the rover: x forward, y left,
+origin under the LiDAR on the ground plane. docs/CAMERA_HAZARDS.md.
+
+Pure Python, no ROS.
+"""
+import math
+
+import numpy as np
+
+
+class CameraGround:
+    """A pinhole camera at (x, y, height) on the body, looking along ``yaw``
+    (rad, positive left) and pitched up by ``pitch_up`` (rad; negative looks
+    down). ``fx``/``fy`` in pixels, (``cx``, ``cy``) the image centre."""
+
+    def __init__(self, fx, fy, cx, cy, height, pitch_up=0.0, x=0.0, y=0.0,
+                 yaw=0.0, max_range=3.0):
+        self.fx, self.fy, self.cx, self.cy = float(fx), float(fy), float(cx), float(cy)
+        self.height = float(height)
+        self.pitch_up = float(pitch_up)
+        self.x, self.y, self.yaw = float(x), float(y), float(yaw)
+        self.max_range = float(max_range)
+
+    def ray(self, u, v):
+        """Unit direction of pixel (u, v) in the body frame."""
+        # camera axes: forward, left, up; image u right, v down
+        d = np.array([1.0, -(u - self.cx) / self.fx, -(v - self.cy) / self.fy])
+        cp, sp = math.cos(self.pitch_up), math.sin(self.pitch_up)
+        d = np.array([cp * d[0] - sp * d[2], d[1], sp * d[0] + cp * d[2]])
+        cy_, sy_ = math.cos(self.yaw), math.sin(self.yaw)
+        d = np.array([cy_ * d[0] - sy_ * d[1], sy_ * d[0] + cy_ * d[1], d[2]])
+        return d / np.linalg.norm(d)
+
+    def ground(self, u, v):
+        """(x, y) on the ground plane, or None above the horizon or too far."""
+        d = self.ray(u, v)
+        if d[2] >= -1e-6:
+            return None
+        t = self.height / -d[2]
+        gx, gy = self.x + t * d[0], self.y + t * d[1]
+        if math.hypot(gx - self.x, gy - self.y) > self.max_range:
+            return None
+        return gx, gy
+
+    def project(self, point):
+        """Pixel (u, v) of a body-frame 3D point, or None behind the camera."""
+        px, py, pz = point
+        dx, dy, dz = px - self.x, py - self.y, pz - self.height
+        cy_, sy_ = math.cos(-self.yaw), math.sin(-self.yaw)
+        dx, dy = cy_ * dx - sy_ * dy, sy_ * dx + cy_ * dy
+        cp, sp = math.cos(-self.pitch_up), math.sin(-self.pitch_up)
+        dx, dz = cp * dx - sp * dz, sp * dx + cp * dz
+        if dx <= 1e-6:
+            return None
+        return self.cx - self.fx * dy / dx, self.cy - self.fy * dz / dx
+
+    def box_points(self, box, kind, spacing=0.05):
+        """Ground points for a detection box (u0, v0, u1, v1) in pixels.
+
+        ``rock``: its foot -- the bottom edge, where it meets the sand.
+        ``crater``: a ring through the near rim (bottom edge) and the far rim
+        (top edge), as wide as the box at the near rim -- a hole is level
+        with the sand, so both edges are on the ground plane.
+        """
+        u0, v0, u1, v1 = box
+        foot = [self.ground(u, v1) for u in np.linspace(u0, u1, 9)]
+        foot = [p for p in foot if p is not None]
+        if not foot:
+            return np.empty((0, 2))
+        foot = np.array(foot)
+        if kind != 'crater':
+            return _resample(foot, spacing)
+        far = self.ground((u0 + u1) / 2, v0)
+        near_mid = foot[len(foot) // 2]
+        if far is None:
+            return _resample(foot, spacing)
+        centre = (np.array(far) + near_mid) / 2
+        along = np.array(far) - near_mid
+        depth = np.linalg.norm(along) / 2
+        width = np.linalg.norm(foot[-1] - foot[0]) / 2
+        if depth < 1e-3 or width < 1e-3:
+            return foot
+        ax = along / (2 * depth)
+        side = np.array([-ax[1], ax[0]])
+        n = max(12, int(2 * math.pi * max(depth, width) / spacing))
+        t = np.linspace(0, 2 * math.pi, n, endpoint=False)
+        return (centre + np.outer(depth * np.cos(t), ax)
+                + np.outer(width * np.sin(t), side))
+
+
+def _resample(polyline, spacing):
+    out = [polyline[0]]
+    for a, b in zip(polyline, polyline[1:]):
+        steps = max(1, int(np.linalg.norm(b - a) / spacing))
+        for k in range(1, steps + 1):
+            out.append(a + (b - a) * k / steps)
+    return np.array(out)

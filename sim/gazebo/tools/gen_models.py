@@ -133,6 +133,18 @@ def box_inertia(mass, x, y, z):
             mass / 12.0 * (x * x + y * y))
 
 
+def tyre_geometry():
+    """The tyre's collision shape: a ball of the tyre's radius, which meets
+    triangle-mesh terrain (craters, the tilled relief) cleanly -- a cylinder
+    on sloped mesh facets stopped the rover pivoting at all (2026-11-05).
+    esc_calibration.yaml's tyre is fitted with it. ZANE_TYRE=cylinder: the
+    old shape (its fit: mu_lateral 0.46, slip_longitudinal 0.64)."""
+    if os.environ.get('ZANE_TYRE', 'sphere') == 'sphere':
+        return f'<sphere><radius>{WHEEL_RADIUS}</radius></sphere>'
+    return (f'<cylinder><radius>{WHEEL_RADIUS}</radius>'
+            f'<length>{WHEEL_WIDTH}</length></cylinder>')
+
+
 def tyre_surface(mu_lateral, mu_longitudinal):
     # fdir1 is the axle (the wheel link's z). DART applies mu along fdir1
     # and mu2 across it, so mu is the tyre's sideways grip and mu2 its grip
@@ -195,7 +207,7 @@ def rover_sdf(tyre):
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
       <collision name="tyre_col">
-        <geometry><cylinder><radius>{WHEEL_RADIUS}</radius><length>{WHEEL_WIDTH}</length></cylinder></geometry>{tyre_surface(tyre['mu_lateral'], tyre['mu_longitudinal'])}
+        <geometry>{tyre_geometry()}</geometry>{tyre_surface(tyre['mu_lateral'], tyre['mu_longitudinal'])}
       </collision>
       <visual name="tyre">
         <pose>0 0 0 {math.pi / 2:.6f} 0 0</pose>

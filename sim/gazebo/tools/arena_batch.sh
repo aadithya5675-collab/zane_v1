@@ -7,17 +7,19 @@
 #     --tag NAME                     label for this batch (default: the --set text or 'baseline')
 #     --cpu                          render on the CPU (llvmpipe) -- when WSL's GPU device is lost
 #     --timeout S                    simulated seconds per run (default 240)
+#     --launch ARG:=VALUE            extra sim.launch.py argument (repeatable), e.g. hazards:=oracle
 #
 # Results: ~/zane_sim/runs/batch_<time>_<tag>/results.csv, one folder per run
 # (report.json, path.csv, run.png, the merged parameters), and a summary.
 # (no set -u: ROS setup scripts read unset variables)
-SET=''; TAG=''; CPU=0; TIMEOUT=240; SEEDS=()
+SET=''; TAG=''; CPU=0; TIMEOUT=240; SEEDS=(); EXTRA=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --set) SET="$2"; shift 2 ;;
     --tag) TAG="$2"; shift 2 ;;
     --cpu) CPU=1; shift ;;
     --timeout) TIMEOUT="$2"; shift 2 ;;
+    --launch) EXTRA+=("$2"); shift 2 ;;
     *) SEEDS+=("$1"); shift ;;
   esac
 done
@@ -38,7 +40,7 @@ for seed in "${SEEDS[@]}"; do
   dir=$OUT/seed$seed
   bash "$HERE/kill_all.sh" >/dev/null 2>&1
   ros2 launch zane_gazebo sim.launch.py world:=arena seed:="$seed" gui:=false \
-      run_dir:="$dir" timeout:="$TIMEOUT" ${SET:+set:="$SET"} > "$OUT/seed$seed.log" 2>&1 &
+      run_dir:="$dir" timeout:="$TIMEOUT" ${SET:+set:="$SET"} "${EXTRA[@]}" > "$OUT/seed$seed.log" 2>&1 &
   t0=$(date +%s)
   while [ ! -f "$dir/report.json" ]; do
     sleep 3

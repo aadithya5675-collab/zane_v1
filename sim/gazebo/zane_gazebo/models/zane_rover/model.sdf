@@ -117,11 +117,11 @@
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
       <collision name="tyre_col">
-        <geometry><cylinder><radius>0.0655</radius><length>0.0592</length></cylinder></geometry>
+        <geometry><sphere><radius>0.0655</radius></sphere></geometry>
         <surface>
           <friction>
             <ode>
-              <mu>0.46</mu>
+              <mu>0.5</mu>
               <mu2>0.9</mu2>
               <fdir1>0 0 1</fdir1>
             </ode>
@@ -171,11 +171,11 @@
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
       <collision name="tyre_col">
-        <geometry><cylinder><radius>0.0655</radius><length>0.0592</length></cylinder></geometry>
+        <geometry><sphere><radius>0.0655</radius></sphere></geometry>
         <surface>
           <friction>
             <ode>
-              <mu>0.46</mu>
+              <mu>0.5</mu>
               <mu2>0.9</mu2>
               <fdir1>0 0 1</fdir1>
             </ode>
@@ -225,11 +225,11 @@
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
       <collision name="tyre_col">
-        <geometry><cylinder><radius>0.0655</radius><length>0.0592</length></cylinder></geometry>
+        <geometry><sphere><radius>0.0655</radius></sphere></geometry>
         <surface>
           <friction>
             <ode>
-              <mu>0.46</mu>
+              <mu>0.5</mu>
               <mu2>0.9</mu2>
               <fdir1>0 0 1</fdir1>
             </ode>
@@ -279,11 +279,11 @@
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
       <collision name="tyre_col">
-        <geometry><cylinder><radius>0.0655</radius><length>0.0592</length></cylinder></geometry>
+        <geometry><sphere><radius>0.0655</radius></sphere></geometry>
         <surface>
           <friction>
             <ode>
-              <mu>0.46</mu>
+              <mu>0.5</mu>
               <mu2>0.9</mu2>
               <fdir1>0 0 1</fdir1>
             </ode>
@@ -331,25 +331,25 @@
     <plugin filename="gz-sim-wheel-slip-system" name="gz::sim::systems::WheelSlip">
       <wheel link_name="wheel_fl">
         <slip_compliance_lateral>0</slip_compliance_lateral>
-        <slip_compliance_longitudinal>0.64</slip_compliance_longitudinal>
+        <slip_compliance_longitudinal>1.2</slip_compliance_longitudinal>
         <wheel_normal_force>8.289</wheel_normal_force>
         <wheel_radius>0.0655</wheel_radius>
       </wheel>
       <wheel link_name="wheel_fr">
         <slip_compliance_lateral>0</slip_compliance_lateral>
-        <slip_compliance_longitudinal>0.64</slip_compliance_longitudinal>
+        <slip_compliance_longitudinal>1.2</slip_compliance_longitudinal>
         <wheel_normal_force>8.289</wheel_normal_force>
         <wheel_radius>0.0655</wheel_radius>
       </wheel>
       <wheel link_name="wheel_rl">
         <slip_compliance_lateral>0</slip_compliance_lateral>
-        <slip_compliance_longitudinal>0.64</slip_compliance_longitudinal>
+        <slip_compliance_longitudinal>1.2</slip_compliance_longitudinal>
         <wheel_normal_force>8.289</wheel_normal_force>
         <wheel_radius>0.0655</wheel_radius>
       </wheel>
       <wheel link_name="wheel_rr">
         <slip_compliance_lateral>0</slip_compliance_lateral>
-        <slip_compliance_longitudinal>0.64</slip_compliance_longitudinal>
+        <slip_compliance_longitudinal>1.2</slip_compliance_longitudinal>
         <wheel_normal_force>8.289</wheel_normal_force>
         <wheel_radius>0.0655</wheel_radius>
       </wheel>

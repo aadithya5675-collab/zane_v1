@@ -29,7 +29,7 @@ doing with the heading measured.
 """
 import math
 
-from geometry_msgs.msg import PoseStamped, Twist
+from geometry_msgs.msg import PoseArray, PoseStamped, Twist
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -172,6 +172,10 @@ class LidarNavigatorNode(Node):
         if self.seek_marker:
             self.create_subscription(PoseStamped, '/target/ray',
                                      self._target_cb, 10)
+            # Rocks and craters the camera placed on the ground
+            # (docs/CAMERA_HAZARDS.md); used only with seek_camera_hazards.
+            self.create_subscription(PoseArray, '/camera/hazards',
+                                     self._hazards_cb, 10)
 
         self._cmd_pub = self.create_publisher(Twist, '/cmd_vel_safe', 10)
         self._legacy_pub = self.create_publisher(String, '/rover_cmd', 10)
@@ -249,6 +253,15 @@ class LidarNavigatorNode(Node):
         if stamp.nanoseconds == 0:
             stamp = self.get_clock().now()
         self.last_sighting_stamp = stamp
+
+    def _hazards_cb(self, msg):
+        """Hazard points in the body frame of the frame they came from."""
+        if self.seeker is None or not msg.poses:
+            return
+        age = (self.get_clock().now()
+               - Time.from_msg(msg.header.stamp)).nanoseconds / 1e9
+        points = [(p.position.x, p.position.y) for p in msg.poses]
+        self.seeker.add_hazards(points, age=min(1.0, max(0.0, age)))
 
     def _sighting(self):
         """Latest sighting and how long ago it was captured (s)."""

@@ -37,6 +37,7 @@ setup(
             'esc_sim = zane_gazebo.esc_sim:main',
             'mpu6050_sim = zane_gazebo.mpu6050_sim:main',
             'rplidar_sim = zane_gazebo.rplidar_sim:main',
+            'hazard_oracle = zane_gazebo.hazard_oracle:main',
             'run_monitor = zane_gazebo.run_monitor:main',
             'wait_ready = zane_gazebo.wait_ready:main',
         ],

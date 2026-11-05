@@ -691,3 +691,25 @@ row-2 gap on the floor course (53 cm, 3.5 cm a side) no longer fits — the plan
 round instead (that test now pins margin 0); the arena's gaps (≥75 cm) are unaffected. Also
 in `PlannerConfig` (the config test requires yaml = defaults). 385 tests pass; three tests
 marked expected-to-fail now pass. Rollback: `margin: 0.0` in both.
+
+**Camera hazards, stage 1 (2026-11-05; plan: `docs/CAMERA_HAZARDS.md`).** The operator wants
+the camera to find rocks and craters too. Pure modules: `camera_ground.py` (a pixel's ray cut
+with the ground plane from the camera's height and tilt; a crater box → a ring on the sand),
+`hazard_memory.py` (hazards kept in the gyro frame, handed back near the rover). The seek
+plans around them like LiDAR returns but never takes them for the board, and the stall test
+uses the LiDAR only (`seek_camera_hazards`, **off by default**). The navigator listens on
+`/camera/hazards` (PoseArray, body frame). In the sim, `hazard_oracle` publishes what a
+perfect detector would see through the webcam (`sim.launch.py hazards:=oracle`). Scoreboard,
+same 5 arenas, margin 3 cm: LiDAR only 2/5, 600 points; **with camera hazards 4/5, 1200
+points, 0 rock contacts, 0 crater crossings**. The fifth (seed 101) froze mid-drive on flat
+sand: a Gazebo contact glitch, under investigation. Stage 2–3 (a YOLO detector trained on
+sim images, sized for the Pi 5) next. 396 rover tests pass.
+
+**Sim tyres are spheres** (the tyre's radius) — a cylinder on sloped mesh terrain could not
+pivot. Refitted to drive 11's turn table: `mu_lateral` 0.50, `slip_longitudinal` 1.2 (squared
+error 0.0022, the cylinder's 0.0018); straight runs still exact. `ZANE_TYRE=cylinder` for
+the old shape.
+
+**Found: at crawl duties the drive is weak.** At the seek's driving duties each OG555 gives
+~0.07 N·m in the model (4 wheels ≈ 4 N against 33 N of rover: a ~7° slope). Turns raise their
+effort when stuck; straight drives do not. Worth checking on real sand.
