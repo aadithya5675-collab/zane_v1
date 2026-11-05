@@ -10,6 +10,8 @@ PRINTED = {   # body name -> file name (the printed parts of the mechanism)
     'Spur Gear m1.5 30T - screw (print)': 'spur_gear_m1.5_30T_screw',
     'Spur Gear m1.5 30T - motor (print)': 'spur_gear_m1.5_30T_motor',
     'Carriage Yoke - one piece (print)': 'carriage_yoke',
+    'adapter plate 100x76x3': 'lidar_adapter_plate',          # step 9
+    'webcam bracket (one piece)': 'webcam_bracket',           # step 9
 }
 
 
@@ -27,8 +29,10 @@ def run(_context: str):
     em.execute(em.createSTEPExportOptions(step, root))
     print('archive', os.path.getsize(archive), 'step', os.path.getsize(step))
 
+    electronics = [o for o in root.occurrences if o.component.name == 'Electronics & sensors']
+    elec_parts = list(electronics[0].childOccurrences) if electronics else []
     parts = {}
-    for occ in rover.childOccurrences:
+    for occ in list(rover.childOccurrences) + elec_parts:
         stack = [occ]
         while stack:
             o = stack.pop()
@@ -67,6 +71,21 @@ def run(_context: str):
                 'bbox_mm': [round(v * 10, 1) for v in
                             (bb.minPoint.x, bb.minPoint.y, bb.minPoint.z,
                              bb.maxPoint.x, bb.maxPoint.y, bb.maxPoint.z)]})
+    # the electronics carry real (or estimated) masses: step 9 set each
+    # part's material density from its mass
+    elec = {}
+    acc = adsk.fusion.CalculationAccuracy.MediumCalculationAccuracy
+    for occ in elec_parts:
+        props = occ.getPhysicalProperties(acc)
+        bb = occ.boundingBox
+        com = props.centerOfMass
+        elec[occ.component.name] = {
+            'mass_g': round(props.mass * 1000, 1),
+            'centre_of_mass_mm': [round(com.x * 10, 1), round(com.y * 10, 1), round(com.z * 10, 1)],
+            'bbox_mm': [round(v * 10, 1) for v in
+                        (bb.minPoint.x, bb.minPoint.y, bb.minPoint.z,
+                         bb.maxPoint.x, bb.maxPoint.y, bb.maxPoint.z)]}
     with open(os.path.join(OUT, 'parts.json'), 'w') as handle:
-        json.dump({'printed': parts, 'all_bodies': inventory}, handle, indent=1)
+        json.dump({'printed': parts, 'electronics': elec, 'all_bodies': inventory},
+                  handle, indent=1)
     print('printed parts', sorted(parts), 'bodies listed', len(inventory))

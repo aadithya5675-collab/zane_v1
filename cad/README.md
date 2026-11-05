@@ -13,7 +13,7 @@ rear excavator`** (*New Project*, version 1, saved 2026-11-05).
 | `zane_v2_rear_excavator/stl/` | the printed parts and the bucket, ready to slice |
 | `zane_v2_rear_excavator/parts.json` | every body: volume, bounding box, material in the CAD — the mass budget once the weights are in |
 | `zane_v2_rear_excavator/images/` | the four mechanism poses and an iso view, rendered from the CAD |
-| `fusion/01…08_*.py` | the Fusion API scripts that made the v2 branch, in order |
+| `fusion/01…10_*.py` | the Fusion API scripts that made the v2 branch, in order (09: electronics and sensors; 10: their clash check) |
 | `tools/` | `fusion_mcp.py` (talks to Fusion's local MCP server), `fscript.py` (runs a script in Fusion), `fshot.py` (screenshot), `render_stl.py` (pictures from STL without Fusion) |
 
 ![v2 rear iso](zane_v2_rear_excavator/images/rover_v2_rear_iso.png)
@@ -114,8 +114,61 @@ nominal 8.0 and meant as a press fit):
   Test'27` was never saved: it shows as modified only because screenshots toggled part
   visibility while it was being read (everything was switched back on). Close it without
   saving.
+* **The electronics (step 9) are in the open Fusion document but not saved there yet**:
+  version 1 in Fusion does not have them; the `.f3d` and `.step` here do.
 * **Masses**: every body in the master is "Steel" as a placeholder, so no mass from the
   CAD is meaningful yet; `parts.json` has the volumes for when the weights are in.
+
+## Electronics and sensors (step 9, 2026-11-05)
+
+The master only had two labelled pads (*Raspberry Pi with Cooler*, *USB CAM*) and an empty
+LiDAR tube. `fusion/09_electronics_and_sensors.py` adds every electronic part, each as its own
+component under **`Electronics & sensors`**, built to its datasheet outline. Each part also gets
+a material whose density gives it its real mass (or an estimated one), so Fusion's mass
+properties are right for these parts. The rest of the rover is still placeholder "Steel".
+`fusion/10_check_electronics.py` re-checks every part against the rover in the stow, dig, carry
+and dump poses: **no clashes**.
+
+![electronics](zane_v2_rear_excavator/images/electronics_iso.png)
+![electronics side](zane_v2_rear_excavator/images/electronics_side.png)
+
+| Part | Where | Mass | Source of the mass |
+|---|---|---|---|
+| RPLIDAR A1M8 (96.8×70.3×55) | on a new printed adapter plate on the LiDAR tube; scan core on the tube's axis, motor tail to the rear | 170 g | Slamtec datasheet |
+| LiDAR adapter plate (**print**, 100×76×3) | tube rim, z 173 | 30 g | PETG, from volume |
+| LiDAR USB adapter board | deck, left of the tube | 8 g | estimate |
+| Raspberry Pi 5 4 GB + Active Cooler | on the Pi pad, 4 × M2.5×6 brass standoffs, ports to the right (+X) | 64 g + 4 g | estimate (Pi ~46 g, cooler ~18 g) |
+| Buck 5 V 5 A | beside the Pi: the shortest 5 V lead (the Pi already reports undervoltage) | 30 g | estimate |
+| Webcam, Lenovo FHD (95×31×45 envelope) | on a new printed bracket on the USB CAM pad, front edge, tilted up 10° | 77 g | estimate: weigh it |
+| Webcam bracket (**print**, one piece) | base plate, upright, 10° cradle | 18 g | PETG, from volume |
+| GY-521 MPU6050 | flat on two M3 nylon standoffs, right of the tube, axes square to the rover | 5 g | estimate |
+| Battery 6S 3500 mAh (48×155×46) | **under the deck**, centred between the axles, two straps | 550 g | estimate for a 6S pack: weigh it |
+| ESC right (GPIO 12), ESC left (GPIO 13) | under the deck, one on each side (forward is −Y, so the right is −X) | 2 × 50 g | estimate, model to confirm |
+| Lift motor driver (*proposed*, MD10C-class) | deck, right of the lift gears | 30 g | estimate |
+| Servo BEC 7.4 V 10 A (*proposed*) | deck, left of the lift gears | 25 g | estimate |
+| **Total** | | **1.11 kg** | |
+
+Placement decisions:
+
+* **The webcam sits below the LiDAR's scan plane.** In v2 the camera is at the front edge,
+  200 mm ahead of the LiDAR. Anything there that crosses the scan plane (z ≈ 206 mm, which is
+  219 mm above the tyres) would cut a slice out of the forward scan. The camera's top is at
+  z 185, so 21 mm under the plane, and its lens is about 177 mm above the ground. In v1 the
+  camera sat *above* the LiDAR, 30 cm ahead of it; the sim still has v1's estimate.
+  **Nothing on the rover comes within 5 mm of the scan plane** (checked).
+* **The battery and ESCs are under the deck.** This keeps the centre of mass low and the top of
+  the deck clear for the LiDAR. The lowest point is the battery strap, 52 mm above the tyre
+  contact plane on a hard floor. The lift motor already hangs to 48 mm.
+* **The lift driver and servo BEC are proposals.** No code drives the excavator yet, and the
+  rover has no such parts. The servo needs its own 6–8.4 V supply because the Pi can't power it.
+  Pi 5 hardware PWM on GPIO 18 and 19 is still free for the servo and the lift driver
+  (12 and 13 are the ESCs). Both parts sit beside the lift, clear of the carriage in every pose.
+* **Not modelled:** wires, connectors, a power switch or fuse. Tell me if the rover has a
+  switch or fuse and how big it is, and I'll add it.
+
+Check with calipers and a scale: the webcam's outline and mass, the battery's size and mass
+(and confirm it is 6S), the ESC model, and which way the LiDAR's motor tail actually points
+on the rover.
 
 ### The CAD is not the rover yet
 
@@ -143,7 +196,14 @@ python cad/tools/fscript.py cad/fusion/05_free_the_bucket.py
 python cad/tools/fscript.py cad/fusion/06_check_poses.py
 python cad/tools/fscript.py cad/fusion/07_export.py
 python cad/tools/fscript.py cad/fusion/08_pose_meshes.py
+python cad/tools/fscript.py cad/fusion/09_electronics_and_sensors.py
+python cad/tools/fscript.py cad/fusion/10_check_electronics.py
 ```
+
+Run `07_export.py` again after step 9 so that the archive, the STEP, `parts.json` (which now
+has an `electronics` section with masses and centres of mass) and the two new printed STLs
+match the design. Step 9 refuses to run twice; set `REBUILD = True` in it to delete and redo
+the group.
 
 Step 1 opens a new design; every later step finds that design by its content
 (`fusion/branch.py`) and never acts on whichever document happens to be active. A script

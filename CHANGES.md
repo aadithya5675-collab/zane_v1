@@ -599,3 +599,13 @@ materials are placeholders), and the planner's footprint, which has no rear over
 rules; the previous one is `docs/rover_software.md` unchanged but for a note.
 `docs/DIGITAL_TWIN.md` is the twin's architecture, status, phases and the measurements
 still needed.
+
+**Electronics and sensors in the v2 CAD.** Every electronic part is now a real-size model
+in `Zane v2 - rear excavator`, under `Electronics & sensors`. The parts are the RPLIDAR A1M8 on
+a new printed adapter plate, the Pi 5 with its Active Cooler on standoffs, the webcam on a new
+printed bracket, the GY-521, the LiDAR's USB board, the 6S battery and both ESCs under the
+deck, and the 5 A buck beside the Pi. The lift driver and the servo BEC are added as proposals.
+Each part's material density gives it its datasheet or estimated mass: 1.11 kg in all. No part
+clashes with the rover in any mechanism pose, and nothing comes within 5 mm of the LiDAR's scan
+plane: the v2 webcam sits below it. Scripts: `cad/fusion/09_*.py` and `10_*.py`; the archive,
+STEP, `parts.json` and the two new printed STLs were exported again.

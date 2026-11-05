@@ -54,7 +54,8 @@ flowchart LR
 | **2026 competition arena** (rulebook p. 3, 8–9, 12–15), random per run | **done** | seed 7: the real code crossed into the excavation zone at 52.8 s, 0 rock contacts, 0 craters → 300/300 travel automation |
 | Judge model (zones, rock/crater/wall contacts, travel-automation points) | **done** | `run_monitor` → `report.json` `competition:` |
 | **v2 rear excavator in CAD** | **done** — saved in Fusion as `Zane v2 - rear excavator` (New Project, v1) | Fusion interference analysis: no clashes in dig / carry / dump; dig 15 mm below the tyres, carry 52 mm clear |
-| v2 geometry in the simulation | next | needs the weights (Phase 2) |
+| **Every electronic part and sensor in the v2 CAD** (LiDAR, Pi 5, webcam, GY-521, battery, ESCs, buck; lift driver and servo BEC proposed) | **done** — real outlines, masses in the materials (1.11 kg) | no clashes in stow / dig / carry / dump; nothing within 5 mm of the LiDAR scan plane (`cad/fusion/10_check_electronics.py`) |
+| v2 geometry in the simulation | next | needs the weights (Phase 2); v2's webcam is below the scan plane (lens ~177 mm up), the sim still has v1's estimate |
 | Planner footprint with a rear overhang (`rear_extra`) | next | `Footprint` only has `front_extra` today |
 | Excavation & dump control code (lift motor, servo) | not started | no ROS code drives the bucket yet |
 | Sand in the Gazebo arena (payload, berm volume) | not started | MuJoCo has it; Gazebo needs a payload model |
