@@ -15,18 +15,24 @@ Writes into sim/gazebo/zane_gazebo/:
   worlds/flat_floor.sdf    the rover alone on the floor, for tools/calibrate.py
 
 GEOMETRY. The body is the operator's tape measurement (2026-10-25): 51 cm
-from the back to the bucket tip, 46 cm across the wheels, the LiDAR on the
-centre line 30 cm behind the bucket tip and 21 cm from the back -- the same
-numbers the planner uses (rover_params.yaml: length 0.42 + front_extra 0.09,
-width 0.46). The wheels are the CAD's (131 mm tyres 59 mm wide, wheelbase
-0.38 m) inside that envelope: the back tyres' edges at the back, the front
-tyres' at the bucket tip. The CAD assembly (Rover Test'27) is 59.5 cm long,
-so its meshes are only the look: aligned on the wheels, they reach about
-7 cm past the measured front, where nothing collides.
+long, 46 cm across the wheels, the LiDAR on the centre line 30 cm behind the
+front and 21 cm from the back -- the same numbers the planner uses
+(rover_params.yaml: length 0.42 + front_extra 0.09, width 0.46). The wheels
+are the CAD's (131 mm tyres 59 mm wide, wheelbase 0.38 m) inside that
+envelope: the back tyres' edges at the back, the front tyres' at the front.
+The CAD meshes are only the look.
 
-MASS. 3.71 kg, sim/arena3d.py's itemised estimate (Pi, LiDAR, webcam, 6S
-3500 mAh pack, ESC, buck, wiring, four OG555, servo, deck; 0.15 kg a wheel).
-Nobody has weighed the rover yet.
+NO EXCAVATOR (2026-11-05). The old bucket, which sat between the front
+tyres with its lip level with them, its servo, and the brackets that held
+it are gone from this model: a team-mate is designing the new excavation
+mechanism. The outline does not change -- the front tyres reach the same
+51 cm -- so the planner's footprint still fits. The webcam keeps its place
+(rover_params camera_x 0.30) on a short bracket off the deck's front edge.
+
+MASS. 3.38 kg: sim/arena3d.py's itemised estimate (Pi, LiDAR, webcam, 6S
+3500 mAh pack, ESC, buck, wiring, four OG555, deck; 0.15 kg a wheel) less
+the 60 kg-cm servo (0.18) and the bucket (0.15). Nobody has weighed the
+rover yet.
 """
 import json
 import math
@@ -47,10 +53,10 @@ sys.path.insert(0, PKG)
 from zane_gazebo.esc_model import MOTOR, WHEEL_RADIUS  # noqa: E402
 
 # ------------------------------------------------------------------ the body
-# Model frame: x forward (bucket end), y left, z up; origin on the floor
+# Model frame: x forward (camera end), y left, z up; origin on the floor
 # under the LiDAR's spin axis -- base_link, as in the rover's own TF tree.
 BACK = -0.21                    # m, the rear tyres' edge
-FRONT = 0.30                    # m, the bucket tip and front tyres' edge
+FRONT = 0.30                    # m, the front tyres' edge
 TRACK = 0.46 - 0.0592           # m, wheel centre to centre (46 cm outside)
 WHEEL_WIDTH = 0.0592
 WHEELBASE = 0.38                # CAD
@@ -62,20 +68,60 @@ CAD_SHIFT = (FRONT_AXLE + REAR_AXLE) / 2 - (0.18499997 - 0.19500002) / 2
 CAD_LIDAR_X = -0.00892153       # the LiDAR's axis in the CAD meshes
 
 LIDAR_Z = 0.153                 # scan plane: CAD lidar top 0.178 - 0.025
-# Webcam (Lenovo FHD) at the bucket tip, centred, turned 3.9 deg left (as
+# Webcam (Lenovo FHD) at the front, centred, turned 3.9 deg left (as
 # measured at the start of drives 11-13, rover_params camera_yaw_deg) and
 # tilted up. Height and tilt are estimates: above the LiDAR (it sees over
 # blocks the LiDAR sees) and pitched up about 10 deg.
 CAMERA = dict(x=FRONT, y=0.0, z=0.22, pitch_up=math.radians(10.0),
               yaw=math.radians(3.9), fx=690.0, width=1280, height=720)
 IMU_POSE = (0.045, 0.0, 0.10)   # GY-521 on the deck; only its axes matter
+DECK_FRONT = 0.215 + CAD_SHIFT  # the deck's front edge (CAD deck +-0.215 m)
+FRAME_MESH = 'chassis_frame_base'
 
-MASS_CHASSIS = 2.96 + 0.15      # arena3d MASS: chassis + bucket
+MASS_CHASSIS = 2.96 - 0.18      # arena3d MASS: chassis, less the bucket's servo
 MASS_WHEEL = 0.15
 COM = ((FRONT_AXLE + REAR_AXLE) / 2, 0.0, 0.085)
 
 ROVER_FLAGS = 0x2               # rover visuals: hidden from its own sensors
 SENSOR_MASK = 0x1               # what the LiDAR and webcam render
+
+
+def trim_frame(src, dst, deck_edge=0.2155):
+    """Copy the CAD frame mesh without the old bucket brackets.
+
+    The brackets (Body13/14 of the CAD) are separate solids that reach past
+    the deck's front edge; every connected piece of the mesh with a vertex
+    beyond ``deck_edge`` (CAD x, metres) is left out. sim/assets/rover_v2 is
+    not touched: the MuJoCo simulator still uses it."""
+    import struct
+    data = open(src, 'rb').read()
+    count = struct.unpack('<I', data[80:84])[0]
+    tris = np.frombuffer(data[84:84 + count * 50], dtype=np.dtype(
+        [('n', '<3f4'), ('v', '<9f4'), ('a', '<u2')]))
+    corners = tris['v'].reshape(-1, 3, 3)
+    _, ids = np.unique(np.round(corners.reshape(-1, 3), 6), axis=0,
+                       return_inverse=True)
+    ids = ids.reshape(-1, 3)
+    parent = list(range(int(ids.max()) + 1))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for a, b, c in ids:
+        root = find(a)
+        parent[find(b)] = root
+        parent[find(c)] = find(root)
+    roots = np.array([find(i) for i in ids[:, 0]])
+    beyond = set(roots[corners[:, :, 0].max(1) > deck_edge].tolist())
+    keep = np.array([r not in beyond for r in roots.tolist()])
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(dst, 'wb') as out:
+        out.write(b'zane frame without the old bucket brackets'.ljust(80, b' '))
+        out.write(struct.pack('<I', int(keep.sum())))
+        out.write(tris[keep].tobytes())
+    return int(keep.sum()), int((~keep).sum())
 
 
 def fmt(*values):
@@ -116,24 +162,22 @@ def rover_sdf(tyre):
                       / 12, wheel_axle / 2.0 * 1.01)
 
     def mesh_visual(name, mesh, x=0.0, y=0.0, z=0.0, roll=0.0,
-                    colour='0.7 0.7 0.7 1'):
+                    colour='0.7 0.7 0.7 1', folder='meshes'):
         return f"""
       <visual name="{name}">
         <pose>{fmt(x, y, z, roll, 0, 0)}</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/{mesh}.stl</uri></mesh></geometry>
+        <geometry><mesh><uri>model://zane_rover/{folder}/{mesh}.stl</uri></mesh></geometry>
         <material><diffuse>{colour}</diffuse><ambient>{colour}</ambient></material>
         <visibility_flags>{ROVER_FLAGS}</visibility_flags>
       </visual>"""
 
     chassis_visuals = ''.join([
-        mesh_visual('frame', 'chassis_frame', CAD_SHIFT, colour='0.15 0.15 0.17 1'),
+        # the frame without the old bucket brackets (trim_frame)
+        mesh_visual('frame', FRAME_MESH, CAD_SHIFT, colour='0.15 0.15 0.17 1',
+                    folder='frame'),
         mesh_visual('motors', 'chassis_motor', CAD_SHIFT, colour='0.85 0.55 0.15 1'),
         mesh_visual('mounts', 'chassis_mount', CAD_SHIFT, colour='0.6 0.6 0.62 1'),
-        mesh_visual('servo', 'chassis_servo', CAD_SHIFT, colour='0.1 0.1 0.1 1'),
         mesh_visual('lidar_case', 'chassis_lidar', -CAD_LIDAR_X, colour='0.12 0.12 0.12 1'),
-        # bucket: the CAD's, with its lip at the measured bucket tip
-        mesh_visual('bucket', 'bucket', FRONT - 0.0459, 0, 0.0605,
-                    colour='0.75 0.75 0.78 1'),
     ])
     cam_roll_free = f'{fmt(CAMERA["x"], CAMERA["y"], CAMERA["z"], 0, -CAMERA["pitch_up"], CAMERA["yaw"])}'
     hfov = 2.0 * math.atan(CAMERA['width'] / 2.0 / CAMERA['fx'])
@@ -204,10 +248,6 @@ def rover_sdf(tyre):
         <pose>{fmt((REAR_AXLE + 0.005 + FRONT - 0.03) / 2, 0, 0.0675, 0, 0, 0)}</pose>
         <geometry><box><size>{fmt(FRONT - 0.03 - REAR_AXLE - 0.005, 0.33, 0.065)}</size></box></geometry>
       </collision>
-      <collision name="bucket_col">
-        <pose>{fmt(FRONT - 0.0325, 0, 0.06, 0, 0, 0)}</pose>
-        <geometry><box><size>0.065 0.155 0.09</size></box></geometry>
-      </collision>
       <collision name="lidar_col">
         <pose>0 0 0.137 0 0 0</pose>
         <geometry><cylinder><radius>0.0411</radius><length>0.083</length></cylinder></geometry>
@@ -221,6 +261,12 @@ def rover_sdf(tyre):
         <pose>{fmt(CAMERA['x'] - 0.016, 0, CAMERA['z'], 0, -CAMERA['pitch_up'], CAMERA['yaw'])}</pose>
         <geometry><box><size>0.028 0.09 0.03</size></box></geometry>
         <material><diffuse>0.05 0.05 0.05 1</diffuse><ambient>0.05 0.05 0.05 1</ambient></material>
+        <visibility_flags>{ROVER_FLAGS}</visibility_flags>
+      </visual>
+      <visual name="webcam_bracket">
+        <pose>{fmt((DECK_FRONT - 0.01 + CAMERA['x'] - 0.015) / 2, 0, 0.1, 0, 0, 0)}</pose>
+        <geometry><box><size>{fmt(CAMERA['x'] - 0.005 - DECK_FRONT, 0.03, 0.006)}</size></box></geometry>
+        <material><diffuse>0.6 0.6 0.62 1</diffuse><ambient>0.6 0.6 0.62 1</ambient></material>
         <visibility_flags>{ROVER_FLAGS}</visibility_flags>
       </visual>
       <visual name="webcam_mast">
@@ -578,12 +624,16 @@ def main():
     with open(os.path.join(rover_dir, 'model.sdf'), 'w') as out:
         out.write(rover_sdf(tyre))
     with open(os.path.join(rover_dir, 'model.config'), 'w') as out:
-        out.write(_model_config('zane_rover', 'Zane v1: four OG555 skid steer, '
-                                'RPLIDAR A1, GY-521, Lenovo webcam'))
+        out.write(_model_config('zane_rover', 'Zane, base rover (no excavator): '
+                                'four OG555 skid steer, RPLIDAR A1, GY-521, '
+                                'Lenovo webcam'))
     for name in os.listdir(ASSETS):
         if name.endswith('.stl'):
             shutil.copyfile(os.path.join(ASSETS, name),
                             os.path.join(rover_dir, 'meshes', name))
+    kept, dropped = trim_frame(os.path.join(ASSETS, 'chassis_frame.stl'),
+                               os.path.join(rover_dir, 'frame', FRAME_MESH + '.stl'))
+    print(f'frame: kept {kept} triangles, dropped {dropped} (the old bucket brackets)')
 
     board_pose, offset, blocks = course()
     board_dir = os.path.join(PKG, 'models', 'aruco_board')

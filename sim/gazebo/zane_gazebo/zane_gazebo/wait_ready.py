@@ -61,4 +61,10 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    code = main()
+    # Leave without unwinding: gz-transport's threads can abort the
+    # interpreter's shutdown ('terminate called without an active
+    # exception', exit -6), and sim.launch.py starts the rover only on exit
+    # code 0 -- a run on 2026-11-05 sat there with the rover never started.
+    sys.stdout.flush()
+    os._exit(code)

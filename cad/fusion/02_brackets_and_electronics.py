@@ -17,13 +17,13 @@ def run(_context: str):
     app = adsk.core.Application.get()
     doc, design = branch_design(app)
     comp = design.rootComponent.occurrences.item(0).component
-    # The fixed bucket brackets from before the lift: the carriage yoke
-    # replaced them, and they sit where the carriage moves.
+    # The fixed bucket brackets from before the lift: part of the old
+    # excavation setup, removed with it.
     for name in OLD_BRACKETS:
         feature = comp.features.removeFeatures.add(comp.bRepBodies.itemByName(name))
         feature.name = f'Remove old fixed bucket bracket {name}'
-    # The electronics (Pi with cooler, its standoffs, the USB-camera plate)
-    # swap ends with the excavator: a half turn about the deck centre.
+    # The electronics pads (Pi with cooler, its standoffs, the USB-camera
+    # plate) go to the front, the camera end: a half turn about the deck centre.
     bodies = adsk.core.ObjectCollection.create()
     for name in ELECTRONICS:
         bodies.add(comp.bRepBodies.itemByName(name))

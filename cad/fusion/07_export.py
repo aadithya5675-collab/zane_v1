@@ -3,15 +3,11 @@ import json
 import os
 
 REPO = r'C:\Users\Aadithya\Desktop\zane_v1'   # edit if the repo lives elsewhere
-OUT = os.path.join(REPO, 'cad', 'zane_v2_rear_excavator')
-PRINTED = {   # body name -> file name (the printed parts of the mechanism)
-    'Rod Tie Plate - bottom (print)': 'rod_tie_plate_bottom',
-    'Top Housing - rod clamp + bearing (print)': 'top_housing_rod_clamp',
-    'Spur Gear m1.5 30T - screw (print)': 'spur_gear_m1.5_30T_screw',
-    'Spur Gear m1.5 30T - motor (print)': 'spur_gear_m1.5_30T_motor',
-    'Carriage Yoke - one piece (print)': 'carriage_yoke',
-    'adapter plate 100x76x3': 'lidar_adapter_plate',          # step 9
-    'webcam bracket (one piece)': 'webcam_bracket',           # step 9
+OUT = os.path.join(REPO, 'cad', 'zane_v2_base')
+NAME = 'zane_v2_base'
+PRINTED = {   # body name -> file name: the printed parts of the base rover (step 9)
+    'adapter plate 100x76x3': 'lidar_adapter_plate',
+    'webcam bracket (one piece)': 'webcam_bracket',
 }
 
 
@@ -23,9 +19,9 @@ def run(_context: str):
     root = design.rootComponent
     rover = root.occurrences.item(0)
 
-    archive = os.path.join(OUT, 'zane_v2_rear_excavator.f3d')
+    archive = os.path.join(OUT, NAME + '.f3d')
     em.execute(em.createFusionArchiveExportOptions(archive, root))
-    step = os.path.join(OUT, 'zane_v2_rear_excavator.step')
+    step = os.path.join(OUT, NAME + '.step')
     em.execute(em.createSTEPExportOptions(step, root))
     print('archive', os.path.getsize(archive), 'step', os.path.getsize(step))
 

@@ -106,6 +106,19 @@ def _setup(context):
         params = yaml.safe_load(f)
     with open(os.path.join(share, 'config', 'sim_overrides.yaml')) as f:
         _merge(params, yaml.safe_load(f))
+    # Experiments: set:=node.param=value[,node.param=value] for this run only.
+    # They land in the run's rover_params_sim.yaml; the rover's file is untouched.
+    trial = {}
+    for item in filter(None, LaunchConfiguration('set').perform(context).split(',')):
+        key, value = item.split('=', 1)
+        node, name = key.strip().split('.', 1)
+        if name not in params.get(node, {}).get('ros__parameters', {}):
+            raise RuntimeError(f'set:= {key} is not a parameter in rover_params.yaml')
+        slot = trial.setdefault(node, {'ros__parameters': {}})['ros__parameters']
+        slot[name] = yaml.safe_load(value)
+    _merge(params, trial)
+    if trial:
+        print(f'[sim.launch] trial parameters (this run only): {trial}')
     params_file = os.path.join(run_dir, 'rover_params_sim.yaml')
     with open(params_file, 'w') as f:
         f.write('# rover_params.yaml + zane_gazebo/config/sim_overrides.yaml\n')
@@ -248,6 +261,10 @@ def generate_launch_description():
             'target', default_value='rules', choices=['rules', 'schematic'],
             description='arena only: berm target 1.5 x 0.9 m (rule text) or '
                         '1.9 x 1.03 m (the label on the schematic).'),
+        DeclareLaunchArgument(
+            'set', default_value='',
+            description='Trial parameters for this run only, e.g. '
+                        'lidar_navigator.margin=0.03 (comma-separated).'),
         SetEnvironmentVariable('ZANE_SIM_ROOT', os.environ.get(
             'ZANE_SIM_ROOT', '/dev/shm/zane_sim')),
         OpaqueFunction(function=_setup),

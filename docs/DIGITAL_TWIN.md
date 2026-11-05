@@ -2,26 +2,32 @@
 
 *Started 2026-11-05. The living plan: update the status column as work lands.*
 
+> **2026-11-05: the excavator is out, the focus is autonomy.** A team-mate is designing a new
+> excavation and dump mechanism. Until it arrives, the CAD and the simulation are the **base
+> rover** (no lift, servo or bucket), and the work is making the travel autonomy perfect in
+> the arena (Phase 2 below). The new mechanism then goes onto this base (Phase 3).
+
 ## What the twin is
 
 One rover, kept in three linked replicas, each held to the real one by measurements:
 
 | Replica | Where | It answers |
 |---|---|---|
-| **CAD twin** | `cad/` + Fusion `Rover Test'27` | what the rover *is*: geometry, mechanisms, clearances, masses |
+| **CAD twin** | `cad/` + Fusion `Zane v2` (base rover, from the master `Rover Test'27`) | what the rover *is*: geometry, mechanisms, clearances, masses |
 | **Simulation twin** | `sim/gazebo/` | what the rover's own code *does*, run unchanged on emulated hardware, in the floor course or the 2026 competition arena |
 | **Data twin** *(planned)* | `sim/gazebo` replay / mirror | what the real rover *did*: its logs played back into the same world, side by side with the simulation's prediction |
 
 The MuJoCo simulator (`sim/`, deformable M-sand, bucket digging) stays the place for sand
-physics; Gazebo cannot dig. The two meet through the same rover numbers.
+physics; Gazebo cannot dig. The two meet through the same rover numbers. (MuJoCo still has
+the old bucket; it was not changed.)
 
 ```mermaid
 flowchart LR
   subgraph Physical
-    R[Zane rover<br/>Pi 5 · OG555 ×4 · RPLIDAR A1<br/>GY-521 · webcam · lift + servo bucket]
+    R[Zane rover<br/>Pi 5 · OG555 ×4 · RPLIDAR A1<br/>GY-521 · webcam<br/>excavator: being redesigned]
   end
   subgraph CAD["CAD twin (cad/)"]
-    F[Fusion: Rover Test'27<br/>+ v2 rear-excavator branch]
+    F[Fusion: Rover Test'27 master<br/>→ Zane v2 base rover]
     X[STEP · STL · parts.json]
   end
   subgraph SIM["Simulation twin (sim/gazebo)"]
@@ -50,14 +56,13 @@ flowchart LR
 | Real code runs unchanged in the sim (motor driver, IMU node, navigator, marker node) | **done** | `sim/gazebo/test/test_devices.py` (the real `MPU6050` class on the emulated chip); full seeks |
 | Hardware emulation: ESC + OG555 torque line, MPU6050 registers, RPLIDAR + sllidar binning, webcam | **done** | unit tests; the real imu_node calibrates to the emulated bias (+1.79 °/s) |
 | Motion calibrated to the floor | **done** | 7/7 straight duty→speed points exact; drive 11's turn table within 0.034 rad/s (`esc_calibration.yaml` `fit:`) |
-| Floor course of drives 11–13 | **done** | calibrated seek: ARRIVED 46 s, bucket 0.14 m from the board, 0 contacts — the route the real drives took |
+| Floor course of drives 11–13 | **done** | calibrated seek: ARRIVED 46 s, front (then the bucket) 0.14 m from the board, 0 contacts — the route the real drives took |
 | **2026 competition arena** (rulebook p. 3, 8–9, 12–15), random per run | **done** | seed 7: the real code crossed into the excavation zone at 52.8 s, 0 rock contacts, 0 craters → 300/300 travel automation |
 | Judge model (zones, rock/crater/wall contacts, travel-automation points) | **done** | `run_monitor` → `report.json` `competition:` |
-| **v2 rear excavator in CAD** | **done** — saved in Fusion as `Zane v2 - rear excavator` (New Project; v2 adds the electronics) | Fusion interference analysis: no clashes in dig / carry / dump; dig 15 mm below the tyres, carry 52 mm clear |
-| **Every electronic part and sensor in the v2 CAD** (LiDAR, Pi 5, webcam, GY-521, battery, ESCs, buck; lift driver and servo BEC proposed) | **done** — real outlines, masses in the materials (1.11 kg) | no clashes in stow / dig / carry / dump; nothing within 5 mm of the LiDAR scan plane (`cad/fusion/10_check_electronics.py`) |
-| v2 geometry in the simulation | next | needs the weights (Phase 2); v2's webcam is below the scan plane (lens ~177 mm up), the sim still has v1's estimate |
-| Planner footprint with a rear overhang (`rear_extra`) | next | `Footprint` only has `front_extra` today |
-| Excavation & dump control code (lift motor, servo) | not started | no ROS code drives the bucket yet |
+| **Excavator removed** from the CAD and the simulation (2026-11-05) | **done** in the repo; the Fusion save waits for an OK | `cad/fusion/11_remove_excavator.py`, `12_fill_old_lift_holes.py`; the sim rover's bucket, servo and brackets gone (3.38 kg). The rear excavator of 2026-11-05 is in git history and Fusion versions 1–2 |
+| **Every electronic part and sensor in the CAD** (LiDAR, Pi 5, webcam, GY-521, battery, ESCs, buck) | **done** — real outlines, masses in the materials (1.06 kg) | no clashes; nothing within 5 mm of the LiDAR scan plane (`cad/fusion/10_check_electronics.py`) |
+| **Autonomy scoreboard**: the arena over many seeds, trial parameters per batch | **in progress** | `sim/gazebo/tools/arena_batch.sh` → `results.csv` |
+| New excavation & dump mechanism (CAD, sim, control code, planner footprint) | **waiting** for the team-mate's design | |
 | Sand in the Gazebo arena (payload, berm volume) | not started | MuJoCo has it; Gazebo needs a payload model |
 | Data twin: bag replay, live mirror | not started | |
 
@@ -67,7 +72,7 @@ flowchart LR
 Gazebo Harmonic in WSL; the rover's code unchanged; emulated hardware below its drivers;
 calibrated to the floor; the marker course rebuilt from drive 12's scan.
 
-### Phase 1 — the competition, and the excavator design ✅ (2026-11-05)
+### Phase 1 — the competition arena ✅ (2026-11-05)
 * `zane_gazebo.arena`: the 2026 arena — 9×5 m, start zone 2×2 m, obstacle zone x 0–5,
   excavation x 5–9, construction zone 2.6×2.0 m top right with the berm target (1.5×0.9 m
   rule text, or 1.9×1.03 m schematic label), the central column, ≥3 rocks (30–40 cm) and
@@ -77,35 +82,47 @@ calibrated to the floor; the marker course rebuilt from drive 12's scan.
 * `run_monitor` judges a run: when the rover left the start zone, when any part of it
   crossed into the excavation zone, every rock contact and crater crossing in the obstacle
   zone (−20 points each), wall contacts, and the travel-automation points.
-* `cad/`: the v2 branch — the master's own lift and bucket moved to the back, made to dig.
+* (`cad/` also carried a rear excavator for a day; it was removed for the team-mate's new
+  mechanism — git history, Fusion versions 1–2.)
 
-### Phase 2 — the real numbers (needs: the weights, tomorrow morning)
+### Phase 2 — perfect travel autonomy (now)
+The target: from any random start, in every random arena, the rover reaches the excavation
+zone with **0 rock contacts and 0 crater crossings** (300/300), quickly. Measured with
+`arena_batch.sh` over a fixed set of seeds, every change against the same seeds, every change
+switchable (the CHANGES.md house rule). Known gaps:
+
+* **Rock clearance**: the planner keeps zero margin by choice; the rover brushed a rock on
+  seed 57039 (the LiDAR sees a rock's slice at 15 cm, the body meets its wider base).
+* **Craters**: a 2D LiDAR 15 cm up cannot see a depression; today the rover avoids craters
+  only by luck.
+* **Search time**: from a random heading the marker search can take 30 s.
+* The start-zone wall marker (id 1) is unused; it could give the heading at once.
+
+### Phase 2b — the real numbers
 Measurements to bring, and where each goes:
 
 | Measure | How | Feeds |
 |---|---|---|
 | Rover mass, complete, no sand | scale | `gen_models.py` `MASS_*`; the score's kg |
-| Mass of: battery, Pi + cooler, each OG555, each wheel, lift assembly, servo, bucket, deck | scale | CAD materials → mass properties → sim inertias and CoM |
+| Mass of: battery, Pi + cooler, each OG555, each wheel, deck | scale | CAD materials → mass properties → sim inertias and CoM |
 | Centre of mass | balance on a rod across, then along | `gen_models.py` `COM` |
 | Tyre diameter over the tread, and width | calipers | `WHEEL_RADIUS` (sim 131 mm, CAD 146 mm, spec 125 mm — they disagree) |
-| Overall length/width with the bucket at the back, LiDAR position | tape | planner `length`, `width`, new `rear_extra`; sim body |
+| Overall length/width (base rover, then with the new mechanism), LiDAR position | tape | planner `length`, `width`, `front_extra`; sim body |
 | Camera height and tilt | tape, phone level | `CAMERA` in `gen_models.py` (0.22 m, 10° are guesses) |
 | A 360° spin and a 3 m straight run **on sand** | stopwatch / LiDAR, as on the floor | a sand tyre fit (`calibrate.py --write` into a sand calibration) |
-| Lift: time for full stroke, current | stopwatch, meter | lift motor model |
-| One scoop: grams of sand per scoop (struck and heaped) | scale | payload model, cycle planning |
+| (with the new mechanism) its motion times, currents, grams per scoop | stopwatch, meter, scale | mechanism and payload models |
 
-Then: assign materials in the CAD from the weights; regenerate the sim rover from the v2
-CAD (rear bucket, prismatic lift joint, revolute bucket joint); add `rear_extra` to the
-planner's `Footprint`, with tests; re-run the floor calibration with the true mass.
+Then: assign materials in the CAD from the weights; re-run the floor calibration with the
+true mass.
 
-### Phase 3 — excavation and dump, in code and in the twin
-* A ROS node for the lift motor and the bucket servo (PWM from the Pi), with the same
-  fail-closed habits as the motor driver.
-* In the twin: emulated servo PWM → a position-controlled revolute joint with the servo's
-  torque limit; lift motor PWM → the lead-screw slider; a payload model (sand mass in the
-  bucket from dig depth and time, released on dump) so cycles can be timed and weighed.
-* Mission logic: travel → dig (reverse into the excavation zone) → carry → reverse to the
-  berm target → dump; two cycles for full autonomy (600 points).
+### Phase 3 — excavation and dump, with the team-mate's mechanism (waiting)
+* Its CAD onto the base rover; its joints and actuators into the sim rover; the planner's
+  footprint (`front_extra`, a new `rear_extra` if it sticks out behind).
+* A ROS node for its actuators (PWM from the Pi; GPIO 18 and 19 are free hardware PWM), with
+  the same fail-closed habits as the motor driver; in the twin, emulated PWM to its joints,
+  and a payload model so cycles can be timed and weighed.
+* Mission logic: travel → dig → carry → berm target → dump; two cycles for full autonomy
+  (600 points).
 
 ### Phase 4 — the data twin
 * **Replay**: a real run's bag (`/cmd_vel_safe`, `/imu/yaw`, `/scan`, `/nav_status`) driven

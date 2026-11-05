@@ -617,3 +617,22 @@ textures, meshes and materials are now named after their model, and a test decod
 texture to its own id. After the fix the same arena scores 280/300: one rock brushed at 55.6 s,
 and the rover stopped 0.14 m from the board. `sim/gazebo/tools/camcap.py` takes screenshots
 from cameras spawned into the world, for when the Gazebo window can't open.
+
+**The excavator is out of the CAD and the simulation (2026-11-05).** A team-mate is
+designing a new excavation and dump mechanism; until it arrives the twin is the base rover.
+CAD: `cad/fusion/11_remove_excavator.py` takes the lead-screw lift, the carriage, the servo,
+the bucket, their joint and rigid group, the rear lift holes and the two proposed excavator
+electronics out of the v2 design; `12_fill_old_lift_holes.py` fills the master's ten front
+lift holes, so the deck is a plain 3.03 mm plate. No clashes; the exports are now
+`cad/zane_v2_base/` (the excavator's files and scripts are in git history). The change is
+made in the open Fusion document but **not saved there**: saving it as version 3 and
+renaming it `Zane v2 - base rover` waits for the owner's OK. Simulation: the rover model
+loses the bucket, its collision box, the servo and the bucket brackets (trimmed from the
+frame mesh for Gazebo only; `sim/assets/rover_v2`, which MuJoCo uses, is untouched); mass
+3.71 → 3.38 kg. The outline stays 51 cm (the front tyres reach the front), so the planner's
+footprint still fits; the webcam keeps its place. `run_monitor` reports `front_to_board_m`.
+
+Also: `wait_ready` could abort during Python's shutdown after succeeding (exit -6), and the
+rover's code then never started -- it now leaves with `os._exit`. `sim.launch.py set:=`
+tries parameters for one run; `tools/arena_batch.sh` runs the arena over many seeds and
+tabulates the judge's verdict (the autonomy scoreboard).

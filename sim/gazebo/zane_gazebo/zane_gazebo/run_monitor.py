@@ -8,7 +8,7 @@ back into the rover.
 When the seek reports ARRIVED and the rover has stopped, or at ``timeout``
 simulated seconds, it writes into ``run_dir``:
 
-  report.json   result, time, final pose, bucket-to-board gap, how far the
+  report.json   result, time, final pose, front-to-board gap, how far the
                 front is off the marker (heading from the rover's centre,
                 and the marker's offset from its centre line), closest
                 approach to the nearest blocks
@@ -258,10 +258,11 @@ class RunMonitor(Node):
         self.reported = True
         _, x, y, yaw, _ = self.path[-1]
         c, s = math.cos(yaw), math.sin(yaw)
-        front = self.dims[1]
-        bucket = [(x + c * front - s * by, y + s * front + c * by)
-                  for by in (-0.0775, 0.0, 0.0775)]
-        gap = min(_segment_distance(p, *self.board_face) for p in bucket)
+        # the front edge (the front tyres; the old bucket sat between them)
+        front, half = self.dims[1], self.dims[2]
+        edge = [(x + c * front - s * by, y + s * front + c * by)
+                for by in (-half, -half / 2, 0.0, half / 2, half)]
+        gap = min(_segment_distance(p, *self.board_face) for p in edge)
         # Facing: the heading from the rover's centre (the LiDAR, which it
         # turns about) to the marker, against the heading it has; and how
         # far the marker sits to the left of its centre line.
@@ -280,7 +281,7 @@ class RunMonitor(Node):
                              else round(self.arrived_at, 1)),
             'final_pose': {'x': round(x, 3), 'y': round(y, 3),
                            'yaw_deg': round(math.degrees(yaw), 1)},
-            'bucket_to_board_m': round(gap, 3),
+            'front_to_board_m': round(gap, 3),
             'front_off_marker_deg': round(facing, 1),
             'marker_left_of_centre_line_m': round(off_line, 3),
             'path_length_m': round(length, 2),
@@ -299,7 +300,7 @@ class RunMonitor(Node):
             writer.writerows([f'{v:.4f}' for v in row] for row in self.path)
         self._plot(report)
         self.get_logger().info(
-            f'RUN {result.upper()}: {report["time_s"]} s, bucket '
+            f'RUN {result.upper()}: {report["time_s"]} s, front '
             f'{gap:.3f} m from the board, front {facing:+.1f} deg off the '
             f'marker ({off_line * 100:+.1f} cm off the centre line), '
             f'{len(self.contacts)} contact samples, path '
@@ -381,8 +382,8 @@ class RunMonitor(Node):
             ax.set_ylim(min(ys + [-1.0]) - 0.8, max(ys + [1.0]) + 0.8)
         ax.grid(alpha=0.3)
         ax.legend(loc='upper left', fontsize=8)
-        title = (f'{report["result"]}: {report["time_s"]} s, bucket '
-                 f'{report["bucket_to_board_m"]} m from board, front '
+        title = (f'{report["result"]}: {report["time_s"]} s, front '
+                 f'{report["front_to_board_m"]} m from board, '
                  f'{report["front_off_marker_deg"]:+} deg off marker, '
                  f'{report["contacts"]} contacts')
         if arena:

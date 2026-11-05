@@ -8,8 +8,8 @@ emulated hardware in a simulated competition arena.
 
 | | |
 |---|---|
-| ![the simulated rover in Gazebo](sim/gazebo/media/gazebo.png) | ![v2 with the excavator at the back](cad/zane_v2_rear_excavator/images/rover_v2_rear_iso.png) |
-| the rover's own code driving in Gazebo | v2 design: the lift-and-bucket at the back (CAD) |
+| ![the rover in the 2026 arena](sim/gazebo/media/arena_seed57039/4_crossing_overview.png) | ![the base rover in CAD](cad/zane_v2_base/images/base_rover_iso.png) |
+| the rover's own code crossing the simulated 2026 arena | the base rover in CAD, every electronic part in place |
 
 ## Where things stand (2026-11-05)
 
@@ -19,10 +19,12 @@ emulated hardware in a simulated competition arena.
 * **In simulation:** the identical code, calibrated to the floor's measured speeds and turn
   rates, drives the course and the **2026 competition arena** — and scored 300/300 for
   travel automation on a random arena (seed 7, no rock or crater touched).
-* **In CAD:** the existing lead-screw lift and servo bucket moved to the back and made to
-  dig (it could not reach below the tyres before); fabrication files exported.
-* **Not yet:** code that drives the excavator, sand in the Gazebo arena, the real mass and
-  centre of mass. The plan: [docs/DIGITAL_TWIN.md](docs/DIGITAL_TWIN.md).
+* **Excavator: being redesigned.** A team-mate is designing a new excavation and dump
+  mechanism; until it arrives, the CAD and the simulation are the **base rover** with every
+  electronic part in place and no lift, servo or bucket.
+* **Now:** making the travel autonomy perfect — every random arena, no rock or crater
+  touched — measured over many seeds with `sim/gazebo/tools/arena_batch.sh`. The plan:
+  [docs/DIGITAL_TWIN.md](docs/DIGITAL_TWIN.md).
 
 ## The competition, in what shapes the design
 
@@ -32,12 +34,12 @@ From the 2026 rulebook (the full text is the organisers' PDF):
 |---|---|
 | Arena ~9 × 5 m, ~30 cm of tilled dry sand; start zone 2 × 2 m (random pose and heading), obstacle zone x 0–5 m (≥3 rocks 30–40 cm, ≥3 craters ≤50 cm, random), excavation zone x 5–9 m, construction zone 2.6 × 2.0 m in the far corner with a 1.5 × 0.9 m berm target | `sim/gazebo/zane_gazebo/zane_gazebo/arena.py` builds exactly this, drawn at random per run |
 | Score = berm volume ÷ (minutes × robot kg), and ÷ (minutes × Wh) | light, fast, frugal: every gram and watt-hour divides the score |
-| Sand must be **carried** — "even a small lift", never dragged | the bucket's carry pose is 52 mm clear of the ground |
+| Sand must be **carried** — "even a small lift", never dragged | a requirement for the new excavation mechanism |
 | Autonomy: travel 300, excavation & dump 200, full autonomy (2 cycles) 600; −20 per rock touched or crater crossed in the obstacle zone | `run_monitor` judges simulated runs the same way |
 | Cameras: 0 → 120 points, 1 → 60, 2 → 0 | Zane uses one (the marker's direction): 60 |
 | No walls for navigation; no touch or ultrasonic sensors, GPS, compass, pneumatic tyres, hydraulics | the LiDAR's planner never maps walls; the arena can be run with walls the sensors cannot see (`glass_walls:=true`) |
 | Markers: ≤4, ≤60 cm high, not in the obstacle or construction zones, one allowed on the start-zone wall | the arena places its markers only there |
-| ≤80 kg, stowed ≤1.5 × 0.75 × 1.0 m, COTS E-stop (≥40 mm) cutting the batteries, COTS energy logger | Zane is ~3.7 kg (estimate — to be weighed) |
+| ≤80 kg, stowed ≤1.5 × 0.75 × 1.0 m, COTS E-stop (≥40 mm) cutting the batteries, COTS energy logger | Zane is ~3.4 kg without an excavator (estimate — to be weighed) |
 
 `HANDOFF.md` §1 still describes an earlier edition's scoring (travel 250, −30 per rock);
 the table above is the 2026 rulebook's.
@@ -50,8 +52,8 @@ src/rover_obstacle_avoidance/   the rover's ROS 2 package (Jazzy): navigator, se
 src/sllidar_ros2/               the RPLIDAR A1 driver (vendor)
 sim/gazebo/                     the simulation twin: Gazebo Harmonic, emulated hardware, the arena
 sim/                            the MuJoCo arena simulator: deformable M-sand, digging, powertrain
-cad/                            CAD twin: the v2 rear excavator (Fusion archive, STEP, STL), its
-                                build scripts, and tools to drive Fusion
+cad/                            CAD twin: the base rover (Fusion archive, STEP, STL, parts and
+                                masses), its build scripts, and tools to drive Fusion
 docs/                           the digital-twin plan, the rover software manual, markers, arena drawing
 tools/                          bench and floor tools: duty tables, IMU checks, scan capture, tuning
 test_cases/                     experiments: crater detection, localisation, mission, speed tuning
@@ -128,7 +130,7 @@ python -m pytest sim -q                                                # the MuJ
 | LiDAR | RPLIDAR A1, Sensitivity mode, mounted turned 180°, centred on the deck |
 | Heading | GY-521 (MPU6050), gyro only, I2C |
 | Camera | Lenovo FHD webcam, front, 3.9° left of straight (measured) |
-| Excavator | lead-screw lift (JGA25-370 12 V 300 rpm, T8×2) + 60 kg·cm 270° servo bucket |
+| Excavator | being redesigned by a team-mate (the old lead-screw lift and 60 kg·cm servo bucket are out of the CAD and the simulation) |
 | Power | 6S 3500 mAh LiPo; 5 A buck for the Pi |
 
 ## House rules

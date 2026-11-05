@@ -117,12 +117,14 @@ origin, facing +x.
 
 ## The rover
 
-`models/zane_rover`: the body is the tape measurement the planner uses — 51 cm from the
-back to the bucket tip, 46 cm across the wheels, the LiDAR 30 cm behind the tip and 21 cm
-from the back — with the CAD's 131 mm × 59 mm tyres on its 0.38 m wheelbase. The CAD
-meshes (`sim/assets/rover_v2`) are the look only; the CAD assembly is 59.5 cm long, so
-aligned on the wheels its deck and bucket reach ~7 cm past the measured front, where
-nothing collides. Each wheel is driven by its own JointController in force mode, which is
+`models/zane_rover`: the **base rover, without an excavator** (2026-11-05: a team-mate is
+designing a new excavation mechanism; the old bucket, its servo and their brackets are out
+of the model, and the mass is 3.38 kg). The body is the tape measurement the planner uses —
+51 cm long, 46 cm across the wheels, the LiDAR 30 cm behind the front and 21 cm from the
+back — with the CAD's 131 mm × 59 mm tyres on its 0.38 m wheelbase; the front tyres reach
+the front, so taking the bucket (which sat between them) away leaves the outline as it was.
+The webcam keeps its place, 30 cm ahead of the LiDAR, on a short bracket off the deck. The
+CAD meshes (`sim/assets/rover_v2`, minus the bucket brackets) are the look only. Each wheel is driven by its own JointController in force mode, which is
 the DC motor law: `p_gain` is the OG555's stiffness kt·ke/R (0.035 N m s/rad), the target
 its no-load speed V/ke, `cmd_max` the ESC's current limit per motor (10 A, 1.25 N m); the
 gearbox friction (kt × no-load current, 0.05 N m) is the joint's Coulomb friction and the
@@ -179,11 +181,27 @@ row 1, 60° left round row 2, 25° right past row 3 and stops at the board after
 of simulated time (Gazebo runs at ~0.7× real time here, so about a minute). Watch `/nav_status`, or the annotated camera at
 http://localhost:8080/ (marker_node's own stream). When the seek reports ARRIVED (or after
 `timeout:=` simulated seconds) `run_monitor` writes `~/zane_sim/runs/<time>/report.json`,
-`path.csv` and `run.png`: time, bucket-to-board gap, how far the front is off the marker,
+`path.csv` and `run.png`: time, front-to-board gap, how far the front is off the marker,
 the closest approach to every block, from Gazebo's ground truth.
 
 In another WSL shell, `source ~/zane_sim/tools/env.sh` first and the usual tools work:
 `ros2 topic echo /nav_status`, `ros2 bag record ...`.
+
+### The autonomy scoreboard
+
+```
+wsl -d Ubuntu-24.04 -- bash ~/zane_sim/tools/arena_batch.sh --cpu 57039 7 101 2026 4242
+wsl -d Ubuntu-24.04 -- bash ~/zane_sim/tools/arena_batch.sh --cpu --set lidar_navigator.margin=0.03 57039 7 101 2026 4242
+```
+
+Runs the arena headless once per seed with the rover's own code and tabulates the judge's
+verdict (`~/zane_sim/runs/batch_<time>_<tag>/results.csv`): reached the excavation zone or
+not, rock contacts, crater crossings, points, time. `--set` tries parameters for that batch
+only (`sim.launch.py set:=node.param=value`, written into each run's merged parameters; the
+rover's `rover_params.yaml` is untouched). `--cpu` renders on the CPU, for when WSL's GPU
+device has been lost (the Gazebo window and the server both crash in the D3D12 driver then;
+`wsl --shutdown` resets it). `tools/camcap.py` takes pictures from cameras spawned into the
+running world, without the Gazebo window.
 
 ## Regenerate
 

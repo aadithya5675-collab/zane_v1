@@ -19,8 +19,8 @@ Placement decisions (see cad/README.md, 'Electronics and sensors'):
   mass, and the deck top stays clear for the LiDAR.
 * The 5 A buck right beside the Pi: the shortest 5 V lead (the Pi already
   reports undervoltage).
-* Lift-motor driver and servo BEC are PROPOSED: the excavator is not wired on
-  the real rover yet; they sit by the lift, clear of the carriage's travel.
+* No excavator electronics (lift driver, servo supply): the excavation
+  mechanism is being redesigned (2026-11-05); its electronics come with it.
 """
 #INCLUDE branch.py
 import json
@@ -43,8 +43,6 @@ MASSES = {
     'ESC right (GPIO 12)': (50, 'estimate - brushed ESC, model to confirm'),
     'ESC left (GPIO 13)': (50, 'estimate - brushed ESC, model to confirm'),
     'Buck 5V 5A (Pi supply)': (30, 'estimate'),
-    'Lift motor driver (proposed)': (30, 'estimate - MD10C-class 10 A driver'),
-    'Servo BEC 7.4V 10A (proposed)': (25, 'estimate'),
 }
 DENSITY = {'PETG': 1270.0, 'brass': 8500.0}
 
@@ -217,14 +215,6 @@ def run(_context: str):
         esc = Part(E, name)
         esc.box('case 32x46x30', sx - 16, -23, UNDER - 30, sx + 16, 23, UNDER, 'red')
         parts.append(esc)
-
-    # ---- Proposed excavator electronics, by the lift ----------------------
-    drv = Part(E, 'Lift motor driver (proposed)')
-    drv.box('board 43x75x15', 68.5, 95, 90.5, 111.5, 170, 105.5, 'red')
-    parts.append(drv)
-    bec = Part(E, 'Servo BEC 7.4V 10A (proposed)')
-    bec.box('module 30x50x15', -105, 110, 90.5, -75, 160, 105.5, 'blue')
-    parts.append(bec)
 
     # ---- bodies, materials with the right density, report ----------------
     report = {}
