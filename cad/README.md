@@ -4,7 +4,7 @@ The rover is designed in Autodesk Fusion. The master design is **`Rover Test'27`
 Fusion project *New Project*; this folder holds what is derived from it: the **v2 branch**
 with the excavation and dump mechanism moved to the back, its fabrication files, and the
 scripts that built it. The branch is saved in Fusion beside the master as **`Zane v2 -
-rear excavator`** (*New Project*, version 1, saved 2026-11-05).
+rear excavator`** (*New Project*; version 1 the mechanism, version 2 with the electronics, both saved 2026-11-05).
 
 | Path | What |
 |---|---|
@@ -114,8 +114,8 @@ nominal 8.0 and meant as a press fit):
   Test'27` was never saved: it shows as modified only because screenshots toggled part
   visibility while it was being read (everything was switched back on). Close it without
   saving.
-* **The electronics (step 9) are in the open Fusion document but not saved there yet**:
-  version 1 in Fusion does not have them; the `.f3d` and `.step` here do.
+* **Version 2 in Fusion** (saved on request, 2026-11-05) adds the electronics and sensors
+  (step 9); version 1 is the mechanism alone. The `.f3d` and `.step` here are version 2.
 * **Masses**: every body in the master is "Steel" as a placeholder, so no mass from the
   CAD is meaningful yet; `parts.json` has the volumes for when the weights are in.
 
