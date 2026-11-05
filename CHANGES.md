@@ -683,3 +683,9 @@ LiDAR cannot see (seeds 101, 2026; 4242 twice, once a Gazebo crash). In Gazebo t
 cannot pivot with its tyres on sloped mesh (the reason the tilled relief is off); Bullet
 contacts (`ZANE_ARENA_COLLIDER=bullet`) were worse (crash, rover could hardly move), so the
 default stays. Craters are the next autonomy problem.
+
+**Planner margin 0 → 0.03 m (operator, 2026-11-05)**, in `rover_params.yaml`, after the
+scoreboard above (0 cm: 4 rock contacts over 5 arenas; 3 cm: none, and faster). On the
+rover this keeps 3 cm between the body and anything the LiDAR sees; tight gaps the floor
+course passed with 3.5 cm a side now have less room — check drive 13's course first.
+Rollback: `margin: 0.0`.
