@@ -1,3 +1,4 @@
+from glob import glob
 from setuptools import find_packages, setup
 
 package_name = 'rover_obstacle_avoidance'
@@ -17,6 +18,8 @@ setup(
         ('share/' + package_name + '/config', [
             'config/rover_params.yaml',
         ]),
+        # the camera hazard detector (docs/CAMERA_HAZARDS.md)
+        ('share/' + package_name + '/models', glob('models/*.onnx')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,

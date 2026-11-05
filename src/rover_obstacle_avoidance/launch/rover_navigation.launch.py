@@ -78,6 +78,12 @@ def generate_launch_description():
             description='Autonomous mode: find the ArUco marker and drive '
                         'to it (runs marker_node on the webcam).'),
         DeclareLaunchArgument(
+            'camera_hazards', default_value='true',
+            description='Seek: plan round the rocks, craters and obstacles the '
+                        'camera finds (/camera/hazards, docs/CAMERA_HAZARDS.md). '
+                        'false: the camera still detects and draws them on the '
+                        'debug stream, the navigator ignores them.'),
+        DeclareLaunchArgument(
             'use_camera', default_value='true',
             description='Run the camera node.'),
         DeclareLaunchArgument(
@@ -173,6 +179,8 @@ def generate_launch_description():
                     {'shadow_mode': LaunchConfiguration('shadow_mode'),
                      'require_imu': LaunchConfiguration('require_imu'),
                      'seek_marker': LaunchConfiguration('seek_marker'),
+                     'seek_camera_hazards':
+                         LaunchConfiguration('camera_hazards'),
                      'log_evaluations':
                          LaunchConfiguration('log_evaluations')}],
         output='screen',

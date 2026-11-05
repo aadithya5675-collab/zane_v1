@@ -411,6 +411,49 @@ def _collider():
             + '</collision_detector></dart>')
 
 
+def _light():
+    """The sun and the ambient light. Fixed, unless ZANE_ARENA_LIGHT=<int>:
+    then drawn from that seed (dataset variety for the camera detector --
+    docs/CAMERA_HAZARDS.md): sun 20-75 deg up from any side, dim to bright,
+    warm to cool."""
+    seed = os.environ.get('ZANE_ARENA_LIGHT', '').strip()
+    if not seed:
+        return {'ambient': '0.42 0.42 0.44 1', 'sun': '0.95 0.9 0.82 1',
+                'direction': '-0.45 0.35 -0.82'}
+    rng = np.random.default_rng(int(seed))
+    up = math.radians(rng.uniform(20, 75))
+    side = rng.uniform(-math.pi, math.pi)
+    power = rng.uniform(0.55, 1.15)
+    warm = rng.uniform(-0.08, 0.08)
+    amb = rng.uniform(0.25, 0.55)
+    return {'ambient': _fmt(amb, amb, min(1.0, amb * rng.uniform(0.95, 1.08)), 1),
+            'sun': _fmt(min(1.0, power * (1 + warm)), min(1.0, power),
+                        min(1.0, power * (1 - warm)), 1),
+            'direction': _fmt(math.cos(up) * math.cos(side),
+                              math.cos(up) * math.sin(side), -math.sin(up))}
+
+
+def _shadows():
+    """Sun shadows: on, unless ZANE_ARENA_SHADOWS=0. Off for headless
+    batches (arena_batch.sh): the NVIDIA driver reset three times on
+    2026-11-05 during shadowed runs through WSL's D3D12 layer, and after a
+    reset WSL loses the GPU until Windows restarts. The LiDAR does not care."""
+    return 'false' if os.environ.get('ZANE_ARENA_SHADOWS', '1') == '0' else 'true'
+
+
+def _ground_geometry(terrain_uri):
+    """The sand's collision: by default a flat plane under the visual mesh
+    -- the floor calibration's own contact. On the terrain mesh
+    (ZANE_ARENA_GROUND=mesh) Gazebo froze the rover mid-drive on flat sand,
+    with any tyre shape or contact engine (seed 101: frozen 174 s; on the
+    plane: arrived in 68 s). So craters look real and the judge counts
+    crossing one, but they do not physically hold a wheel."""
+    if os.environ.get('ZANE_ARENA_GROUND', 'plane') == 'plane':
+        return (f'<plane><normal>0 0 1</normal>'
+                f'<size>{_fmt(LENGTH, WIDTH)}</size></plane>')
+    return f'<mesh><uri>{terrain_uri}</uri></mesh>'
+
+
 def world_sdf(layout, terrain_uri, board_models, glass_walls=False,
               ground_mu=0.9):
     # ground_mu stays at the floor calibration's 0.9: 0.75 (a guess for sand)
@@ -486,20 +529,20 @@ def world_sdf(layout, terrain_uri, board_models, glass_walls=False,
     <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
     <gravity>0 0 -9.81</gravity>
     <scene>
-      <ambient>0.42 0.42 0.44 1</ambient>
+      <ambient>{_light()['ambient']}</ambient>
       <background>0.62 0.72 0.85 1</background>
-      <shadows>true</shadows>
+      <shadows>{_shadows()}</shadows>
       <grid>false</grid>
       <sky></sky>
     </scene>
     <!-- the sun, low enough for rocks and the rover to throw real shadows
          across the sand (and across the marker, as on a real field) -->
     <light type="directional" name="sun">
-      <cast_shadows>true</cast_shadows>
+      <cast_shadows>{_shadows()}</cast_shadows>
       <pose>4.5 2.5 10 0 0 0</pose>
-      <diffuse>0.95 0.9 0.82 1</diffuse>
+      <diffuse>{_light()['sun']}</diffuse>
       <specular>0.25 0.25 0.22 1</specular>
-      <direction>-0.45 0.35 -0.82</direction>
+      <direction>{_light()['direction']}</direction>
     </light>
     <light type="directional" name="sky_fill">
       <cast_shadows>false</cast_shadows>
@@ -512,7 +555,7 @@ def world_sdf(layout, terrain_uri, board_models, glass_walls=False,
       <static>true</static>
       <link name="sand">
         <collision name="surface">
-          <geometry><mesh><uri>{terrain_uri}</uri></mesh></geometry>
+          <geometry>{_ground_geometry(terrain_uri)}</geometry>
           <surface><friction><ode><mu>{ground_mu}</mu><mu2>{ground_mu}</mu2></ode></friction></surface>
         </collision>
         <visual name="surface">

@@ -130,3 +130,75 @@ def test_a_crater_ring_on_the_line_of_sight_is_never_the_board():
     # arrival is at the real board, not at the crater 2 m out
     x, y, _ = result.poses[-1]
     assert x > 3.0
+
+
+# ----------------------------------------------------- the detector's maths
+from rover_obstacle_avoidance.hazard_detector import (board_region, decode,  # noqa: E402
+                                                      hazard_points)
+
+
+def _yolo_output(boxes, nc=3, anchors=2100):
+    """A YOLO11 output tensor (1, 4 + nc, anchors) holding ``boxes``:
+    (cx, cy, w, h in 320 x 320 input pixels, class, score)."""
+    out = np.zeros((1, 4 + nc, anchors), np.float32)
+    for i, (cx, cy, w, h, c, s) in enumerate(boxes):
+        out[0, :4, i] = (cx, cy, w, h)
+        out[0, 4 + c, i] = s
+    return out
+
+
+def test_decode_undoes_the_letterbox():
+    # a 1280 x 720 frame letterboxed into 320: scale 0.25, 70 px bars top and bottom
+    out = _yolo_output([(160, 160, 40, 20, 1, 0.9)])
+    found = decode(out, 0.25, 0, 70, 1280, 720)
+    assert len(found) == 1
+    name, score, (u0, v0, u1, v1) = found[0]
+    assert name == 'crater' and score == pytest.approx(0.9)
+    assert (u0, v0, u1, v1) == pytest.approx((560, 320, 720, 400))
+
+
+def test_decode_drops_weak_and_duplicate_boxes():
+    out = _yolo_output([(100, 100, 40, 40, 0, 0.8), (102, 101, 40, 40, 0, 0.7),
+                        (250, 200, 30, 30, 2, 0.2)])
+    found = decode(out, 0.25, 0, 70, 1280, 720, conf=0.4)
+    assert [f[0] for f in found] == ['rock']
+
+
+def test_the_marker_board_is_not_an_obstacle():
+    cam = CameraGround(**CAM)
+    marker = np.array([[600, 300], [680, 300], [680, 380], [600, 380]])   # TL TR BR BL
+    board = (0, 0.9, (585, 290, 695, 470))          # obstacle box round the board
+    crater = (1, 0.9, (560, 500, 720, 560))
+    found = [('obstacle',) + board[1:], ('crater',) + crater[1:]]
+    pts = hazard_points(found, cam, marker)
+    alone = hazard_points([('crater',) + crater[1:]], cam)
+    assert len(pts) == len(alone)                   # only the crater is kept
+    u0, u1, top = board_region(marker)
+    assert u0 < 600 and u1 > 680 and top < 300
+
+
+def test_a_rock_box_becomes_its_foot_on_the_ground():
+    cam = CameraGround(**CAM)
+    u, v = cam.project((2.0, 0.0, 0.0))
+    pts = hazard_points([('rock', 0.9, (u - 40, v - 80, u + 40, v))], cam)
+    assert len(pts) > 3
+    assert np.median(pts[:, 0]) == pytest.approx(2.0, abs=0.02)
+
+
+def test_a_rock_the_lidar_sees_is_left_to_the_lidar():
+    """On drive 11-13's tight course the camera's copies of blocks closed
+    3.5 cm gaps: a rock or obstacle the LiDAR already has is dropped whole;
+    a crater, which the LiDAR cannot see, is kept."""
+    seeker = MarkerSeeker(seek_config=SeekConfig(camera_hazards=True))
+    lidar = np.array([[1.50, y] for y in np.linspace(-0.2, 0.2, 9)])   # a block face
+    seeker.update(lidar, 0.1, yaw=0.0)
+    block = [(1.55, -0.1), (1.55, 0.0), (1.55, 0.1)]          # the camera's view of it
+    low_rock = [(2.0, 0.6), (2.0, 0.7)]                        # under the scan plane
+    crater = [(1.6, 0.0), (1.7, 0.1)]                           # beside the block
+    pts = block + low_rock + crater
+    groups = [0, 0, 0, 1, 1, 2, 2]
+    kinds = [2, 2, 2, 0, 0, 1, 1]
+    seeker.add_hazards(pts, groups=groups, kinds=kinds)
+    kept = seeker.hazards.near((0.0, 0.0, 0.0), radius=5.0)
+    assert len(kept) == 4                                        # low rock + crater
+    assert not np.any(np.hypot(kept[:, 0] - 1.55, kept[:, 1]) < 0.01)

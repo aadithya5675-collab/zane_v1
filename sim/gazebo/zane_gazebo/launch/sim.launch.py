@@ -124,6 +124,19 @@ def _setup(context):
     _merge(params, trial)
     if trial:
         print(f'[sim.launch] trial parameters (this run only): {trial}')
+    # Camera hazards: 'camera' = the rover's own detector in marker_node, as on
+    # the Pi; 'oracle' = a perfect stand-in (hazard_oracle); 'none' = off.
+    hazard_mode = LaunchConfiguration('hazards').perform(context)
+    marker = params.setdefault('marker_node', {}).setdefault('ros__parameters', {})
+    nav = params.setdefault('lidar_navigator', {}).setdefault('ros__parameters', {})
+    if hazard_mode != 'camera':
+        marker['hazard_model'] = ''
+    if hazard_mode == 'none':
+        nav['seek_camera_hazards'] = False
+    camera_hazards = 'true' if (hazard_mode == 'oracle' or nav.get(
+        'seek_camera_hazards', True)) else 'false'
+    print(f'[sim.launch] camera hazards: {hazard_mode} (navigator uses them: '
+          f'{camera_hazards})')
     params_file = os.path.join(run_dir, 'rover_params_sim.yaml')
     with open(params_file, 'w') as f:
         f.write('# rover_params.yaml + zane_gazebo/config/sim_overrides.yaml\n')
@@ -215,6 +228,7 @@ def _setup(context):
                 'start_lidar': 'false',
                 'params_file': params_file,
                 'realtime_motor': LaunchConfiguration('realtime_motor'),
+                'camera_hazards': camera_hazards,
             }.items()),
         *([Node(package='zane_gazebo', executable='hazard_oracle',
                 name='hazard_oracle', output='screen',
@@ -274,11 +288,11 @@ def generate_launch_description():
             description='arena only: berm target 1.5 x 0.9 m (rule text) or '
                         '1.9 x 1.03 m (the label on the schematic).'),
         DeclareLaunchArgument(
-            'hazards', default_value='none', choices=['none', 'oracle'],
-            description='Camera hazards on /camera/hazards: oracle = what a '
-                        'perfect detector would see through the webcam '
-                        '(docs/CAMERA_HAZARDS.md stage 1). Pair with '
-                        'set:=lidar_navigator.seek_camera_hazards=true.'),
+            'hazards', default_value='camera', choices=['camera', 'oracle', 'none'],
+            description='Camera hazards on /camera/hazards (docs/CAMERA_HAZARDS.md): '
+                        'camera = the detector in the rover marker_node, on the '
+                        'simulated webcam, exactly as on the rover; oracle = what a '
+                        'perfect detector would see; none = off.'),
         DeclareLaunchArgument(
             'set', default_value='',
             description='Trial parameters for this run only, e.g. '

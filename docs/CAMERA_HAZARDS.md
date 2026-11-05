@@ -92,3 +92,24 @@ texture of the sand, no network).
 
 Stage 1 decides whether the whole idea is worth it before any training: if perfect camera
 hazards do not get the rover through, a detector will not either.
+
+## Status (2026-11-06, overnight)
+
+| Stage | Result |
+|---|---|
+| 1 oracle | 4/5 arenas, then 5/5 once Gazebo's ground was a plane |
+| 2 dataset | `sim/gazebo/tools/gen_dataset.py`: 2 100 images, 30 random arenas under random light + the floor course, labels from the world as built, hidden objects left out |
+| 3 detector | YOLO11n, 320 px, 80 epochs on the RTX 4060 (Windows; PyTorch's CUDA crashed in WSL): mAP50 0.94 on held-out arenas; `sim/gazebo/tools/train_hazards.py`; `src/rover_obstacle_avoidance/models/hazards_yolo11n_320.onnx` |
+| 4 closed loop | the detector in marker_node, unseen arenas: **5/5, 1500/1500, 0 contacts, 0 crater crossings**; floor course arrives |
+| 5 real | `docs/MORNING_TEST.md` |
+
+Decisions taken on the way:
+
+* **ONNX Runtime, not OpenCV, on the Pi.** Ubuntu's OpenCV 4.6 cannot import YOLO11's attention
+  block nor YOLOv8's head (tested, opsets 11–17, simplified or not). `HazardDetector` tries
+  OpenCV first and falls back; the Pi needs `pip3 install --user --break-system-packages
+  onnxruntime` (it keeps the system numpy 1.26).
+* **The LiDAR gate.** Camera copies of what the LiDAR already sees closed the floor course's
+  3.5 cm gaps; they are dropped (`seek_hazard_lidar_gate` 0.15 m). Craters always count.
+* **The camera's height and tilt are measured, not assumed**: `tools/camera_ground_calibrate.py`
+  (a flat marker, the height from a tape; ~0.3° in tests).

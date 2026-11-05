@@ -22,6 +22,9 @@ emulated hardware in a simulated competition arena.
 * **Excavator: being redesigned.** A team-mate is designing a new excavation and dump
   mechanism; until it arrives, the CAD and the simulation are the **base rover** with every
   electronic part in place and no lift, servo or bucket.
+* **Camera hazards (2026-11-06):** the webcam also finds rocks, craters and obstacles (a
+  YOLO11n network trained on simulated images); in simulation 5/5 random arenas, 1500/1500,
+  no rock or crater touched. Morning test: [docs/MORNING_TEST.md](docs/MORNING_TEST.md).
 * **Now:** making the travel autonomy perfect — every random arena, no rock or crater
   touched — measured over many seeds with `sim/gazebo/tools/arena_batch.sh`. The plan:
   [docs/DIGITAL_TWIN.md](docs/DIGITAL_TWIN.md).

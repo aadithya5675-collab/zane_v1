@@ -220,6 +220,12 @@ class SeekConfig:
         self.camera_hazards = False
         self.hazard_radius = 2.5       # m: remembered hazards handed back
         self.hazard_max_age = 90.0     # s unseen before one is dropped
+        # The LiDAR is the authority where it can see: a camera rock or
+        # obstacle with any point this close to a LiDAR return is the thing
+        # the LiDAR already has, placed less exactly -- dropped (on drive 11-13's
+        # course, gaps 3.5 cm a side, the camera's copies closed them). Craters
+        # (the LiDAR cannot see a hole) and rocks under its scan plane stay.
+        self.hazard_lidar_gate = 0.15  # m
         self.backup_distance = 0.15    # m
         self.max_backups = 3           # in a row, before waiting
         self.stall_time = 3.0          # s driving with the scan unchanged
@@ -345,6 +351,7 @@ class MarkerSeeker:
         self._wiggles = 0
         #: Camera hazards in the gyro frame (used when ``camera_hazards``).
         self.hazards = HazardMemory(max_age=self.config.hazard_max_age)
+        self._lidar_now = np.empty((0, 2))
         self._n_lidar = 0              # points[:n] are the LiDAR's
         self.state = WAIT
         self.status = 'starting'
@@ -428,6 +435,7 @@ class MarkerSeeker:
             self._pose[1] += self._last_linear * dt * math.sin(mid)
         self._note_yaw(yaw)
         self._n_lidar = points.shape[0]
+        self._lidar_now = points
         if self.config.camera_hazards:
             self.hazards.forget_old(self._clock)
             extra = self.hazards.near((self._pose[0], self._pose[1], self._yaw),
@@ -445,12 +453,35 @@ class MarkerSeeker:
         self._last_linear = decision.linear if executed else 0.0
         return decision
 
-    def add_hazards(self, points, age=0.0):
+    def add_hazards(self, points, age=0.0, groups=None, kinds=None):
         """Camera hazards (N x 2, body frame when the frame was taken,
         ``age`` s ago): remembered where they are. Ignored unless
-        ``camera_hazards``, or before the gyro heading is known."""
+        ``camera_hazards``, or before the gyro heading is known.
+
+        ``groups`` (one id per point: which detection) and ``kinds`` (its
+        class: 0 rock, 1 crater, 2 obstacle) let a rock or obstacle the LiDAR
+        already sees be dropped whole (``hazard_lidar_gate``)."""
         if not self.config.camera_hazards or self._yaw is None:
             return
+        points = np.asarray(points, dtype=float).reshape(-1, 2)
+        if groups is not None and kinds is not None and len(points):
+            groups = np.asarray(groups)
+            kinds = np.asarray(kinds)
+            lidar = self._lidar_now
+            keep = np.ones(len(points), dtype=bool)
+            gate = self.config.hazard_lidar_gate
+            for g in np.unique(groups):
+                member = groups == g
+                if kinds[member][0] == 1 or not len(lidar):
+                    continue                    # a crater: the LiDAR is blind to it
+                pts = points[member]
+                near = np.min(np.hypot(pts[:, None, 0] - lidar[None, :, 0],
+                                       pts[:, None, 1] - lidar[None, :, 1]), axis=1)
+                if np.any(near < gate):
+                    keep[member] = False
+            points = points[keep]
+            if not len(points):
+                return
         then = self._yaw_at(self._clock - max(0.0, float(age)))
         yaw = self._yaw if then is None else then
         self.hazards.add(points, (self._pose[0], self._pose[1], yaw), self._clock)

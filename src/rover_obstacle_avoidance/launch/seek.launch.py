@@ -33,6 +33,9 @@ def generate_launch_description():
         'shadow_mode': 'false',
         'enable_motor_output': 'true',
         'use_camera': 'false',
+        # plan round what the camera finds; false = watch only (it still
+        # detects and draws on http://<pi>:8080/)
+        'camera_hazards': 'true',
     }
     arguments = [DeclareLaunchArgument(name, default_value=value)
                  for name, value in defaults.items()]

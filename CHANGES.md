@@ -713,3 +713,21 @@ the old shape.
 **Found: at crawl duties the drive is weak.** At the seek's driving duties each OG555 gives
 ~0.07 N·m in the model (4 wheels ≈ 4 N against 33 N of rover: a ~7° slope). Turns raise their
 effort when stuck; straight drives do not. Worth checking on real sand.
+
+**Camera hazard detector — rocks, craters, obstacles (2026-11-06, overnight; operator: "use
+camera not only for crater detection, but also for obstacle detection … tested in the bot by
+morning").** `docs/CAMERA_HAZARDS.md`, `docs/MORNING_TEST.md`.
+* `hazard_detector.py`: YOLO11n (320 px, ONNX, ~10 MB) through ONNX Runtime (OpenCV 4.6 cannot
+  read it), boxes → ground points with the camera's height and tilt; the marker's board left
+  out. Runs inside `marker_node` on the frames it already grabs, 3 Hz, its own thread; boxes
+  on the debug stream; `/camera/hazards` grouped per detection with the class.
+* The navigator plans round them (`seek_camera_hazards`, launch `camera_hazards:=true`
+  default) except rocks/obstacles the LiDAR already sees (`seek_hazard_lidar_gate` 0.15 m).
+* Trained on 2 100 Gazebo images (`gen_dataset.py`, auto-labelled, random light) on the
+  Windows GPU (`train_hazards.py`): mAP50 0.94 on held-out arenas.
+* `tools/camera_ground_calibrate.py`: the camera's tilt from a flat marker and a taped height.
+* Simulation, the same code and config: **5/5 arenas, 1500/1500, 0 rock contacts, 0 crater
+  crossings** (LiDAR only: 4/5, 1140, 3 crossings). Floor course arrives (75 s vs 69 s).
+* Sim: ground collision is a plane (the mesh froze the rover), shadows off in batches (driver
+  resets), random light for the dataset, `hazards:=camera|oracle|none`.
+**Not run on the rover.** Needs onnxruntime on the Pi and the camera measured first.

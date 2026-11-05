@@ -8,16 +8,18 @@
 #     --cpu                          render on the CPU (llvmpipe) -- when WSL's GPU device is lost
 #     --timeout S                    simulated seconds per run (default 240)
 #     --launch ARG:=VALUE            extra sim.launch.py argument (repeatable), e.g. hazards:=oracle
+#     --shadows                      keep the sun's shadows (off by default here: see arena._shadows)
 #
 # Results: ~/zane_sim/runs/batch_<time>_<tag>/results.csv, one folder per run
 # (report.json, path.csv, run.png, the merged parameters), and a summary.
 # (no set -u: ROS setup scripts read unset variables)
-SET=''; TAG=''; CPU=0; TIMEOUT=240; SEEDS=(); EXTRA=()
+SET=''; TAG=''; CPU=0; TIMEOUT=240; SEEDS=(); EXTRA=(); SHADOWS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --set) SET="$2"; shift 2 ;;
     --tag) TAG="$2"; shift 2 ;;
     --cpu) CPU=1; shift ;;
+    --shadows) SHADOWS=1; shift ;;
     --timeout) TIMEOUT="$2"; shift 2 ;;
     --launch) EXTRA+=("$2"); shift 2 ;;
     *) SEEDS+=("$1"); shift ;;
@@ -30,6 +32,7 @@ if [ $CPU = 1 ]; then
   export GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1
   unset MESA_D3D12_DEFAULT_ADAPTER_NAME
 fi
+[ $SHADOWS = 1 ] || export ZANE_ARENA_SHADOWS=0
 [ -n "$TAG" ] || TAG=${SET:-baseline}
 SAFE=$(echo "$TAG" | tr -c 'A-Za-z0-9._-' '_')
 OUT=$HOME/zane_sim/runs/batch_$(date +%Y%m%d_%H%M%S)_$SAFE

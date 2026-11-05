@@ -136,6 +136,19 @@ class MarkerNode(Node):
         # Set true if the image is upside down (camera mounted inverted).
         self.declare_parameter('rotate_180', False)
         self.declare_parameter('stream_port', 8080)
+        # Camera hazards (docs/CAMERA_HAZARDS.md): rocks, craters and
+        # obstacles found by a small network on the same frames, placed on the
+        # ground from the camera's height and tilt, published on
+        # /camera/hazards for the navigator (seek_camera_hazards). '' = off;
+        # 'default' = the model shipped in this package's models/ folder.
+        self.declare_parameter('hazard_model', '')
+        self.declare_parameter('hazard_rate', 3.0)        # detections per second
+        self.declare_parameter('hazard_conf', 0.4)
+        self.declare_parameter('hazard_threads', 2)       # CPU threads for it
+        self.declare_parameter('hazard_max_range', 3.0)   # m from the camera
+        # Measure on the rover: tools/camera_ground_calibrate.py.
+        self.declare_parameter('camera_height', 0.22)     # m, lens above ground
+        self.declare_parameter('camera_pitch_deg', 10.0)  # up is positive
 
         get = lambda name: self.get_parameter(name).value  # noqa: E731
         self.locator = MarkerLocator(
@@ -174,6 +187,86 @@ class MarkerNode(Node):
         self.get_logger().info(
             f'looking for ArUco {get("marker_dictionary")} id '
             f'{get("marker_id")} ({float(get("marker_size")) * 100:.0f} cm)')
+        self._hazards = []
+        self._hazard_frame = None
+        self._hazard_frame_time = None
+        self._hazard_ms = 0.0
+        self._start_hazards()
+
+    # ----------------------------------------------------------- hazards
+    def _start_hazards(self):
+        get = lambda name: self.get_parameter(name).value  # noqa: E731
+        path = str(get('hazard_model')).strip()
+        if not path:
+            return
+        if path == 'default':
+            from ament_index_python.packages import get_package_share_directory
+            import os
+            path = os.path.join(get_package_share_directory('rover_obstacle_avoidance'),
+                                'models', 'hazards_yolo11n_320.onnx')
+        from geometry_msgs.msg import PoseArray
+        from rover_obstacle_avoidance.camera_ground import CameraGround
+        from rover_obstacle_avoidance.hazard_detector import HazardDetector
+        try:
+            self._hazard_net = HazardDetector(path, conf=float(get('hazard_conf')),
+                                              threads=int(get('hazard_threads')))
+        except Exception as err:   # a missing or broken model must not stop the marker
+            self.get_logger().error(f'camera hazards OFF: cannot load {path}: {err}')
+            return
+        w, h = int(get('frame_width')), int(get('frame_height'))
+        fx = self.locator.focal_px(w)
+        self._ground = CameraGround(
+            fx, fx, w / 2.0, h / 2.0, float(get('camera_height')),
+            pitch_up=math.radians(float(get('camera_pitch_deg'))),
+            x=float(get('camera_x')), y=float(get('camera_y')),
+            yaw=math.radians(float(get('camera_yaw_deg'))),
+            max_range=float(get('hazard_max_range')))
+        self._hazard_pub = self.create_publisher(PoseArray, '/camera/hazards', 10)
+        self._PoseArray = PoseArray
+        self._hazard_period = 1.0 / max(0.2, float(get('hazard_rate')))
+        threading.Thread(target=self._hazard_loop, daemon=True).start()
+        self.get_logger().info(f'camera hazards ON ({self._hazard_net.backend}): '
+                               f'{path} at {get("hazard_rate")} Hz, '
+                               f'camera {get("camera_height")} m up, pitched '
+                               f'{get("camera_pitch_deg")} deg')
+
+    def _hazard_loop(self):
+        from geometry_msgs.msg import Pose
+        from rover_obstacle_avoidance.hazard_detector import CLASSES, hazard_groups
+        while self._running:
+            start = time.monotonic()
+            with self._lock:
+                frame, stamp = self._hazard_frame, self._hazard_frame_time
+                self._hazard_frame = None
+            if frame is not None:
+                try:
+                    found = self._hazard_net.detect(frame)
+                    ids, corners = self.locator.detect(frame)
+                    quad = None
+                    for marker_id, q in zip(ids, corners):
+                        if int(marker_id) == self.locator.marker_id:
+                            quad = np.asarray(q).reshape(4, 2)
+                    groups = hazard_groups(found, self._ground, quad)
+                    msg = self._PoseArray()
+                    msg.header.stamp = stamp.to_msg()
+                    msg.header.frame_id = 'base_link'
+                    # one pose per ground point; position.z = which detection
+                    # it belongs to, orientation.z = its class (CLASSES index)
+                    for index, (name, pts) in enumerate(groups):
+                        for x, y in pts:
+                            p = Pose()
+                            p.position.x, p.position.y = float(x), float(y)
+                            p.position.z = float(index)
+                            p.orientation.z = float(CLASSES.index(name))
+                            p.orientation.w = 1.0
+                            msg.poses.append(p)
+                    self._hazard_pub.publish(msg)
+                    self._hazards = found
+                    self._hazard_ms = (time.monotonic() - start) * 1000.0
+                except Exception as err:
+                    self.get_logger().warn(f'hazard detection failed: {err}',
+                                           throttle_duration_sec=5.0)
+            time.sleep(max(0.01, self._hazard_period - (time.monotonic() - start)))
 
     # ------------------------------------------------------------ camera
     def _open_camera(self):
@@ -221,6 +314,8 @@ class MarkerNode(Node):
             with self._lock:
                 self._frame = frame
                 self._frame_time = self.get_clock().now()
+                self._hazard_frame = frame
+                self._hazard_frame_time = self._frame_time
 
     # --------------------------------------------------------- detection
     def _detect(self):
@@ -244,6 +339,14 @@ class MarkerNode(Node):
             self._last = sighting
         if self._stream_wanted():
             annotated = self.locator.draw(frame.copy(), sighting)
+            colours = {'rock': (0, 0, 255), 'crater': (255, 0, 0),
+                       'obstacle': (0, 200, 0)}
+            for name, score, (u0, v0, u1, v1) in self._hazards:
+                colour = colours.get(name, (0, 255, 255))
+                cv2.rectangle(annotated, (int(u0), int(v0)), (int(u1), int(v1)),
+                              colour, 3)
+                cv2.putText(annotated, f'{name} {score:.2f}', (int(u0), int(v0) - 8),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.9, colour, 2)
             small = cv2.resize(annotated, (640, 360))
             ok, buf = cv2.imencode('.jpg', small,
                                    [cv2.IMWRITE_JPEG_QUALITY, 70])
@@ -253,7 +356,9 @@ class MarkerNode(Node):
     def _report(self):
         last = self._last
         text = (f'frames={self._frames}/s seen={self._seen_count}/s '
-                + (f'last={last}' if last else 'last=none'))
+                + (f'last={last}' if last else 'last=none')
+                + (f' hazards={len(self._hazards)} ({self._hazard_ms:.0f} ms)'
+                   if getattr(self, '_hazard_net', None) is not None else ''))
         self._status_pub.publish(String(data=text))
         self._frames = 0
         self._seen_count = 0

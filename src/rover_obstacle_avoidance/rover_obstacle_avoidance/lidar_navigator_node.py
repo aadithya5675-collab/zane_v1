@@ -261,7 +261,10 @@ class LidarNavigatorNode(Node):
         age = (self.get_clock().now()
                - Time.from_msg(msg.header.stamp)).nanoseconds / 1e9
         points = [(p.position.x, p.position.y) for p in msg.poses]
-        self.seeker.add_hazards(points, age=min(1.0, max(0.0, age)))
+        groups = [int(round(p.position.z)) for p in msg.poses]
+        kinds = [int(round(p.orientation.z)) for p in msg.poses]
+        self.seeker.add_hazards(points, age=min(1.0, max(0.0, age)),
+                                groups=groups, kinds=kinds)
 
     def _sighting(self):
         """Latest sighting and how long ago it was captured (s)."""

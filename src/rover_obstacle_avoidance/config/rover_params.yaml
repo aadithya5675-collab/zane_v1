@@ -476,6 +476,10 @@ lidar_navigator:
     #   seek_wiggle           (true) wedged with no turn, sidestep or open
     #                         heading: turn as far as fits and drive a short
     #                         leg out before backing off
+    #   seek_camera_hazards   plan round the rocks, craters and obstacles the
+    #                         camera finds (/camera/hazards, marker_node's
+    #                         hazard_model). Set by the launch argument
+    #                         camera_hazards (default true; false = watch only).
 
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).
@@ -534,6 +538,21 @@ marker_node:
     rotate_180: false
     # Annotated view at http://192.168.137.5:8080/ ; 0 turns it off.
     stream_port: 8080
+    # Camera hazards (docs/CAMERA_HAZARDS.md): a YOLO11n network finds rocks,
+    # craters and obstacles in the same frames, ~3 times a second, and puts
+    # them on the ground from the camera's height and tilt -> /camera/hazards
+    # -> the navigator plans round them (lidar_navigator seek_camera_hazards).
+    # Boxes are drawn on the debug stream above. hazard_model '' turns it off.
+    hazard_model: default
+    hazard_rate: 3.0
+    hazard_conf: 0.4
+    hazard_threads: 2
+    hazard_max_range: 3.0
+    # MEASURE THESE on the rover (tools/camera_ground_calibrate.py): the
+    # projection is only as good as them. 0.22 m / 10 deg up are the old
+    # estimates the simulation also uses.
+    camera_height: 0.22
+    camera_pitch_deg: 10.0
 
 rover_imu:
   ros__parameters:
