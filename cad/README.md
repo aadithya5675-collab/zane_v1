@@ -27,9 +27,8 @@ excavation mechanism** for now.
 
 The v2 design was saved as **`Zane v2 - rear excavator`** (*New Project*): version 1 with the
 rear excavator, version 2 with the electronics added. On 2026-11-05 the excavator was removed
-in the open document (steps 11 and 12 below). **That change is not saved in Fusion yet**:
-saving it (version 3) and renaming the document **`Zane v2 - base rover`** waits for the
-owner's OK. The `.f3d` and `.step` here are already the base rover.
+(steps 11 and 12 below), saved as **version 3**, and the document renamed **`Zane v2 - base
+rover`**. The `.f3d` and `.step` here are version 3.
 
 The master `Rover Test'27` still has its original front lift and bucket; it has never been
 changed by these scripts.

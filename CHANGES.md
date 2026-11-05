@@ -625,8 +625,8 @@ the bucket, their joint and rigid group, the rear lift holes and the two propose
 electronics out of the v2 design; `12_fill_old_lift_holes.py` fills the master's ten front
 lift holes, so the deck is a plain 3.03 mm plate. No clashes; the exports are now
 `cad/zane_v2_base/` (the excavator's files and scripts are in git history). The change is
-made in the open Fusion document but **not saved there**: saving it as version 3 and
-renaming it `Zane v2 - base rover` waits for the owner's OK. Simulation: the rover model
+saved in Fusion as version 3 and the document renamed `Zane v2 - base rover` (at the
+owner's OK). Simulation: the rover model
 loses the bucket, its collision box, the servo and the bucket brackets (trimmed from the
 frame mesh for Gazebo only; `sim/assets/rover_v2`, which MuJoCo uses, is untouched); mass
 3.71 → 3.38 kg. The outline stays 51 cm (the front tyres reach the front), so the planner's
@@ -636,3 +636,50 @@ Also: `wait_ready` could abort during Python's shutdown after succeeding (exit -
 rover's code then never started -- it now leaves with `os._exit`. `sim.launch.py set:=`
 tries parameters for one run; `tools/arena_batch.sh` runs the arena over many seeds and
 tabulates the judge's verdict (the autonomy scoreboard).
+
+**Seek: no marker → gyro 0 (2026-11-05, the operator's rule).** "We can't be sure the bot
+sees the ArUco at the start; if it doesn't, it should move so the gyro is at 0." The search
+still turns round once, looking. If that full turn finds nothing, or there is no room to
+turn, the target becomes gyro `fallback_heading` (0, the heading the rover started on) and is
+driven like the marker heading — the same turn-and-drive legs round obstacles — with the
+camera looking all the while; the first sighting takes over. It never "arrives" on gyro 0.
+Found by the arena scoreboard: on seed 57039 the old search turned 237° the long way, drifted
+parallel to the start-zone wall 5 cm off its side, where no pivot fits, and stopped there
+for good ("a corner would hit turning either way"); with a heading to go for, the sidestep
+planner turns as little as fits and drives out (test). Also new, the last forward move
+before backing off: wedged with no turn, sidestep or open heading, turn as far as fits and
+drive a short leg out (`wiggle`). Switches: `seek_search_then_heading`, `seek_wiggle`
+(false = the old behaviour). Tests: four new, two old ones now name the switch they need;
+the package's 385 pass. **Not run on the rover yet.**
+
+**The arena, closer to the real thing.** Rocks are irregular boulders (noise-shaped meshes,
+the drawn size exactly, 3 cm buried, a granite texture) and collide as those meshes, not
+ellipsoids; the judge counts a rock contact against each rock's true outline between the
+sand and the deck's height, not a box around it (the box made seed 57039's "rock brushed" a
+possible false penalty). Craters are as deep as dry sand can hold (walls ≤ the ~33° angle of
+repose: 4–10 cm, cosine bowls, a 1.5 cm rim) — the first ones were up to 25 cm deep with
+63° walls and a 35° rim the rover stalled against on two seeds. The sand can be tilled (±1 cm
+swells, `ZANE_ARENA_RELIEF=1`) but is flat by default: with the relief the simulated rover
+could not pivot at all (seed 7: 4 cm in 240 s, flat: arrived in 63 s) — Gazebo's tyre
+cylinders on uneven mesh facets, not what a real rover does. Its friction stays at the floor calibration's 0.9 (0.75, a guess for sand, stopped
+the rover pivoting at all — sand needs its own fit from sand runs); the sun casts shadows,
+there is a sky, plywood walls, a concrete column. Layouts per seed are unchanged.
+
+`wait_ready`'s clean exit had to be inside `main()`: the installed console script calls
+`main()` and exits normally, so the first fix never ran.
+
+**Scoreboard, 2026-11-05** (`arena_batch.sh`, GPU, seeds 57039 7 101 2026 4242, base rover):
+
+| | excavation zone | points (of 1500) | rock contacts | crater crossings |
+|---|---|---|---|---|
+| morning: old search, old arena | 1/5 | 300 | 0 | 0 |
+| new search, real rocks/craters, margin 0 | 2/5 | 520 | 4 | 1 |
+| same, **margin 0.03** (`set:=lidar_navigator.margin=0.03`) | 2/5 | 600 | **0** | 1 |
+
+Seed 57039 went 0 → 300 (the gyro-0 fallback). A 3 cm margin took every rock contact away
+(seed 7: 4 → 0) and made runs faster; it is **not** in `rover_params.yaml` — the operator
+chose zero margin, so that is theirs to change. The three failures all stall at craters the
+LiDAR cannot see (seeds 101, 2026; 4242 twice, once a Gazebo crash). In Gazebo the rover also
+cannot pivot with its tyres on sloped mesh (the reason the tilled relief is off); Bullet
+contacts (`ZANE_ARENA_COLLIDER=bullet`) were worse (crash, rover could hardly move), so the
+default stays. Craters are the next autonomy problem.

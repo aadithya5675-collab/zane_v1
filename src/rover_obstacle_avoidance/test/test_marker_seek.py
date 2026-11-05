@@ -17,7 +17,7 @@ from course_sim import load_course, run, solids, surfaces
 from rover_obstacle_avoidance.aruco_target import MarkerLocator
 from rover_obstacle_avoidance.local_planner import PlannerConfig
 from rover_obstacle_avoidance.marker_seek import (ARRIVED, BACKUP, DRIVE,
-                                                  LOOK, SEARCH, SIDESTEP,
+                                                  LOOK, SEARCH, SIDESTEP, TURN,
                                                   WAIT, MarkerSeeker,
                                                   SeekConfig, Sighting,
                                                   find_board)
@@ -281,7 +281,9 @@ def test_a_late_camera_is_waited_for_before_the_first_search_turn():
 
 
 def test_a_full_fruitless_turn_rests_then_tries_again():
-    seeker = MarkerSeeker(seek_config=SeekConfig(search_rest=2.0))
+    # The old search, with the gyro-0 fallback switched off.
+    seeker = MarkerSeeker(seek_config=SeekConfig(search_rest=2.0,
+                                                  search_then_heading=False))
     yaw, turned, rested = 0.0, 0.0, False
     for _ in range(700):
         before = yaw
@@ -695,8 +697,8 @@ def test_it_finds_a_marker_behind_it_and_drives_to_it():
     assert searching and all(d.linear == 0.0 for d in searching)
 
 
-def test_with_no_marker_it_never_drives_forward():
-    seeker = MarkerSeeker()
+def test_with_no_marker_and_no_fallback_it_never_drives_forward():
+    seeker = MarkerSeeker(seek_config=SeekConfig(search_then_heading=False))
     result = run(seeker, ROOM, (50.0, 50.0), steps=500)
     assert not result.collided
     assert all(d.linear == 0.0 for d in result.decisions)
@@ -721,3 +723,79 @@ def test_seek_config_rejects_unknown_settings():
     with pytest.raises(AttributeError):
         SeekConfig(arrive_distance=1.0)
     assert PlannerConfig().margin == 0.0
+
+
+# ------------------------------------------- no marker: gyro 0 (2026-11-05)
+def test_with_no_marker_a_full_turn_then_it_heads_for_gyro_zero():
+    """The operator's rule: the marker may not be in sight from the start.
+    One full turn looking, then drive along gyro 0 (the start heading),
+    still looking -- and never 'arrive' anywhere on it."""
+    seeker = MarkerSeeker()
+    result = run(seeker, ROOM, (50.0, 50.0), steps=900)
+    assert not result.collided
+    assert not result.arrived
+    driving = [(d, pose) for d, pose in zip(result.decisions, result.poses)
+               if d.state == DRIVE and d.linear > 0.0]
+    assert driving, 'it never drove'
+    assert seeker.heading_only and seeker.target == pytest.approx(0.0)
+    for _, pose in driving:
+        assert abs(normalise_angle(pose[2])) < math.radians(12)
+    x, y, _ = result.poses[-1]
+    assert x > 1.0, 'it should have made way along gyro 0'
+
+
+def test_a_sighting_takes_over_from_the_fallback_heading():
+    seeker = MarkerSeeker()
+    yaw = 0.0
+    for _ in range(900):
+        yaw, _ = _step(seeker, yaw)
+        if seeker.heading_only:
+            break
+    assert seeker.heading_only
+    _step(seeker, yaw, sighting=Sighting(0.4), n=2)
+    assert not seeker.heading_only
+    assert seeker.target == pytest.approx(normalise_angle(yaw + 0.4), abs=0.05)
+
+
+def test_wedged_against_a_wall_it_gets_out_on_the_fallback_heading():
+    """Arena sim, seed 57039: the search drifted the rover parallel to the
+    start-zone wall, 5 cm off its side, where no search step fits either
+    way; the old search stopped there for good. With a heading to go for
+    (gyro 0 after the search; here 70 deg to the left, the wall on the
+    right) the sidestep planner turns as little as fits and drives out."""
+    wall = [(-1.5, -0.283, 4.0, -0.283)]
+    world = ROOM + wall
+    seeker = MarkerSeeker(seek_config=SeekConfig(fallback_heading=1.2,
+                                                 first_look=0.5))
+    assert not seeker._can_turn(_scan_of(world), 0.52)
+    assert not seeker._can_turn(_scan_of(world), -0.52)
+    result = run(seeker, world, (50.0, 50.0), steps=600)
+    assert not result.collided
+    assert BACKUP not in result.states
+    assert any('no room to turn' in d.reason for d in result.decisions)
+    headings = [pose[2] for d, pose in zip(result.decisions, result.poses)
+                if d.state == DRIVE and d.linear > 0.0]
+    assert headings and abs(normalise_angle(headings[-1] - 1.2)) < math.radians(12)
+    assert result.poses[-1][1] > 1.0, 'it should have left the wall'
+
+
+def test_the_wiggle_turns_only_as_far_as_fits_then_drives_a_short_leg():
+    """The last forward move before backing off: parallel to a wall 5 cm
+    off the right side, the goal far to the left. A left turn fits until the
+    rear corner meets the wall (about 19 deg); that much, then a short leg."""
+    world = ROOM + [(-1.5, -0.283, 4.0, -0.283)]
+    points = _scan_of(world)
+    seeker = MarkerSeeker()
+    seeker.update(points, 0.1, yaw=0.0)
+    decision = seeker._wiggle(points, 1.2, 0.0)
+    assert decision is not None and decision.state == TURN
+    leg = seeker._leg
+    cfg = seeker.config
+    assert cfg.wiggle_min_angle <= leg.heading < math.radians(20)
+    assert 0.10 <= leg.length <= cfg.wiggle_leg
+    assert 'wedged' in decision.reason
+
+
+def _scan_of(world, pose=(0.0, 0.0, 0.0)):
+    ranges, amin, inc = cast_scan(pose, world)
+    return scan_to_body_points(ranges, amin, inc)

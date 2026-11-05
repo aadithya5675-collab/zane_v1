@@ -60,7 +60,10 @@ States (Decision.state, and seek= in /nav_status):
 ``WAIT``      no gyro heading; holds still. Everything here is gyro angles.
 ``SEARCH``    marker never seen: turn on the spot in ``search_step`` steps,
               looking after each. Only until the first sighting -- after that
-              the target is never forgotten. Never drives forward.
+              the target is never forgotten. Never drives forward. If a full
+              turn finds nothing, or there is no room to turn, the target
+              becomes gyro ``fallback_heading`` (``search_then_heading``),
+              driven like the marker heading until the first sighting.
 ``TURN``      gyro turn to a heading: the target, or a sidestep heading.
 ``SETTLE``    still for ``settle_time`` before deciding: a clean scan and a
               sharp camera frame.
@@ -191,6 +194,25 @@ class SeekConfig:
         # A sighting whose line of sight misses the remembered board by more
         # than this means the board was something else: forget it.
         self.board_agreement = 0.10    # rad (6 deg)
+        # The operator's rule (2026-11-05): the marker may not be in sight
+        # from the start. When the first full search turn finds nothing, or
+        # there is no room to turn, head for gyro ``fallback_heading`` (0:
+        # the heading the rover started on) with the same turn-and-drive legs
+        # round obstacles, looking all the while; the first sighting takes
+        # over. Never "arrives" on it. Off: the old search (turn on the spot
+        # until the marker is seen, never driving).
+        self.search_then_heading = True
+        self.fallback_heading = 0.0    # rad, gyro frame
+        # Wedged: no turn to the target fits either way and no sidestep or
+        # open heading does (the arena sim, seed 57039: a 237 deg search
+        # drifted the rover parallel to the start-zone wall, 5 cm off, where
+        # the corners cannot swing). Turn as far as fits -- at least
+        # wiggle_min_angle -- and drive a short leg out, before backing off.
+        self.wiggle = True
+        self.wiggle_min_angle = 0.14   # rad (8 deg)
+        self.wiggle_max_angle = 0.79   # rad (45 deg)
+        self.wiggle_leg = 0.35         # m
+        self.max_wiggles = 4           # in a row, before backing off
         self.backup_distance = 0.15    # m
         self.max_backups = 3           # in a row, before waiting
         self.stall_time = 3.0          # s driving with the scan unchanged
@@ -308,8 +330,12 @@ class MarkerSeeker:
         self.footprint = Footprint(pc.length, pc.width, pc.margin,
                                    front_extra=pc.front_extra)
         self.config = seek_config or SeekConfig()
-        #: Marker heading in the gyro frame (rad); None until first seen.
+        #: Marker heading in the gyro frame (rad); None until first seen --
+        #: or the fallback heading while ``heading_only``.
         self.target = None
+        #: True while ``target`` is the fallback heading, not the marker.
+        self.heading_only = False
+        self._wiggles = 0
         self.state = WAIT
         self.status = 'starting'
         self._clock = 0.0
@@ -503,6 +529,7 @@ class MarkerSeeker:
                     > cfg.board_agreement:
                 self._marker_xy = None
         self.target = normalise_angle(self._yaw + centre)
+        self.heading_only = False
         self._last_seen = self._clock
         self._look_waited = False
         self._ray = (origin, bearing)
@@ -724,7 +751,7 @@ class MarkerSeeker:
             # the residual is accepted rather than hunted.
             self._aligns += 1
             return self._start_turn(
-                self.target, f'facing the marker heading '
+                self.target, f'facing {self._goal_name()} '
                              f'({math.degrees(bearing):+.0f}deg)',
                 None, points)
         facing = abs(bearing) <= cfg.drive_tolerance
@@ -794,8 +821,9 @@ class MarkerSeeker:
             return self._start_settle(None, 'the marker should be ahead and '
                                             'is not: stopping to look')
         self._backups = 0
+        self._wiggles = 0
         what = 'marker board' if board else 'clear'
-        self.status = (f'driving at the marker heading, {what} {lane:.2f}m '
+        self.status = (f'driving at {self._goal_name()}, {what} {lane:.2f}m '
                        f'ahead' + ('' if self.marker_in_view else
                                    ' (marker out of view)'))
         return Decision(pc.forward_speed, 0.0, DRIVE, 'FORWARD', self.status,
@@ -973,6 +1001,9 @@ class MarkerSeeker:
                 return self._stop(SEARCH, f'search: looking ({turned:.0f}deg '
                                           f'turned)', action='LOOK')
             if self._search_turned >= 2.0 * math.pi:
+                if cfg.search_then_heading:
+                    return self._head_for_fallback('search: full turn, no '
+                                                   'marker')
                 self._search_turned = 0.0
                 self._search_rest = cfg.search_rest
                 return self._stop(SEARCH, 'search: full turn, no marker')
@@ -981,6 +1012,8 @@ class MarkerSeeker:
                 if self._can_turn(points, -step):
                     self._search_side = -self._search_side
                     step = -step
+                elif cfg.search_then_heading:
+                    return self._head_for_fallback('search: no room to turn')
                 else:
                     return self._stop(SEARCH, 'search: a corner would hit '
                                               'turning either way')
@@ -1002,6 +1035,21 @@ class MarkerSeeker:
         return Decision(0.0, angular, SEARCH,
                         'SEARCH_LEFT' if angular > 0.0 else 'SEARCH_RIGHT',
                         self.status)
+
+    def _head_for_fallback(self, why):
+        """No marker: take the fallback gyro heading as the target."""
+        self.target = normalise_angle(self.config.fallback_heading)
+        self.heading_only = True
+        self._search_goal = None
+        return self._start_settle(
+            None, f'{why}: heading for gyro '
+                  f'{math.degrees(self.target):+.0f}deg until the marker is '
+                  f'seen')
+
+    def _goal_name(self):
+        if self.heading_only:
+            return f'gyro {math.degrees(self.target):+.0f}deg'
+        return 'the marker heading'
 
     # ------------------------------------------------------------ planning
     def _rejoins(self, lane, hit, remaining):
@@ -1124,6 +1172,9 @@ class MarkerSeeker:
                 self._leg.heading, f'no sidestep fits: heading for the most '
                                    f'open way ({way:+.0f}deg, {reach:.2f}m)',
                 SIDESTEP, points)
+        wiggle = self._wiggle(points, bearing, lane0)
+        if wiggle is not None:
+            return wiggle
         rear = free_distance(points, self.footprint, reverse=True,
                              limit=cfg.lane_limit)
         if (self._backups < cfg.max_backups
@@ -1133,3 +1184,37 @@ class MarkerSeeker:
             self.state = BACKUP
             return self._backup(points)
         return self._start_settle(None, 'boxed in: waiting for room')
+
+    def _wiggle(self, points, bearing, lane0):
+        """Wedged: turn as far as fits and drive a short leg out.
+
+        Nothing else fits -- no turn to the target, no sidestep, no open
+        heading -- typically the body parallel to a wall a few centimetres
+        off, where a pivot swings a corner into it. A small turn still fits
+        (the rear corner swings in later than the front one), and a leg
+        driven at that angle takes the body away from the wall, after which
+        the turn fits. Towards the target first. None if no wiggle fits.
+        """
+        cfg = self.config
+        if not cfg.wiggle or self._wiggles >= cfg.max_wiggles:
+            return None
+        first = 1.0 if bearing >= 0.0 else -1.0
+        for side in (first, -first):
+            room = pivot_clearance(points, self.footprint,
+                                   side * cfg.wiggle_max_angle)
+            angle = room - self.planner_config.turn_tolerance
+            if angle < cfg.wiggle_min_angle:
+                continue
+            ahead, _ = self._lane(points, side * angle)
+            length = min(cfg.wiggle_leg, ahead - cfg.leg_clearance)
+            if length < 0.10:
+                continue
+            self._wiggles += 1
+            alpha = abs(normalise_angle(side * angle - bearing))
+            self._leg = _Leg(normalise_angle(self._yaw + side * angle),
+                             length, alpha, lane0, float('inf'))
+            return self._start_turn(
+                self._leg.heading,
+                f'wedged: turning {math.degrees(side * angle):+.0f}deg (as '
+                f'far as fits) to drive {length:.2f}m out', SIDESTEP, points)
+        return None

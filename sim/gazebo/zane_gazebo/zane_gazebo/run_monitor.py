@@ -127,9 +127,13 @@ class RunMonitor(Node):
         for k, block in enumerate(self.course['blocks']):
             name = f'{block["kind"]}_{k}'
             self.blocks[name] = block
-            self.obstacles.append((name, rectangle(
-                block['x'], block['y'], block['yaw'], block['length'],
-                block['depth'])))
+            # A rock mesh's true footprint (convex, sand to deck height)
+            # when the arena wrote one; else the block's box.
+            outline = block.get('outline')
+            self.obstacles.append((name, [tuple(p) for p in outline] if outline
+                                   else rectangle(block['x'], block['y'],
+                                                  block['yaw'], block['length'],
+                                                  block['depth'])))
         self.marker = tuple(board['marker'])
         # The competition arena: what the judges would count (rulebook p. 8).
         self.arena = self.course.get('arena')

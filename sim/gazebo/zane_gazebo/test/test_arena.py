@@ -73,7 +73,8 @@ def test_each_marker_model_shows_its_own_id(tmp_path):
             _, ids, _ = cv2.aruco.ArucoDetector(dictionary).detectMarkers(image)
         else:
             _, ids, _ = cv2.aruco.detectMarkers(image, dictionary)
-        assert ids is not None and int(ids[0][0]) == int(model.split('_id')[1].split('_')[0])
+        found = [int(i) for i in __import__('numpy').asarray(ids).ravel()] if ids is not None else []
+        assert found == [int(model.split('_id')[1].split('_')[0])]
 
 
 def test_target_sizes():
@@ -93,3 +94,48 @@ def test_terrain_has_the_craters():
                 < (0.05 + 0.025) ** 2)
         assert vertices[near, 2].min() < -0.6 * c['depth']
     assert len(faces) == 2 * (180 * 100)
+
+
+# ------------------------------------------------- realism (2026-11-05)
+@pytest.mark.parametrize('seed', range(8))
+def test_crater_walls_are_no_steeper_than_dry_sand_holds(seed):
+    """Dry sand's angle of repose is ~33 deg: a bowl dug in it cannot have
+    steeper walls (the first craters had 63 deg walls and a 35 deg rim the
+    rover stalled against)."""
+    import numpy as np
+    layout = arena.generate(seed)
+    vertices, _, normals, _ = arena.terrain(layout, grid=0.01, relief=False)
+    slope = np.degrees(np.arccos(np.clip(normals[:, 2], -1.0, 1.0)))
+    assert slope.max() < 35.0
+    for c in layout['craters']:
+        assert 0.04 <= c['depth'] <= 0.41 * c['d'] / 2
+
+
+def test_a_rock_mesh_is_exactly_the_drawn_size():
+    import numpy as np
+    for k in range(5):
+        v, uvs, normals, faces = arena.rock_mesh(np.random.default_rng(k), 0.35, 0.25)
+        span = np.ptp(v, axis=0)
+        assert span[0] == pytest.approx(0.35, abs=1e-6)
+        assert span[1] == pytest.approx(0.85 * 0.35, abs=1e-6)
+        assert v[:, 2].max() == pytest.approx(0.25, abs=1e-6)
+        assert v[:, 2].min() == pytest.approx(-0.03, abs=1e-6)
+        assert len(faces) == 1280 and np.isfinite(normals).all()
+
+
+def test_the_judge_gets_each_rocks_true_outline(tmp_path):
+    sand = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        'models', 'cac2026_sand', 'sand_albedo.jpg')
+    _, layout = arena.build(str(tmp_path), 7, sand)
+    course = arena.course_json(layout, {'back': -0.21, 'front': 0.30, 'half_width': 0.23})
+    rocks = [b for b in course['blocks'] if b['kind'] == 'rock']
+    assert rocks
+    for block in rocks:
+        outline = block['outline']
+        assert len(outline) >= 6
+        for x, y in outline:
+            # inside the drawn d x 0.85 d box, whatever the rock's turn
+            assert math.hypot(x - block['x'], y - block['y']) <= math.hypot(
+                block['length'], block['depth']) / 2 * 1.01
+    world = open(os.path.join(str(tmp_path), 'cac2026_arena.sdf')).read()
+    assert 'rock_0.obj' in world and '<ellipsoid>' not in world

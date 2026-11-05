@@ -465,6 +465,14 @@ lidar_navigator:
     #   seek_lane_clearance   m each side, only for "drive straight or
     #                         sidestep"; turns and gaps use the exact body
     #   seek_search_step      rad per search turn, seek_search_dwell s still
+    #   seek_search_then_heading  (true) no marker after the first full turn,
+    #                         or no room to turn: drive along gyro
+    #                         seek_fallback_heading (0 = the start heading),
+    #                         sidestepping as usual, until it is seen
+    #                         (operator, 2026-11-05). false: the old search.
+    #   seek_wiggle           (true) wedged with no turn, sidestep or open
+    #                         heading: turn as far as fits and drive a short
+    #                         leg out before backing off
 
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).

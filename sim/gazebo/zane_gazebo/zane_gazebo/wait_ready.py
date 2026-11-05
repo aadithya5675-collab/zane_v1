@@ -17,7 +17,7 @@ from gz.msgs10.imu_pb2 import IMU
 from gz.transport13 import Node
 
 
-def main(argv=None):
+def _main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--world', default='marker_course')
     parser.add_argument('--imu-topic', default='/zane/imu')
@@ -60,11 +60,16 @@ def main(argv=None):
     return 0
 
 
-if __name__ == '__main__':
-    code = main()
-    # Leave without unwinding: gz-transport's threads can abort the
-    # interpreter's shutdown ('terminate called without an active
-    # exception', exit -6), and sim.launch.py starts the rover only on exit
-    # code 0 -- a run on 2026-11-05 sat there with the rover never started.
+def main(argv=None):
+    code = _main(argv)
+    # Leave without unwinding: gz-transport's threads abort the interpreter's
+    # shutdown ('terminate called without an active exception', exit -6), and
+    # sim.launch.py starts the rover only on exit code 0 -- runs on
+    # 2026-11-05 sat with the rover never started. Here, not under __main__:
+    # the installed console script calls main() and exits normally itself.
     sys.stdout.flush()
     os._exit(code)
+
+
+if __name__ == '__main__':
+    main()

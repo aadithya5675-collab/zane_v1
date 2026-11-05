@@ -59,7 +59,7 @@ flowchart LR
 | Floor course of drives 11–13 | **done** | calibrated seek: ARRIVED 46 s, front (then the bucket) 0.14 m from the board, 0 contacts — the route the real drives took |
 | **2026 competition arena** (rulebook p. 3, 8–9, 12–15), random per run | **done** | seed 7: the real code crossed into the excavation zone at 52.8 s, 0 rock contacts, 0 craters → 300/300 travel automation |
 | Judge model (zones, rock/crater/wall contacts, travel-automation points) | **done** | `run_monitor` → `report.json` `competition:` |
-| **Excavator removed** from the CAD and the simulation (2026-11-05) | **done** in the repo; the Fusion save waits for an OK | `cad/fusion/11_remove_excavator.py`, `12_fill_old_lift_holes.py`; the sim rover's bucket, servo and brackets gone (3.38 kg). The rear excavator of 2026-11-05 is in git history and Fusion versions 1–2 |
+| **Excavator removed** from the CAD and the simulation (2026-11-05) | **done** — saved in Fusion as `Zane v2 - base rover` (version 3) | `cad/fusion/11_remove_excavator.py`, `12_fill_old_lift_holes.py`; the sim rover's bucket, servo and brackets gone (3.38 kg). The rear excavator of 2026-11-05 is in git history and Fusion versions 1–2 |
 | **Every electronic part and sensor in the CAD** (LiDAR, Pi 5, webcam, GY-521, battery, ESCs, buck) | **done** — real outlines, masses in the materials (1.06 kg) | no clashes; nothing within 5 mm of the LiDAR scan plane (`cad/fusion/10_check_electronics.py`) |
 | **Autonomy scoreboard**: the arena over many seeds, trial parameters per batch | **in progress** | `sim/gazebo/tools/arena_batch.sh` → `results.csv` |
 | New excavation & dump mechanism (CAD, sim, control code, planner footprint) | **waiting** for the team-mate's design | |

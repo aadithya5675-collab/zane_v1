@@ -187,6 +187,17 @@ the closest approach to every block, from Gazebo's ground truth.
 In another WSL shell, `source ~/zane_sim/tools/env.sh` first and the usual tools work:
 `ros2 topic echo /nav_status`, `ros2 bag record ...`.
 
+### The arena, as of 2026-11-05
+
+Irregular boulders (noise-shaped meshes at the drawn size, partly buried, granite texture,
+colliding as meshes), craters as deep as dry sand holds (4–10 cm, ≤33° walls), sun shadows,
+sky, plywood walls. The judge counts rock contact against each rock's true outline.
+Switches: `ZANE_ARENA_RELIEF=1` (tilled ±1 cm sand — off: the simulated rover cannot pivot on
+it), `ZANE_ARENA_COLLIDER=bullet|ode|fcl` (DART's contact engine; the default works best).
+
+![arena v2](media/arena_v2_seed7/2_overview_rocks_shadows.png)
+![between rocks](media/arena_v2_seed7/3_between_rocks.png)
+
 ### The autonomy scoreboard
 
 ```

@@ -154,9 +154,15 @@ def generate(seed, rocks=None, craters=None, excavation_rocks=None,
             rocks, in_obstacle_zone, (0.30, 0.40),
             lambda g: {'h': round(float(g.uniform(0.15, 0.40)), 3),
                        'zone': 'obstacle'})
+        # Dry sand holds no wall steeper than its angle of repose (~33 deg),
+        # so a dug bowl is at most ~0.4 of its radius deep: 4-10 cm here.
+        # (Until 2026-11-05: 10-25 cm, walls up to 63 deg and a 35 deg rim
+        # the rover stalled against.) The same draw, so layouts are unchanged.
         layout['craters'] = place(
             craters, in_obstacle_zone, (0.35, 0.50),
-            lambda g: {'depth': round(float(g.uniform(0.10, 0.25)), 3)})
+            lambda g: {'depth_ratio': float(g.uniform(0.0, 1.0))})
+        for c in layout['craters']:
+            c['depth'] = round(c['d'] / 2 * (0.25 + 0.15 * c.pop('depth_ratio')), 3)
         if len(layout['rocks']) == rocks and len(layout['craters']) == craters:
             break
     else:
@@ -184,10 +190,12 @@ def generate(seed, rocks=None, craters=None, excavation_rocks=None,
 
 
 # ------------------------------------------------------------------ meshes
-def terrain(layout, grid=GRID):
-    """The sand surface: flat, with every crater dug in and its rim thrown up.
+def terrain(layout, grid=GRID, relief=None):
+    """The sand surface: tilled, with every crater dug in and its rim thrown up.
 
-    Returns (vertices, uvs, normals, faces) for an OBJ.
+    Tilled sand is not flat: a few gentle swells (wavelength 0.4-1.5 m, about
+    +-1 cm in all), drawn from the seed. Craters are smooth bowls with a low,
+    wide rim. Returns (vertices, uvs, normals, faces) for an OBJ.
     """
     nx = int(round(LENGTH / grid)) + 1
     ny = int(round(WIDTH / grid)) + 1
@@ -195,12 +203,27 @@ def terrain(layout, grid=GRID):
     ys = np.linspace(0.0, WIDTH, ny)
     gx, gy = np.meshgrid(xs, ys, indexing='ij')
     z = np.zeros_like(gx)
+    if relief is None:
+        # Off by default (ZANE_ARENA_RELIEF=1 to try it): with +-1 cm of tilled
+        # relief the simulated rover could not pivot at all (seed 7: 4 cm in
+        # 240 s; flat: arrived in 63 s) -- Gazebo's tyre cylinders against
+        # uneven mesh facets, not what a real rover does on gentle swells.
+        relief = os.environ.get('ZANE_ARENA_RELIEF', '0') == '1'
+    if relief:
+        rng = np.random.default_rng([int(layout.get('seed', 0)), 911])
+        for _ in range(4):
+            wave = rng.uniform(0.4, 1.5)
+            heading = rng.uniform(0.0, math.pi)
+            z += rng.uniform(0.002, 0.004) * np.sin(
+                2 * math.pi / wave * (gx * math.cos(heading) + gy * math.sin(heading))
+                + rng.uniform(0.0, 2 * math.pi))
     for c in layout['craters']:
         radius = c['d'] / 2
         r = np.hypot(gx - c['x'], gy - c['y'])
-        bowl = -c['depth'] * np.clip(1.0 - (r / radius) ** 2, 0.0, None)
-        rim = 0.04 * np.exp(-((r - radius * 1.1) / (0.25 * radius)) ** 2)
-        z += bowl + np.where(r > radius * 0.8, rim, 0.0)
+        # a cosine bowl (no kink at the edge) and a 1.5 cm rim, 0.35 R wide
+        bowl = -c['depth'] * 0.5 * (1.0 + np.cos(math.pi * np.clip(r / radius, 0.0, 1.0)))
+        rim = 0.015 * np.exp(-((r - radius * 1.15) / (0.35 * radius)) ** 2)
+        z += bowl + rim
     vertices = np.stack([gx, gy, z], axis=-1).reshape(-1, 3)
     uvs = np.stack([gx / 0.5, gy / 0.5], axis=-1).reshape(-1, 2)
     dzdx = np.gradient(z, grid, axis=0)
@@ -231,6 +254,116 @@ def write_obj(path, vertices, uvs, normals, faces, material, texture):
     with open(os.path.join(os.path.dirname(path), f'{base}.mtl'), 'w') as out:
         out.write(f'newmtl {material}\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\n'
                   f'map_Kd {texture}\n')
+
+
+
+# ------------------------------------------------------------------- rocks
+def _icosphere(subdivisions=3):
+    """Unit icosphere: (vertices, faces)."""
+    t = (1.0 + 5 ** 0.5) / 2.0
+    verts = [(-1, t, 0), (1, t, 0), (-1, -t, 0), (1, -t, 0), (0, -1, t), (0, 1, t),
+             (0, -1, -t), (0, 1, -t), (t, 0, -1), (t, 0, 1), (-t, 0, -1), (-t, 0, 1)]
+    faces = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9),
+             (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2),
+             (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10),
+             (8, 6, 7), (9, 8, 1)]
+    verts = [np.array(v, float) / np.linalg.norm(v) for v in verts]
+    for _ in range(subdivisions):
+        cache, out = {}, []
+
+        def mid(a, b):
+            key = (min(a, b), max(a, b))
+            if key not in cache:
+                m = verts[a] + verts[b]
+                verts.append(m / np.linalg.norm(m))
+                cache[key] = len(verts) - 1
+            return cache[key]
+        for a, b, c in faces:
+            ab, bc, ca = mid(a, b), mid(b, c), mid(c, a)
+            out += [(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]
+        faces = out
+    return np.array(verts), np.array(faces)
+
+
+def rock_mesh(rng, d, h, bury=0.03):
+    """An irregular boulder d across and h above the sand, ``bury`` below.
+
+    A noise-displaced icosphere, scaled so its widest extents are exactly
+    the drawn size (d along x, 0.85 d along y) and its top exactly h up;
+    flattened where it sits in the sand. Local frame: centre on the sand.
+    Returns (vertices, uvs, normals, faces).
+    """
+    v, faces = _icosphere(3)
+    radius = np.ones(len(v))
+    for _ in range(7):                     # broad lumps
+        axis = rng.normal(size=3)
+        axis /= np.linalg.norm(axis)
+        radius += rng.uniform(0.03, 0.09) * np.sin(
+            rng.uniform(1.5, 3.5) * (v @ axis) * math.pi + rng.uniform(0, 2 * math.pi))
+    for _ in range(12):                    # facets and chips
+        axis = rng.normal(size=3)
+        axis /= np.linalg.norm(axis)
+        radius -= rng.uniform(0.0, 0.05) * np.clip(v @ axis - 0.75, 0.0, None) / 0.25
+    v = v * radius[:, None]
+    v[:, 2] = np.maximum(v[:, 2], -0.55 + 0.05 * v[:, 2])     # a flat-ish bottom
+    lo, hi = v.min(axis=0), v.max(axis=0)
+    centre = (lo + hi) / 2
+    v = v - centre
+    span = hi - lo
+    v[:, 0] *= d / span[0]
+    v[:, 1] *= 0.85 * d / span[1]
+    v[:, 2] *= (h + bury) / span[2]
+    v[:, 2] += h - v[:, 2].max()           # top exactly h above the sand
+    n = np.zeros_like(v)
+    tri = v[faces]
+    face_n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    for k in range(3):
+        np.add.at(n, faces[:, k], face_n)
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    unit = v / np.linalg.norm(v, axis=1, keepdims=True)
+    uvs = np.column_stack((0.5 + np.arctan2(unit[:, 1], unit[:, 0]) / (2 * math.pi),
+                           0.5 + np.arcsin(np.clip(unit[:, 2], -1, 1)) / math.pi))
+    return v, uvs, n, faces
+
+
+def rock_outline(vertices, x, y, yaw, band=(0.0, 0.13)):
+    """The rock's footprint where a rover can meet it: the convex hull of the
+    mesh between the sand and the deck's height, in the world frame."""
+    keep = vertices[(vertices[:, 2] >= band[0]) & (vertices[:, 2] <= band[1])]
+    c, s = math.cos(yaw), math.sin(yaw)
+    pts = sorted({(round(x + c * px - s * py, 4), round(y + s * px + c * py, 4))
+                  for px, py, _ in keep})
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lower, upper = [], []
+    for pt in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], pt) <= 0:
+            lower.pop()
+        lower.append(pt)
+    for pt in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], pt) <= 0:
+            upper.pop()
+        upper.append(pt)
+    return [list(p) for p in lower[:-1] + upper[:-1]]
+
+
+def rock_texture(path, seed=0, size=512):
+    """Granite-like albedo: value noise in a few octaves, grey with warm and
+    dark grains."""
+    import cv2
+    rng = np.random.default_rng(seed)
+    img = np.zeros((size, size))
+    for octave, weight in ((8, 0.5), (32, 0.25), (128, 0.15), (size, 0.10)):
+        grid = rng.random((octave, octave))
+        img += weight * cv2.resize(grid, (size, size), interpolation=cv2.INTER_CUBIC)
+    img = (img - img.min()) / (img.max() - img.min())
+    grains = rng.random((size, size))
+    base = 0.38 + 0.22 * img
+    rgb = np.stack([base * 1.05, base * 1.0, base * 0.92], axis=-1)
+    rgb[grains > 0.985] *= 0.45                            # dark grains
+    rgb[grains < 0.012] = np.minimum(1.0, rgb[grains < 0.012] * 1.6)  # quartz
+    cv2.imwrite(path, (np.clip(rgb[..., ::-1], 0, 1) * 255).astype(np.uint8))
 
 
 # ------------------------------------------------------------------- world
@@ -268,8 +401,21 @@ def _outline(name, x0, x1, y0, y1, colour):
         _strip(f'{name}_e', x1, y0, x1, y1, colour)])
 
 
+def _collider():
+    """DART's contact engine, from ZANE_ARENA_COLLIDER (bullet, ode, fcl,
+    dart); unset: Gazebo's default."""
+    name = os.environ.get('ZANE_ARENA_COLLIDER', '').strip()
+    if not name:
+        return ''
+    return ('\n      <dart><collision_detector>' + name
+            + '</collision_detector></dart>')
+
+
 def world_sdf(layout, terrain_uri, board_models, glass_walls=False,
               ground_mu=0.9):
+    # ground_mu stays at the floor calibration's 0.9: 0.75 (a guess for sand)
+    # stopped the rover pivoting at all. Sand needs its own fit from the sand
+    # runs (docs/DIGITAL_TWIN.md, Phase 2b), not a guess.
     """The arena world, with the rover at the drawn start pose."""
     wall_flags = 4 if glass_walls else None
     walls = []
@@ -281,22 +427,26 @@ def world_sdf(layout, terrain_uri, board_models, glass_walls=False,
             ('wall_north', (LENGTH / 2, WIDTH + t / 2, zc), (LENGTH + 2 * t, t, h)),
             ('wall_west', (-t / 2, WIDTH / 2, zc), (t, WIDTH, h)),
             ('wall_east', (LENGTH + t / 2, WIDTH / 2, zc), (t, WIDTH, h))):
-        walls.append(_box(name, pose + (0, 0, 0), size, '0.55 0.57 0.6 1',
-                          flags=wall_flags))
+        walls.append(_box(name, pose + (0, 0, 0), size, '0.74 0.62 0.47 1',
+                          flags=wall_flags))          # plywood
     col = layout['column']
     column = _box('column', (col['x'], col['y'], col['height'] / 2, 0, 0, 0),
-                  (col['size'], col['size'], col['height']), '0.35 0.36 0.4 1')
+                  (col['size'], col['size'], col['height']), '0.6 0.6 0.58 1')
     rocks = []
+    mesh_dir = terrain_uri.rsplit('/', 1)[0]
     for k, r in enumerate(layout['rocks']):
-        radii = _fmt(r['d'] / 2, r['d'] / 2 * 0.85, r['h'] / 2 + 0.03)
-        pose = _fmt(r['x'], r['y'], r['h'] / 2 - 0.03, 0, 0, 0.7 * k)
+        pose = _fmt(r['x'], r['y'], 0, 0, 0, r.get('yaw', 0.7 * k))
+        if 'mesh' in r:
+            geometry = f'<mesh><uri>{mesh_dir}/{r["mesh"]}</uri></mesh>'
+        else:                       # no mesh written (tests): the old shape
+            radii = _fmt(r['d'] / 2, r['d'] / 2 * 0.85, r['h'] / 2 + 0.03)
+            pose = _fmt(r['x'], r['y'], r['h'] / 2 - 0.03, 0, 0, 0.7 * k)
+            geometry = f'<ellipsoid><radii>{radii}</radii></ellipsoid>'
         rocks.append(
-            f'<collision name="rock_{k}"><pose>{pose}</pose><geometry><ellipsoid>'
-            f'<radii>{radii}</radii></ellipsoid></geometry></collision>'
-            f'<visual name="rock_{k}"><pose>{pose}</pose><geometry><ellipsoid>'
-            f'<radii>{radii}</radii></ellipsoid></geometry><material>'
-            f'<diffuse>0.42 0.4 0.37 1</diffuse><ambient>0.42 0.4 0.37 1</ambient>'
-            f'</material></visual>')
+            f'<collision name="rock_{k}"><pose>{pose}</pose><geometry>{geometry}'
+            f'</geometry></collision>'
+            f'<visual name="rock_{k}"><pose>{pose}</pose><geometry>{geometry}'
+            f'</geometry>{"" if "mesh" in r else "<material><diffuse>0.42 0.4 0.37 1</diffuse></material>"}</visual>')
     z = layout['zones']
     tg = layout['target']
     lines = ''.join([
@@ -325,7 +475,7 @@ def world_sdf(layout, terrain_uri, board_models, glass_walls=False,
   <world name="cac2026_arena">
     <physics name="1ms" type="dart">
       <max_step_size>0.001</max_step_size>
-      <real_time_factor>1.0</real_time_factor>
+      <real_time_factor>1.0</real_time_factor>{_collider()}
     </physics>
     <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
     <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
@@ -336,17 +486,27 @@ def world_sdf(layout, terrain_uri, board_models, glass_walls=False,
     <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
     <gravity>0 0 -9.81</gravity>
     <scene>
-      <ambient>0.55 0.55 0.55 1</ambient>
-      <background>0.7 0.75 0.8 1</background>
-      <shadows>false</shadows>
+      <ambient>0.42 0.42 0.44 1</ambient>
+      <background>0.62 0.72 0.85 1</background>
+      <shadows>true</shadows>
       <grid>false</grid>
+      <sky></sky>
     </scene>
-    <light type="directional" name="hall">
+    <!-- the sun, low enough for rocks and the rover to throw real shadows
+         across the sand (and across the marker, as on a real field) -->
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>4.5 2.5 10 0 0 0</pose>
+      <diffuse>0.95 0.9 0.82 1</diffuse>
+      <specular>0.25 0.25 0.22 1</specular>
+      <direction>-0.45 0.35 -0.82</direction>
+    </light>
+    <light type="directional" name="sky_fill">
       <cast_shadows>false</cast_shadows>
-      <pose>4.5 2.5 8 0 0 0</pose>
-      <diffuse>0.85 0.85 0.82 1</diffuse>
-      <specular>0.1 0.1 0.1 1</specular>
-      <direction>-0.2 0.25 -0.95</direction>
+      <pose>4.5 2.5 10 0 0 0</pose>
+      <diffuse>0.18 0.2 0.24 1</diffuse>
+      <specular>0 0 0 1</specular>
+      <direction>0.3 -0.5 -0.8</direction>
     </light>
     <model name="sand">
       <static>true</static>
@@ -479,6 +639,15 @@ def build(out_dir, seed, sand_texture, glass_walls=False, target='rules',
     terrain_dir = os.path.join(models, 'cac2026_terrain', 'meshes')
     os.makedirs(terrain_dir, exist_ok=True)
     shutil.copyfile(sand_texture, os.path.join(terrain_dir, 'sand.jpg'))
+    rock_texture(os.path.join(terrain_dir, 'rock.png'), seed)
+    for k, r in enumerate(layout['rocks']):
+        rng = np.random.default_rng([int(seed), 77, k])
+        verts, uvs, normals, faces = rock_mesh(rng, r['d'], r['h'])
+        r['yaw'] = round(float(rng.uniform(-math.pi, math.pi)), 4)
+        r['mesh'] = f'rock_{k}.obj'
+        write_obj(os.path.join(terrain_dir, r['mesh']), verts, uvs, normals, faces,
+                  f'rock_{k}', 'rock.png')
+        r['outline'] = rock_outline(verts, r['x'], r['y'], r['yaw'])
     write_obj(os.path.join(terrain_dir, 'sand.obj'), *terrain(layout),
               material='sand', texture='sand.jpg')
     with open(os.path.join(models, 'cac2026_terrain', 'model.config'), 'w') as out:
@@ -500,9 +669,12 @@ def course_json(layout, body):
     board = next(m for m in layout['markers'] if m['id'] == 0)
     blocks = []
     for r in layout['rocks']:
-        blocks.append({'kind': 'rock', 'x': r['x'], 'y': r['y'], 'yaw': 0.0,
-                       'length': r['d'], 'depth': r['d'] * 0.85,
-                       'height': r['h'], 'zone': r['zone']})
+        block = {'kind': 'rock', 'x': r['x'], 'y': r['y'], 'yaw': 0.0,
+                 'length': r['d'], 'depth': r['d'] * 0.85,
+                 'height': r['h'], 'zone': r['zone']}
+        if 'outline' in r:          # the true footprint, for the judge
+            block['outline'] = r['outline']
+        blocks.append(block)
     col = layout['column']
     blocks.append({'kind': 'column', 'x': col['x'], 'y': col['y'], 'yaw': 0.0,
                    'length': col['size'], 'depth': col['size'],
