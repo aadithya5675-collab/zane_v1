@@ -113,3 +113,22 @@ Decisions taken on the way:
   3.5 cm gaps; they are dropped (`seek_hazard_lidar_gate` 0.15 m). Craters always count.
 * **The camera's height and tilt are measured, not assumed**: `tools/camera_ground_calibrate.py`
   (a flat marker, the height from a tape; ~0.3° in tests).
+
+## On the real rover (2026-11-06, lab block course)
+
+* **The simulation-trained detector does not transfer.** On the real webcam it missed every
+  paver block and called bare concrete a "rock" (0.00 mAP50 on real frames). The rover has
+  driven with `camera_hazards:=false` (LiDAR only) ever since.
+* **Camera mount**, measured from the LiDAR (returns on paver blocks projected into a
+  standing-still frame, height/tilt/turn fitted): first 10.6 cm / 9.5° down / 6.4° left, then it
+  was found to move between runs; **fixed rigidly: 13.4 cm up, 11° down, 1° right** (every block
+  within 9 px, unchanged after a drive). `rover_params.yaml` and the twin carry it.
+* **Real training data**: `marker_node frame_dump` saves frames + scans while driving;
+  `tools/label_pairs.py` boxes the blocks from the LiDAR (alone, concrete-coloured, <= 1.8 m, the
+  frame beyond 2 m greyed out, the rover still for >= 1 s since the webcam lags the scan).
+  Saved outside the repo: `C:\Users\Aadithya\zane_ml\real_data\2026-11-06` (README there).
+* **Retrained** on drives 1 + 4 (~93 frames, a handful of blocks): 0.99 mAP50 on held-out frames
+  of the same drive, but boxes in only 1-6 of 25 unseen frames: **overfit, not deployed**.
+  Next: more drives with the blocks rearranged each time (layout 1 recorded), then test on a
+  layout held out from training.
+* `hazard_classes: [rock, obstacle]` (no craters for now); `hazard_max_range` 1.5 m.
