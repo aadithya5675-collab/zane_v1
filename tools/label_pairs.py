@@ -7,8 +7,9 @@ metres) at the same moment. The LiDAR knows exactly where each block is;
 its returns, projected through the measured camera (rover_params.yaml),
 give the block's box in the frame:
 
-* a cluster of returns 7-35 cm across, 0.25-2.5 m from the camera, is a
-  block: its box spans the cluster's columns, from its foot on the floor
+* a cluster of returns 7-35 cm across, 0.25-2.2 m from the camera, with
+  no other return within 30 cm of its middle (chair legs and clutter have
+  neighbours), is a block: its box spans the cluster's columns, from its foot on the floor
   (z = 0) to ``--height`` (paver blocks: 0.20 m) -> class ``obstacle``;
 * a frame taken while the rover turned (the scan moved since the last one)
   is skipped: the frame and the scan would not agree;
@@ -76,6 +77,11 @@ def boxes(points, cam, args):
     for c in clusters(points):
         if len(c) < 3:
             continue
+        # a block stands alone: furniture legs and clutter have neighbours
+        centre = c.mean(0)
+        near = np.hypot(points[:, 0] - centre[0], points[:, 1] - centre[1])
+        if np.sum(near < args.isolation) > len(c):
+            continue
         width = float(np.hypot(*(c[0] - c[-1])))
         dist = float(np.min(np.hypot(c[:, 0] - args.cam_x, c[:, 1])))
         if not (args.min_width <= width <= args.max_width and 0.25 <= dist <= args.max_range):
@@ -121,7 +127,8 @@ def main():
     ap.add_argument('--block-height', type=float, default=0.20)
     ap.add_argument('--min-width', type=float, default=0.07)
     ap.add_argument('--max-width', type=float, default=0.35)
-    ap.add_argument('--max-range', type=float, default=2.5)
+    ap.add_argument('--max-range', type=float, default=2.2)
+    ap.add_argument('--isolation', type=float, default=0.30)
     args = ap.parse_args()
     cam = camera(args)
 
