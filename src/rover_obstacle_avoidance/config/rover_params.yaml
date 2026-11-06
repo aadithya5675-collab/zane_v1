@@ -561,8 +561,9 @@ marker_node:
     # Obstacles only for now (operator, 2026-11-06): craters are not passed
     # to the navigator.
     hazard_classes: [rock, obstacle]
-    # Real training data: '' = off; e.g. ~/pairs/run1 saves frames + scans.
-    frame_dump_dir: ''
+    # Real training data: launch frame_dump:=~/pairs/run1 saves raw frames +
+    # scans (marker_node frame_dump_dir; not set here, or it would override
+    # the launch argument).
     frame_dump_rate: 2.0
 
 rover_imu:
