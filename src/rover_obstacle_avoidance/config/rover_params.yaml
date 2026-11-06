@@ -534,9 +534,10 @@ marker_node:
     # start of drives 11, 12 and 13 it put the marker 3.7-4.0 deg right of
     # the middle of its board as the LiDAR saw it. This corrects it, so the
     # front faces the marker when the camera says it does.
-    # 2026-11-06: the camera was re-mounted lower; LiDAR returns on three
-    # paver blocks, projected into the frame, now line up at 6.4 deg.
-    camera_yaw_deg: 6.4
+    # 2026-11-06: the camera was re-mounted (lower) and then fixed rigidly;
+    # LiDAR returns on four paver blocks, projected into a standing-still
+    # frame, line up with it turned 1.0 deg RIGHT (6.4 left before fixing).
+    camera_yaw_deg: -1.0
     rotate_180: false
     # Annotated view at http://192.168.137.5:8080/ ; 0 turns it off.
     stream_port: 8080
@@ -552,12 +553,13 @@ marker_node:
     # From a lens 10 cm up, 1 deg of tilt moves a point 2 m out by ~1 m:
     # ground positions are trusted to 1.5 m from the camera only.
     hazard_max_range: 1.5
-    # Measured 2026-11-06 from the LiDAR: three paver blocks at known LiDAR
-    # distances, their feet found in the frame (tools/label_pairs.py).
-    # The operator's tape: 12 cm, 0 deg; the fit: lens 10.6 cm up, looking
-    # 9.5 deg DOWN, turned 6.4 deg left of the LiDAR's zero (camera_yaw_deg).
-    camera_height: 0.106
-    camera_pitch_deg: -9.5
+    # Measured 2026-11-06 from the LiDAR after the mount was fixed rigidly:
+    # four paver blocks at known LiDAR distances, their feet and middles
+    # found in a standing-still frame, height/tilt/turn fitted (every block
+    # within 9 px): lens 13.4 cm up, looking 11 deg DOWN, turned 1 deg right
+    # (camera_yaw_deg). Before fixing it moved (10.6 cm / 9.5 deg / 6.4 deg).
+    camera_height: 0.134
+    camera_pitch_deg: -11.0
     # Obstacles only for now (operator, 2026-11-06): craters are not passed
     # to the navigator.
     hazard_classes: [rock, obstacle]

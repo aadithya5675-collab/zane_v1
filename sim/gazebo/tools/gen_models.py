@@ -70,12 +70,13 @@ CAD_SHIFT = (FRONT_AXLE + REAR_AXLE) / 2 - (0.18499997 - 0.19500002) / 2
 CAD_LIDAR_X = -0.00892153       # the LiDAR's axis in the CAD meshes
 
 LIDAR_Z = 0.153                 # scan plane: CAD lidar top 0.178 - 0.025
-# Webcam (Lenovo FHD) at the front, centred. Re-mounted 2026-11-06 and
-# measured from the LiDAR (paver blocks at known distances, their feet found
-# in the frame): lens 10.6 cm up, looking 9.5 deg DOWN, turned 6.4 deg left
-# -- rover_params camera_height / camera_pitch_deg / camera_yaw_deg.
-CAMERA = dict(x=FRONT, y=0.0, z=0.106, pitch_up=math.radians(-9.5),
-              yaw=math.radians(6.4), fx=690.0, width=1280, height=720)
+# Webcam (Lenovo FHD) at the front, centred. Re-mounted and fixed rigidly
+# 2026-11-06, measured from the LiDAR (paver blocks at known distances, their
+# feet and middles in a standing-still frame): lens 13.4 cm up, looking 11 deg
+# DOWN, turned 1 deg right -- rover_params camera_height / camera_pitch_deg /
+# camera_yaw_deg.
+CAMERA = dict(x=FRONT, y=0.0, z=0.134, pitch_up=math.radians(-11.0),
+              yaw=math.radians(-1.0), fx=690.0, width=1280, height=720)
 IMU_POSE = (0.045, 0.0, 0.10)   # GY-521 on the deck; only its axes matter
 DECK_FRONT = 0.215 + CAD_SHIFT  # the deck's front edge (CAD deck +-0.215 m)
 FRAME_MESH = 'chassis_frame_base'
