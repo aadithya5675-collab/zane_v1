@@ -48,8 +48,10 @@ PKG = os.path.join(REPO, 'sim', 'gazebo', 'zane_gazebo')
 ASSETS = os.path.join(REPO, 'sim', 'assets', 'rover_v2')
 COURSE = os.path.join(REPO, 'src', 'rover_obstacle_avoidance', 'test', 'data',
                       'drive12_start.json')
-LAB = os.path.join(REPO, 'src', 'rover_obstacle_avoidance', 'test', 'data',
-                   'lab1_start.json')
+DATA = os.path.join(REPO, 'src', 'rover_obstacle_avoidance', 'test', 'data')
+# the lab block course of 2026-11-06, one world per real start scan
+LABS = {'lab_course': os.path.join(DATA, 'lab1_start.json'),     # drive 1
+        'lab_course4': os.path.join(DATA, 'lab4_start.json')}    # drive 4
 
 sys.path.insert(0, PKG)
 from zane_gazebo.esc_model import MOTOR, WHEEL_RADIUS  # noqa: E402
@@ -548,10 +550,10 @@ def solids(groups, skip=None):
     return blocks
 
 
-def lab_course():
-    """The lab block course of 2026-11-06 (no marker), from drive 1's first
+def lab_course(source):
+    """The lab block course of 2026-11-06 (no marker), from a drive's first
     full scan: the rover's own returns dropped, everything else solid."""
-    with open(LAB) as handle:
+    with open(source) as handle:
         points = np.asarray(json.load(handle)['points'], dtype=float)
     # only the body itself: a wall stood 2 cm behind the back edge
     inside = ((points[:, 0] > BACK) & (points[:, 0] < FRONT)
@@ -684,16 +686,17 @@ def main():
     os.makedirs(worlds, exist_ok=True)
     with open(os.path.join(worlds, 'marker_course.sdf'), 'w') as out:
         out.write(world_sdf('marker_course', board_pose, offset, blocks))
-    lab = lab_course()
-    with open(os.path.join(worlds, 'lab_course.sdf'), 'w') as out:
-        out.write(world_sdf('lab_course', None, 0.0, lab, course=True))
-    with open(os.path.join(worlds, 'lab_course.json'), 'w') as out:
-        json.dump({'source': os.path.relpath(LAB, REPO).replace(os.sep, '/'),
-                   'board': None,
-                   'body': {'back': BACK, 'front': FRONT, 'half_width': 0.23},
-                   'camera': CAMERA, 'blocks': lab}, out, indent=1)
-    print(f'lab course: {len(lab)} boxes from '
-          f'{len(set(b["surface"] for b in lab))} surfaces')
+    for world, source in LABS.items():
+        lab = lab_course(source)
+        with open(os.path.join(worlds, world + '.sdf'), 'w') as out:
+            out.write(world_sdf(world, None, 0.0, lab, course=True))
+        with open(os.path.join(worlds, world + '.json'), 'w') as out:
+            json.dump({'source': os.path.relpath(source, REPO).replace(os.sep, '/'),
+                       'board': None,
+                       'body': {'back': BACK, 'front': FRONT, 'half_width': 0.23},
+                       'camera': CAMERA, 'blocks': lab}, out, indent=1)
+        print(f'{world}: {len(lab)} boxes from '
+              f'{len(set(b["surface"] for b in lab))} surfaces')
     with open(os.path.join(worlds, 'flat_floor.sdf'), 'w') as out:
         out.write(world_sdf('flat_floor', None, 0.0, [], sensors=False))
     with open(os.path.join(worlds, 'marker_course.json'), 'w') as out:

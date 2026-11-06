@@ -274,7 +274,7 @@ def generate_launch_description():
             description='GUI camera: x y z roll pitch yaw.'),
         DeclareLaunchArgument(
             'world', default_value='marker_course',
-            choices=['marker_course', 'lab_course', 'arena'],
+            choices=['marker_course', 'lab_course', 'lab_course4', 'arena'],
             description='marker_course: the floor course of drives 11-13. '
                         'arena: the 2026 competition arena (zane_gazebo.arena).'),
         DeclareLaunchArgument(
