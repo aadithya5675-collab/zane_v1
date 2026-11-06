@@ -171,9 +171,11 @@ def _setup(context):
         print(f'[sim.launch] arena seed {seed}: {len(layout["rocks"])} rocks, '
               f'{len(layout["craters"])} craters, start {layout["start"]}')
     else:
-        world_name = 'marker_course'
-        world = os.path.join(share, 'worlds', 'marker_course.sdf')
-        course = os.path.join(share, 'worlds', 'marker_course.json')
+        # marker_course: drives 11-13; lab_course: the lab block course of
+        # 2026-11-06 (no marker), from drive 1's first scan
+        world_name = choice
+        world = os.path.join(share, 'worlds', choice + '.sdf')
+        course = os.path.join(share, 'worlds', choice + '.json')
     resources = os.pathsep.join(filter(None, model_dirs + [
         os.environ.get('GZ_SIM_RESOURCE_PATH')]))
     gz_env = {'GZ_SIM_RESOURCE_PATH': resources}
@@ -272,7 +274,7 @@ def generate_launch_description():
             description='GUI camera: x y z roll pitch yaw.'),
         DeclareLaunchArgument(
             'world', default_value='marker_course',
-            choices=['marker_course', 'arena'],
+            choices=['marker_course', 'lab_course', 'arena'],
             description='marker_course: the floor course of drives 11-13. '
                         'arena: the 2026 competition arena (zane_gazebo.arena).'),
         DeclareLaunchArgument(

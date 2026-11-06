@@ -48,6 +48,8 @@ PKG = os.path.join(REPO, 'sim', 'gazebo', 'zane_gazebo')
 ASSETS = os.path.join(REPO, 'sim', 'assets', 'rover_v2')
 COURSE = os.path.join(REPO, 'src', 'rover_obstacle_avoidance', 'test', 'data',
                       'drive12_start.json')
+LAB = os.path.join(REPO, 'src', 'rover_obstacle_avoidance', 'test', 'data',
+                   'lab1_start.json')
 
 sys.path.insert(0, PKG)
 from zane_gazebo.esc_model import MOTOR, WHEEL_RADIUS  # noqa: E402
@@ -68,12 +70,12 @@ CAD_SHIFT = (FRONT_AXLE + REAR_AXLE) / 2 - (0.18499997 - 0.19500002) / 2
 CAD_LIDAR_X = -0.00892153       # the LiDAR's axis in the CAD meshes
 
 LIDAR_Z = 0.153                 # scan plane: CAD lidar top 0.178 - 0.025
-# Webcam (Lenovo FHD) at the front, centred, turned 3.9 deg left (as
-# measured at the start of drives 11-13, rover_params camera_yaw_deg) and
-# tilted up. Height and tilt are estimates: above the LiDAR (it sees over
-# blocks the LiDAR sees) and pitched up about 10 deg.
-CAMERA = dict(x=FRONT, y=0.0, z=0.22, pitch_up=math.radians(10.0),
-              yaw=math.radians(3.9), fx=690.0, width=1280, height=720)
+# Webcam (Lenovo FHD) at the front, centred. Re-mounted 2026-11-06 and
+# measured from the LiDAR (paver blocks at known distances, their feet found
+# in the frame): lens 10.6 cm up, looking 9.5 deg DOWN, turned 6.4 deg left
+# -- rover_params camera_height / camera_pitch_deg / camera_yaw_deg.
+CAMERA = dict(x=FRONT, y=0.0, z=0.106, pitch_up=math.radians(-9.5),
+              yaw=math.radians(6.4), fx=690.0, width=1280, height=720)
 IMU_POSE = (0.045, 0.0, 0.10)   # GY-521 on the deck; only its axes matter
 DECK_FRONT = 0.215 + CAD_SHIFT  # the deck's front edge (CAD deck +-0.215 m)
 FRAME_MESH = 'chassis_frame_base'
@@ -510,9 +512,16 @@ def course():
                       marker=[float(hit[0]), float(hit[1])])
     offset = float((hit - middle) @ along)
 
+    return board_pose, offset, solids(groups, skip=board_index)
+
+
+def solids(groups, skip=None):
+    """Every surface the LiDAR saw as boxes: its face simplified to 1 cm,
+    10 cm deep behind it; narrow ones (paver blocks, legs) 20 cm tall,
+    wider ones (walls, furniture) 60 cm."""
     blocks = []
     for index, group in enumerate(groups):
-        if index == board_index:
+        if index == skip:
             continue
         if len(group) == 1:
             x, y = group[0]
@@ -535,10 +544,21 @@ def course():
                                yaw=float(math.atan2(d[1], d[0])),
                                length=float(length + 0.01), depth=0.10,
                                height=height, surface=index))
-    return board_pose, offset, blocks
+    return blocks
 
 
-def world_sdf(name, board_pose, offset, blocks, sensors=True, rtf=1.0):
+def lab_course():
+    """The lab block course of 2026-11-06 (no marker), from drive 1's first
+    full scan: the rover's own returns dropped, everything else solid."""
+    with open(LAB) as handle:
+        points = np.asarray(json.load(handle)['points'], dtype=float)
+    # only the body itself: a wall stood 2 cm behind the back edge
+    inside = ((points[:, 0] > BACK) & (points[:, 0] < FRONT)
+              & (np.abs(points[:, 1]) < 0.23))
+    return solids(surfaces(points[~inside]))
+
+
+def world_sdf(name, board_pose, offset, blocks, sensors=True, rtf=1.0, course=False):
     plugins = """
     <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
     <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
@@ -549,7 +569,7 @@ def world_sdf(name, board_pose, offset, blocks, sensors=True, rtf=1.0):
       <render_engine>ogre2</render_engine>
     </plugin>
     <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>"""
-    colours = {'block': '0.55 0.55 0.52 1', 'wall': '0.82 0.78 0.7 1'}
+    colours = {'block': '0.6 0.52 0.44 1', 'wall': '0.82 0.78 0.7 1'}   # block: paver brown
     elements = []
     for k, b in enumerate(blocks):
         size = fmt(b['length'], b['depth'], b['height'])
@@ -565,13 +585,14 @@ def world_sdf(name, board_pose, offset, blocks, sensors=True, rtf=1.0):
         </visual>""")
     course_model = ''
     board_include = ''
-    if board_pose is not None:
+    if board_pose is not None or course:
         course_model = f"""
     <model name="course">
       <static>true</static>
       <link name="course">{''.join(elements)}
       </link>
     </model>"""
+    if board_pose is not None:
         # the board model's origin is the middle of its face; move it so
         # the marker (centred on the page) sits where the camera saw it
         board_include = f"""
@@ -662,6 +683,16 @@ def main():
     os.makedirs(worlds, exist_ok=True)
     with open(os.path.join(worlds, 'marker_course.sdf'), 'w') as out:
         out.write(world_sdf('marker_course', board_pose, offset, blocks))
+    lab = lab_course()
+    with open(os.path.join(worlds, 'lab_course.sdf'), 'w') as out:
+        out.write(world_sdf('lab_course', None, 0.0, lab, course=True))
+    with open(os.path.join(worlds, 'lab_course.json'), 'w') as out:
+        json.dump({'source': os.path.relpath(LAB, REPO).replace(os.sep, '/'),
+                   'board': None,
+                   'body': {'back': BACK, 'front': FRONT, 'half_width': 0.23},
+                   'camera': CAMERA, 'blocks': lab}, out, indent=1)
+    print(f'lab course: {len(lab)} boxes from '
+          f'{len(set(b["surface"] for b in lab))} surfaces')
     with open(os.path.join(worlds, 'flat_floor.sdf'), 'w') as out:
         out.write(world_sdf('flat_floor', None, 0.0, [], sensors=False))
     with open(os.path.join(worlds, 'marker_course.json'), 'w') as out:

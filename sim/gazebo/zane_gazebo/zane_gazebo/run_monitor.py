@@ -112,17 +112,20 @@ class RunMonitor(Node):
         self.timeout = float(get('timeout'))
         b = self.course['body']
         self.dims = (b['back'], b['front'], b['half_width'])
-        board = self.course['board']
-        face = (board['x'], board['y'])
-        yaw = board['yaw']
-        self.board_face = (
-            (face[0] - math.sin(yaw) * board['width'] / 2,
-             face[1] + math.cos(yaw) * board['width'] / 2),
-            (face[0] + math.sin(yaw) * board['width'] / 2,
-             face[1] - math.cos(yaw) * board['width'] / 2))
-        self.obstacles = [('board', rectangle(
-            face[0] + math.cos(yaw) * 0.015, face[1] + math.sin(yaw) * 0.015,
-            yaw, 0.03, board['width']))]
+        board = self.course.get('board')     # None: a course with no marker
+        self.board_face, self.obstacles, self.marker = None, [], None
+        if board is not None:
+            face = (board['x'], board['y'])
+            yaw = board['yaw']
+            self.board_face = (
+                (face[0] - math.sin(yaw) * board['width'] / 2,
+                 face[1] + math.cos(yaw) * board['width'] / 2),
+                (face[0] + math.sin(yaw) * board['width'] / 2,
+                 face[1] - math.cos(yaw) * board['width'] / 2))
+            self.obstacles = [('board', rectangle(
+                face[0] + math.cos(yaw) * 0.015, face[1] + math.sin(yaw) * 0.015,
+                yaw, 0.03, board['width']))]
+            self.marker = tuple(board['marker'])
         self.blocks = {}
         for k, block in enumerate(self.course['blocks']):
             name = f'{block["kind"]}_{k}'
@@ -134,7 +137,6 @@ class RunMonitor(Node):
                                    else rectangle(block['x'], block['y'],
                                                   block['yaw'], block['length'],
                                                   block['depth'])))
-        self.marker = tuple(board['marker'])
         # The competition arena: what the judges would count (rulebook p. 8).
         self.arena = self.course.get('arena')
         self.events = {'left_start': None, 'entered_excavation': None,
@@ -266,15 +268,17 @@ class RunMonitor(Node):
         front, half = self.dims[1], self.dims[2]
         edge = [(x + c * front - s * by, y + s * front + c * by)
                 for by in (-half, -half / 2, 0.0, half / 2, half)]
-        gap = min(_segment_distance(p, *self.board_face) for p in edge)
-        # Facing: the heading from the rover's centre (the LiDAR, which it
-        # turns about) to the marker, against the heading it has; and how
-        # far the marker sits to the left of its centre line.
-        dx, dy = self.marker[0] - x, self.marker[1] - y
-        to_marker = math.atan2(dy, dx)
-        facing = math.degrees(math.atan2(math.sin(to_marker - yaw),
-                                         math.cos(to_marker - yaw)))
-        off_line = -s * dx + c * dy
+        gap = facing = off_line = float('nan')
+        if self.board_face is not None:
+            gap = min(_segment_distance(p, *self.board_face) for p in edge)
+            # Facing: the heading from the rover's centre (the LiDAR, which
+            # it turns about) to the marker, against the heading it has; and
+            # how far the marker sits to the left of its centre line.
+            dx, dy = self.marker[0] - x, self.marker[1] - y
+            to_marker = math.atan2(dy, dx)
+            facing = math.degrees(math.atan2(math.sin(to_marker - yaw),
+                                             math.cos(to_marker - yaw)))
+            off_line = -s * dx + c * dy
         length = sum(math.hypot(b[1] - a[1], b[2] - a[2])
                      for a, b in zip(self.path, self.path[1:]))
         nearest = sorted(self.closest.items(), key=lambda kv: kv[1])[:5]
@@ -285,9 +289,10 @@ class RunMonitor(Node):
                              else round(self.arrived_at, 1)),
             'final_pose': {'x': round(x, 3), 'y': round(y, 3),
                            'yaw_deg': round(math.degrees(yaw), 1)},
-            'front_to_board_m': round(gap, 3),
-            'front_off_marker_deg': round(facing, 1),
-            'marker_left_of_centre_line_m': round(off_line, 3),
+            'front_to_board_m': None if math.isnan(gap) else round(gap, 3),
+            'front_off_marker_deg': None if math.isnan(facing) else round(facing, 1),
+            'marker_left_of_centre_line_m': (None if math.isnan(off_line)
+                                             else round(off_line, 3)),
             'path_length_m': round(length, 2),
             'contacts': len(self.contacts),
             'first_contacts': self.contacts[:5],
@@ -369,7 +374,8 @@ class RunMonitor(Node):
                 '#777' if name.startswith(('block', 'rock', 'column'))
                 else '#bbb')
             ax.fill(xs, ys, color=colour, alpha=0.8, lw=0)
-        ax.plot(*self.marker, 'k*', ms=12, label='marker')
+        if self.marker is not None:
+            ax.plot(*self.marker, 'k*', ms=12, label='marker')
         xs = [p[1] for p in self.path]
         ys = [p[2] for p in self.path]
         ax.plot(xs, ys, '-', color='#1f77b4', lw=1.5, label='path (ground truth)')

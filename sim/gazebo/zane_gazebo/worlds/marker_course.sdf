@@ -49,7 +49,7 @@
         </collision>
         <visual name="block_0"><pose>-1.14171 -0.0412106 0.1 0 0 -1.31376</pose>
           <geometry><box><size>0.0623187 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_1"><pose>-1.13964 -0.0530513 0.1 0 0 -1.91981</pose>
           <geometry><box><size>0.044798 0.1 0.2</size></box></geometry>
@@ -57,7 +57,7 @@
         </collision>
         <visual name="block_1"><pose>-1.13964 -0.0530513 0.1 0 0 -1.91981</pose>
           <geometry><box><size>0.044798 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_2"><pose>-0.82725 -0.108296 0.1 0 0 -1.21971</pose>
           <geometry><box><size>0.0617571 0.1 0.2</size></box></geometry>
@@ -65,7 +65,7 @@
         </collision>
         <visual name="block_2"><pose>-0.82725 -0.108296 0.1 0 0 -1.21971</pose>
           <geometry><box><size>0.0617571 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_3"><pose>-1.12915 -0.186136 0.1 0 0 -1.86845</pose>
           <geometry><box><size>0.0533042 0.1 0.2</size></box></geometry>
@@ -73,7 +73,7 @@
         </collision>
         <visual name="block_3"><pose>-1.12915 -0.186136 0.1 0 0 -1.86845</pose>
           <geometry><box><size>0.0533042 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_4"><pose>-3.12082 -0.802587 0.1 0 0 -1.42555</pose>
           <geometry><box><size>0.195857 0.1 0.2</size></box></geometry>
@@ -81,7 +81,7 @@
         </collision>
         <visual name="block_4"><pose>-3.12082 -0.802587 0.1 0 0 -1.42555</pose>
           <geometry><box><size>0.195857 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_5"><pose>-3.14084 -1.0317 0.1 0 0 -1.25237</pose>
           <geometry><box><size>0.0480108 0.1 0.2</size></box></geometry>
@@ -89,7 +89,7 @@
         </collision>
         <visual name="block_5"><pose>-3.14084 -1.0317 0.1 0 0 -1.25237</pose>
           <geometry><box><size>0.0480108 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_6"><pose>-3.1283 -1.12936 0.1 0 0 -1.22583</pose>
           <geometry><box><size>0.0481473 0.1 0.2</size></box></geometry>
@@ -97,7 +97,7 @@
         </collision>
         <visual name="block_6"><pose>-3.1283 -1.12936 0.1 0 0 -1.22583</pose>
           <geometry><box><size>0.0481473 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_7"><pose>-2.77036 -1.09239 0.1 0 0 -1.19519</pose>
           <geometry><box><size>0.0440755 0.1 0.2</size></box></geometry>
@@ -105,7 +105,7 @@
         </collision>
         <visual name="block_7"><pose>-2.77036 -1.09239 0.1 0 0 -1.19519</pose>
           <geometry><box><size>0.0440755 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_8"><pose>-2.13231 -0.987679 0.1 0 0 -1.13891</pose>
           <geometry><box><size>0.0367569 0.1 0.2</size></box></geometry>
@@ -113,7 +113,7 @@
         </collision>
         <visual name="block_8"><pose>-2.13231 -0.987679 0.1 0 0 -1.13891</pose>
           <geometry><box><size>0.0367569 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_9"><pose>-2.75427 -1.44727 0.1 0 0 -1.05592</pose>
           <geometry><box><size>0.134892 0.1 0.2</size></box></geometry>
@@ -121,7 +121,7 @@
         </collision>
         <visual name="block_9"><pose>-2.75427 -1.44727 0.1 0 0 -1.05592</pose>
           <geometry><box><size>0.134892 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_10"><pose>-0.631718 -0.400798 0.1 0 0 -0.749614</pose>
           <geometry><box><size>0.0396468 0.1 0.2</size></box></geometry>
@@ -129,7 +129,7 @@
         </collision>
         <visual name="block_10"><pose>-0.631718 -0.400798 0.1 0 0 -0.749614</pose>
           <geometry><box><size>0.0396468 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="wall_11"><pose>-1.31892 -0.930352 0.3 0 0 -0.956924</pose>
           <geometry><box><size>0.028228 0.1 0.6</size></box></geometry>
@@ -161,7 +161,7 @@
         </collision>
         <visual name="block_14"><pose>-0.993152 -0.909143 0.1 0 0 -0.937441</pose>
           <geometry><box><size>0.0632227 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_15"><pose>-0.842464 -0.873784 0.1 0 0 -0.766027</pose>
           <geometry><box><size>0.0574558 0.1 0.2</size></box></geometry>
@@ -169,7 +169,7 @@
         </collision>
         <visual name="block_15"><pose>-0.842464 -0.873784 0.1 0 0 -0.766027</pose>
           <geometry><box><size>0.0574558 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_16"><pose>-0.749356 -0.888783 0.1 0 0 0.491418</pose>
           <geometry><box><size>0.0502647 0.1 0.2</size></box></geometry>
@@ -177,7 +177,7 @@
         </collision>
         <visual name="block_16"><pose>-0.749356 -0.888783 0.1 0 0 0.491418</pose>
           <geometry><box><size>0.0502647 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_17"><pose>-0.755737 -0.887215 0.1 0 0 -0.289788</pose>
           <geometry><box><size>0.0386965 0.1 0.2</size></box></geometry>
@@ -185,7 +185,7 @@
         </collision>
         <visual name="block_17"><pose>-0.755737 -0.887215 0.1 0 0 -0.289788</pose>
           <geometry><box><size>0.0386965 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_18"><pose>-2.04811 -2.7063 0.1 0 0 -0.648642</pose>
           <geometry><box><size>0.0489005 0.1 0.2</size></box></geometry>
@@ -193,7 +193,7 @@
         </collision>
         <visual name="block_18"><pose>-2.04811 -2.7063 0.1 0 0 -0.648642</pose>
           <geometry><box><size>0.0489005 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_19"><pose>-1.49114 -2.06854 0.1 0 0 -0.62703</pose>
           <geometry><box><size>0.039144 0.1 0.2</size></box></geometry>
@@ -201,7 +201,7 @@
         </collision>
         <visual name="block_19"><pose>-1.49114 -2.06854 0.1 0 0 -0.62703</pose>
           <geometry><box><size>0.039144 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="wall_20"><pose>-2.05622 -3.07356 0.3 0 0 -0.591264</pose>
           <geometry><box><size>0.052518 0.1 0.6</size></box></geometry>
@@ -249,7 +249,7 @@
         </collision>
         <visual name="block_25"><pose>-0.158137 -0.503633 0.1 0 0 -0.163476</pose>
           <geometry><box><size>0.0296621 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_26"><pose>-0.233887 -0.931079 0.1 0 0 -0.247262</pose>
           <geometry><box><size>0.0206231 0.1 0.2</size></box></geometry>
@@ -257,7 +257,7 @@
         </collision>
         <visual name="block_26"><pose>-0.233887 -0.931079 0.1 0 0 -0.247262</pose>
           <geometry><box><size>0.0206231 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="wall_27"><pose>-0.524004 -3.03303 0.3 0 0 -0.030093</pose>
           <geometry><box><size>0.206089 0.1 0.6</size></box></geometry>
@@ -289,7 +289,7 @@
         </collision>
         <visual name="block_30"><pose>-0.13135 -2.99288 0.1 0 0 0.0309978</pose>
           <geometry><box><size>0.0616248 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="wall_31"><pose>0.139529 -1.39614 0.3 0 0 0.0666363</pose>
           <geometry><box><size>0.30285 0.1 0.6</size></box></geometry>
@@ -321,7 +321,7 @@
         </collision>
         <visual name="block_34"><pose>0.601991 -1.36681 0.1 0 0 0.414604</pose>
           <geometry><box><size>0.0857149 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_35"><pose>0.75082 -1.37044 0.1 0 0 0.469449</pose>
           <geometry><box><size>0.0716718 0.1 0.2</size></box></geometry>
@@ -329,7 +329,7 @@
         </collision>
         <visual name="block_35"><pose>0.75082 -1.37044 0.1 0 0 0.469449</pose>
           <geometry><box><size>0.0716718 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_36"><pose>2.52882 -2.47428 0.1 0 0 0.795851</pose>
           <geometry><box><size>0.0505901 0.1 0.2</size></box></geometry>
@@ -337,7 +337,7 @@
         </collision>
         <visual name="block_36"><pose>2.52882 -2.47428 0.1 0 0 0.795851</pose>
           <geometry><box><size>0.0505901 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_37"><pose>0.846146 -0.475019 0.1 0 0 1.55742</pose>
           <geometry><box><size>0.12211 0.1 0.2</size></box></geometry>
@@ -345,7 +345,7 @@
         </collision>
         <visual name="block_37"><pose>0.846146 -0.475019 0.1 0 0 1.55742</pose>
           <geometry><box><size>0.12211 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_38"><pose>0.829767 -0.460641 0.1 0 0 0.291457</pose>
           <geometry><box><size>0.0486291 0.1 0.2</size></box></geometry>
@@ -353,7 +353,7 @@
         </collision>
         <visual name="block_38"><pose>0.829767 -0.460641 0.1 0 0 0.291457</pose>
           <geometry><box><size>0.0486291 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_39"><pose>3.6883 -1.22348 0.1 0 0 1.24975</pose>
           <geometry><box><size>0.054683 0.1 0.2</size></box></geometry>
@@ -361,7 +361,7 @@
         </collision>
         <visual name="block_39"><pose>3.6883 -1.22348 0.1 0 0 1.24975</pose>
           <geometry><box><size>0.054683 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_40"><pose>3.69977 -1.22136 0.1 0 0 0.335668</pose>
           <geometry><box><size>0.0849849 0.1 0.2</size></box></geometry>
@@ -369,7 +369,7 @@
         </collision>
         <visual name="block_40"><pose>3.69977 -1.22136 0.1 0 0 0.335668</pose>
           <geometry><box><size>0.0849849 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_41"><pose>3.76981 -1.1659 0.1 0 0 1.26712</pose>
           <geometry><box><size>0.0327405 0.1 0.2</size></box></geometry>
@@ -377,7 +377,7 @@
         </collision>
         <visual name="block_41"><pose>3.76981 -1.1659 0.1 0 0 1.26712</pose>
           <geometry><box><size>0.0327405 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_42"><pose>1.7324 -0.36855 0.1 0 0 1.5708</pose>
           <geometry><box><size>0.1127 0.1 0.2</size></box></geometry>
@@ -385,7 +385,7 @@
         </collision>
         <visual name="block_42"><pose>1.7324 -0.36855 0.1 0 0 1.5708</pose>
           <geometry><box><size>0.1127 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_43"><pose>1.73594 -0.127976 0.1 0 0 1.46911</pose>
           <geometry><box><size>0.0789562 0.1 0.2</size></box></geometry>
@@ -393,7 +393,7 @@
         </collision>
         <visual name="block_43"><pose>1.73594 -0.127976 0.1 0 0 1.46911</pose>
           <geometry><box><size>0.0789562 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_44"><pose>1.72728 -0.0516082 0.1 0 0 2.0251</pose>
           <geometry><box><size>0.0434978 0.1 0.2</size></box></geometry>
@@ -401,7 +401,7 @@
         </collision>
         <visual name="block_44"><pose>1.72728 -0.0516082 0.1 0 0 2.0251</pose>
           <geometry><box><size>0.0434978 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_45"><pose>3.27898 0.267908 0.1 0 0 1.65306</pose>
           <geometry><box><size>0.0477276 0.1 0.2</size></box></geometry>
@@ -409,7 +409,7 @@
         </collision>
         <visual name="block_45"><pose>3.27898 0.267908 0.1 0 0 1.65306</pose>
           <geometry><box><size>0.0477276 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_46"><pose>3.21043 0.338053 0.1 0 0 2.90895</pose>
           <geometry><box><size>0.0689892 0.1 0.2</size></box></geometry>
@@ -417,7 +417,7 @@
         </collision>
         <visual name="block_46"><pose>3.21043 0.338053 0.1 0 0 2.90895</pose>
           <geometry><box><size>0.0689892 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_47"><pose>3.2086 0.345528 0.1 0 0 1.83646</pose>
           <geometry><box><size>0.0850323 0.1 0.2</size></box></geometry>
@@ -425,7 +425,7 @@
         </collision>
         <visual name="block_47"><pose>3.2086 0.345528 0.1 0 0 1.83646</pose>
           <geometry><box><size>0.0850323 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_48"><pose>2.49337 0.386281 0.1 0 0 1.69372</pose>
           <geometry><box><size>0.139678 0.1 0.2</size></box></geometry>
@@ -433,7 +433,7 @@
         </collision>
         <visual name="block_48"><pose>2.49337 0.386281 0.1 0 0 1.69372</pose>
           <geometry><box><size>0.139678 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_49"><pose>3.15116 0.63226 0.1 0 0 1.77032</pose>
           <geometry><box><size>0.0468307 0.1 0.2</size></box></geometry>
@@ -441,7 +441,7 @@
         </collision>
         <visual name="block_49"><pose>3.15116 0.63226 0.1 0 0 1.77032</pose>
           <geometry><box><size>0.0468307 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_50"><pose>3.16097 0.647443 0.1 0 0 1.03195</pose>
           <geometry><box><size>0.0861969 0.1 0.2</size></box></geometry>
@@ -449,7 +449,7 @@
         </collision>
         <visual name="block_50"><pose>3.16097 0.647443 0.1 0 0 1.03195</pose>
           <geometry><box><size>0.0861969 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_51"><pose>3.18423 0.726135 0.1 0 0 1.7964</pose>
           <geometry><box><size>0.0287758 0.1 0.2</size></box></geometry>
@@ -457,7 +457,7 @@
         </collision>
         <visual name="block_51"><pose>3.18423 0.726135 0.1 0 0 1.7964</pose>
           <geometry><box><size>0.0287758 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_52"><pose>0.816136 0.280559 0.1 0 0 2.2296</pose>
           <geometry><box><size>0.0452841 0.1 0.2</size></box></geometry>
@@ -465,7 +465,7 @@
         </collision>
         <visual name="block_52"><pose>0.816136 0.280559 0.1 0 0 2.2296</pose>
           <geometry><box><size>0.0452841 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_53"><pose>0.810616 0.326241 0.1 0 0 1.65672</pose>
           <geometry><box><size>0.12653 0.1 0.2</size></box></geometry>
@@ -473,7 +473,7 @@
         </collision>
         <visual name="block_53"><pose>0.810616 0.326241 0.1 0 0 1.65672</pose>
           <geometry><box><size>0.12653 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_54"><pose>2.85912 1.93074 0.1 0 0 2.16371</pose>
           <geometry><box><size>0.0495506 0.1 0.2</size></box></geometry>
@@ -481,7 +481,7 @@
         </collision>
         <visual name="block_54"><pose>2.85912 1.93074 0.1 0 0 2.16371</pose>
           <geometry><box><size>0.0495506 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_55"><pose>0.802751 0.644695 0.1 0 0 2.69264</pose>
           <geometry><box><size>0.067831 0.1 0.2</size></box></geometry>
@@ -489,7 +489,7 @@
         </collision>
         <visual name="block_55"><pose>0.802751 0.644695 0.1 0 0 2.69264</pose>
           <geometry><box><size>0.067831 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_56"><pose>0.802716 0.675092 0.1 0 0 1.60763</pose>
           <geometry><box><size>0.132183 0.1 0.2</size></box></geometry>
@@ -497,7 +497,7 @@
         </collision>
         <visual name="block_56"><pose>0.802716 0.675092 0.1 0 0 1.60763</pose>
           <geometry><box><size>0.132183 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_57"><pose>2.01152 2.08613 0.1 0 0 2.37538</pose>
           <geometry><box><size>0.0431694 0.1 0.2</size></box></geometry>
@@ -505,7 +505,7 @@
         </collision>
         <visual name="block_57"><pose>2.01152 2.08613 0.1 0 0 2.37538</pose>
           <geometry><box><size>0.0431694 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_58"><pose>1.92929 2.10616 0.1 0 0 -2.96956</pose>
           <geometry><box><size>0.0649106 0.1 0.2</size></box></geometry>
@@ -513,7 +513,7 @@
         </collision>
         <visual name="block_58"><pose>1.92929 2.10616 0.1 0 0 -2.96956</pose>
           <geometry><box><size>0.0649106 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_59"><pose>1.95376 2.09202 0.1 0 0 1.77044</pose>
           <geometry><box><size>0.0710119 0.1 0.2</size></box></geometry>
@@ -521,7 +521,7 @@
         </collision>
         <visual name="block_59"><pose>1.95376 2.09202 0.1 0 0 1.77044</pose>
           <geometry><box><size>0.0710119 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_60"><pose>1.73685 2.00123 0.1 0 0 2.42742</pose>
           <geometry><box><size>0.0706113 0.1 0.2</size></box></geometry>
@@ -529,7 +529,7 @@
         </collision>
         <visual name="block_60"><pose>1.73685 2.00123 0.1 0 0 2.42742</pose>
           <geometry><box><size>0.0706113 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="wall_61"><pose>1.51239 1.89573 0.3 0 0 2.78629</pose>
           <geometry><box><size>0.0976761 0.1 0.6</size></box></geometry>
@@ -609,7 +609,7 @@
         </collision>
         <visual name="block_70"><pose>0.879431 1.86282 0.1 0 0 2.70084</pose>
           <geometry><box><size>0.0334401 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_71"><pose>0.892394 1.889 0.1 0 0 1.64989</pose>
           <geometry><box><size>0.135292 0.1 0.2</size></box></geometry>
@@ -617,7 +617,7 @@
         </collision>
         <visual name="block_71"><pose>0.892394 1.889 0.1 0 0 1.64989</pose>
           <geometry><box><size>0.135292 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_72"><pose>0.851645 1.99589 0.1 0 0 2.73564</pose>
           <geometry><box><size>0.0224085 0.1 0.2</size></box></geometry>
@@ -625,7 +625,7 @@
         </collision>
         <visual name="block_72"><pose>0.851645 1.99589 0.1 0 0 2.73564</pose>
           <geometry><box><size>0.0224085 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="wall_73"><pose>0.744373 2.1823 0.3 0 0 3.05301</pose>
           <geometry><box><size>0.240604 0.1 0.6</size></box></geometry>
@@ -681,7 +681,7 @@
         </collision>
         <visual name="block_79"><pose>-0.630503 1.30752 0.1 0 0 -2.62483</pose>
           <geometry><box><size>0.0672794 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_80"><pose>-1.21258 2.23996 0.1 0 0 -2.80569</pose>
           <geometry><box><size>0.0837201 0.1 0.2</size></box></geometry>
@@ -689,7 +689,7 @@
         </collision>
         <visual name="block_80"><pose>-1.21258 2.23996 0.1 0 0 -2.80569</pose>
           <geometry><box><size>0.0837201 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_81"><pose>-1.04957 1.8096 0.1 0 0 -2.61412</pose>
           <geometry><box><size>0.0338403 0.1 0.2</size></box></geometry>
@@ -697,7 +697,7 @@
         </collision>
         <visual name="block_81"><pose>-1.04957 1.8096 0.1 0 0 -2.61412</pose>
           <geometry><box><size>0.0338403 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_82"><pose>-1.03494 1.81396 0.1 0 0 2.77947</pose>
           <geometry><box><size>0.0483897 0.1 0.2</size></box></geometry>
@@ -705,7 +705,7 @@
         </collision>
         <visual name="block_82"><pose>-1.03494 1.81396 0.1 0 0 2.77947</pose>
           <geometry><box><size>0.0483897 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_83"><pose>-1.12091 1.80378 0.1 0 0 -2.64989</pose>
           <geometry><box><size>0.0705766 0.1 0.2</size></box></geometry>
@@ -713,7 +713,7 @@
         </collision>
         <visual name="block_83"><pose>-1.12091 1.80378 0.1 0 0 -2.64989</pose>
           <geometry><box><size>0.0705766 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="wall_84"><pose>-1.49119 2.2292 0.3 0 0 -2.55359</pose>
           <geometry><box><size>0.0406472 0.1 0.6</size></box></geometry>
@@ -745,7 +745,7 @@
         </collision>
         <visual name="block_87"><pose>-0.816299 0.931315 0.1 0 0 -2.30407</pose>
           <geometry><box><size>0.0588567 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="wall_88"><pose>-0.761278 0.766683 0.3 0 0 -2.66522</pose>
           <geometry><box><size>0.0416206 0.1 0.6</size></box></geometry>
@@ -809,7 +809,7 @@
         </collision>
         <visual name="block_95"><pose>-0.982111 0.513723 0.1 0 0 -1.96</pose>
           <geometry><box><size>0.0719317 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_96"><pose>-2.68938 1.21566 0.1 0 0 -1.96182</pose>
           <geometry><box><size>0.128332 0.1 0.2</size></box></geometry>
@@ -817,7 +817,7 @@
         </collision>
         <visual name="block_96"><pose>-2.68938 1.21566 0.1 0 0 -1.96182</pose>
           <geometry><box><size>0.128332 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_97"><pose>-2.71259 1.11573 0.1 0 0 -1.43504</pose>
           <geometry><box><size>0.0491603 0.1 0.2</size></box></geometry>
@@ -825,7 +825,7 @@
         </collision>
         <visual name="block_97"><pose>-2.71259 1.11573 0.1 0 0 -1.43504</pose>
           <geometry><box><size>0.0491603 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="block_98"><pose>-2.40659 0.959567 0.1 0 0 -2.14641</pose>
           <geometry><box><size>0.0704392 0.1 0.2</size></box></geometry>
@@ -833,7 +833,7 @@
         </collision>
         <visual name="block_98"><pose>-2.40659 0.959567 0.1 0 0 -2.14641</pose>
           <geometry><box><size>0.0704392 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
         <collision name="wall_99"><pose>-2.66529 0.766914 0.3 0 0 -1.72772</pose>
           <geometry><box><size>0.0739862 0.1 0.6</size></box></geometry>
@@ -905,7 +905,7 @@
         </collision>
         <visual name="block_107"><pose>-1.15 0.0032 0.1 0 0 1.5708</pose>
           <geometry><box><size>0.03 0.1 0.2</size></box></geometry>
-          <material><diffuse>0.55 0.55 0.52 1</diffuse><ambient>0.55 0.55 0.52 1</ambient></material>
+          <material><diffuse>0.6 0.52 0.44 1</diffuse><ambient>0.6 0.52 0.44 1</ambient></material>
         </visual>
       </link>
     </model>

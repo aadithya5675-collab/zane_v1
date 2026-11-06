@@ -8,9 +8,13 @@
 # LiDAR on the floor on 2026-10-24 (rover_params.yaml forward_/reverse_
 # speeds and duties); each voltage is the one that makes the simulated rover
 # drive that speed on a straight line.
+# 2026-11-06 (lab block course, drive 1): 0.12 m/s commanded (duty 7.821)
+# drove 0.069 m/s -- the 7.81 point of 2026-10-24 has crept up to 7.821
+# (battery). The twin follows the rover as it is today; the 7.81 / 0.449 V
+# point of 2026-10-24 is in git history.
 forward:
 - [7.6, 0.0]
-- [7.81, 0.4491]
+- [7.821, 0.4491]
 - [7.85, 0.9422]
 - [7.9, 1.3531]
 - [8.0, 1.7639]
