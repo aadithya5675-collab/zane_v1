@@ -84,6 +84,11 @@ def generate_launch_description():
                         'false: the camera still detects and draws them on the '
                         'debug stream, the navigator ignores them.'),
         DeclareLaunchArgument(
+            'frame_dump', default_value='',
+            description='marker_node: save raw frames + LiDAR scans here for '
+                        'the hazard detector real training data '
+                        '(tools/label_pairs.py); empty = off.'),
+        DeclareLaunchArgument(
             'use_camera', default_value='true',
             description='Run the camera node.'),
         DeclareLaunchArgument(
@@ -208,7 +213,10 @@ def generate_launch_description():
 
     marker_node = Node(
         package='rover_obstacle_avoidance', executable='marker_node',
-        name='marker_node', parameters=[config_file], output='screen',
+        name='marker_node',
+        parameters=[config_file,
+                    {'frame_dump_dir': LaunchConfiguration('frame_dump')}],
+        output='screen',
         prefix=['taskset -c 0,1,2'],
         condition=IfCondition(seek))
 

@@ -149,6 +149,17 @@ class MarkerNode(Node):
         # Measure on the rover: tools/camera_ground_calibrate.py.
         self.declare_parameter('camera_height', 0.22)     # m, lens above ground
         self.declare_parameter('camera_pitch_deg', 10.0)  # up is positive
+        # The classes passed on to the navigator (the rest are only drawn).
+        self.declare_parameter('hazard_classes', ['rock', 'crater', 'obstacle'])
+        # The camera's turn against the LiDAR's zero, for placing hazards in
+        # the LiDAR's frame; nan = camera_yaw_deg (which aims the marker).
+        self.declare_parameter('hazard_camera_yaw_deg', float('nan'))
+        # Real training data (docs/CAMERA_HAZARDS.md): raw frames with the
+        # LiDAR scan of the same moment, as NNNNN.jpg + NNNNN.npy (body-frame
+        # points). '' = off. tools/label_pairs.py labels them.
+        self.declare_parameter('frame_dump_dir', '')
+        self.declare_parameter('frame_dump_rate', 2.0)
+        self.declare_parameter('laser_yaw_offset_deg', 180.0)
 
         get = lambda name: self.get_parameter(name).value  # noqa: E731
         self.locator = MarkerLocator(
@@ -192,6 +203,7 @@ class MarkerNode(Node):
         self._hazard_frame_time = None
         self._hazard_ms = 0.0
         self._start_hazards()
+        self._start_dump()
 
     # ----------------------------------------------------------- hazards
     def _start_hazards(self):
@@ -219,8 +231,9 @@ class MarkerNode(Node):
             fx, fx, w / 2.0, h / 2.0, float(get('camera_height')),
             pitch_up=math.radians(float(get('camera_pitch_deg'))),
             x=float(get('camera_x')), y=float(get('camera_y')),
-            yaw=math.radians(float(get('camera_yaw_deg'))),
+            yaw=math.radians(self._hazard_yaw()),
             max_range=float(get('hazard_max_range')))
+        self._hazard_classes = {str(c) for c in get('hazard_classes')}
         self._hazard_pub = self.create_publisher(PoseArray, '/camera/hazards', 10)
         self._PoseArray = PoseArray
         self._hazard_period = 1.0 / max(0.2, float(get('hazard_rate')))
@@ -228,7 +241,49 @@ class MarkerNode(Node):
         self.get_logger().info(f'camera hazards ON ({self._hazard_net.backend}): '
                                f'{path} at {get("hazard_rate")} Hz, '
                                f'camera {get("camera_height")} m up, pitched '
-                               f'{get("camera_pitch_deg")} deg')
+                               f'{get("camera_pitch_deg")} deg, turned '
+                               f'{self._hazard_yaw():.1f} deg; navigator gets '
+                               f'{sorted(self._hazard_classes)}')
+
+    def _hazard_yaw(self):
+        yaw = float(self.get_parameter('hazard_camera_yaw_deg').value)
+        if math.isnan(yaw):
+            yaw = float(self.get_parameter('camera_yaw_deg').value)
+        return yaw
+
+    # ------------------------------------------------------- frame dump
+    def _start_dump(self):
+        import os
+        out = str(self.get_parameter('frame_dump_dir').value).strip()
+        if not out:
+            return
+        from sensor_msgs.msg import LaserScan
+        from rover_obstacle_avoidance.scan_geometry import scan_to_points
+        out = os.path.expanduser(out)
+        os.makedirs(out, exist_ok=True)
+        self._dump_dir, self._dump_n, self._scan_pts = out, len(os.listdir(out)) // 2, None
+        offset = math.radians(float(self.get_parameter('laser_yaw_offset_deg').value))
+
+        def on_scan(msg):
+            pts = scan_to_points(msg.ranges, msg.angle_min, msg.angle_increment,
+                                 msg.range_min, msg.range_max, yaw_offset=offset)
+            self._scan_pts = (time.monotonic(), pts.astype(np.float32))
+        self.create_subscription(LaserScan, '/scan', on_scan, 10)
+        rate = float(self.get_parameter('frame_dump_rate').value)
+        self.create_timer(1.0 / max(0.2, rate), self._dump)
+        self.get_logger().info(f'saving frames + scans to {out} at {rate} Hz')
+
+    def _dump(self):
+        import os
+        with self._lock:
+            frame = getattr(self, '_latest_frame', None)
+        scan = self._scan_pts
+        if frame is None or scan is None or time.monotonic() - scan[0] > 0.25:
+            return
+        name = os.path.join(self._dump_dir, f'{self._dump_n:05d}')
+        cv2.imwrite(name + '.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        np.save(name + '.npy', scan[1])
+        self._dump_n += 1
 
     def _hazard_loop(self):
         from geometry_msgs.msg import Pose
@@ -240,7 +295,8 @@ class MarkerNode(Node):
                 self._hazard_frame = None
             if frame is not None:
                 try:
-                    found = self._hazard_net.detect(frame)
+                    seen = self._hazard_net.detect(frame)
+                    found = [f for f in seen if f[0] in self._hazard_classes]
                     ids, corners = self.locator.detect(frame)
                     quad = None
                     for marker_id, q in zip(ids, corners):
@@ -316,6 +372,7 @@ class MarkerNode(Node):
                 self._frame_time = self.get_clock().now()
                 self._hazard_frame = frame
                 self._hazard_frame_time = self._frame_time
+                self._latest_frame = frame
 
     # --------------------------------------------------------- detection
     def _detect(self):

@@ -36,6 +36,8 @@ def generate_launch_description():
         # plan round what the camera finds; false = watch only (it still
         # detects and draws on http://<pi>:8080/)
         'camera_hazards': 'true',
+        # save raw frames + scans here (training data); '' = off
+        'frame_dump': '',
     }
     arguments = [DeclareLaunchArgument(name, default_value=value)
                  for name, value in defaults.items()]

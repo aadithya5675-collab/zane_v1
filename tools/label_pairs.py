@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Label real webcam frames from the LiDAR (docs/CAMERA_HAZARDS.md).
+
+Input: NNNNN.jpg + NNNNN.npy pairs (marker_node frame_dump_dir, or
+tools/capture_pairs.py): a raw frame and the LiDAR's points (body frame,
+metres) at the same moment. The LiDAR knows exactly where each block is;
+its returns, projected through the measured camera (rover_params.yaml),
+give the block's box in the frame:
+
+* a cluster of returns 7-35 cm across, 0.25-2.5 m from the camera, is a
+  block: its box spans the cluster's columns, from its foot on the floor
+  (z = 0) to ``--height`` (paver blocks: 0.20 m) -> class ``obstacle``;
+* a frame taken while the rover turned (the scan moved since the last one)
+  is skipped: the frame and the scan would not agree;
+* everything else in the frame stays background -- which is what the
+  floor needs to be: the simulated-only detector called bare concrete a rock.
+
+Writes a YOLO dataset (images/, labels/) and a contact sheet to check by eye.
+
+    python tools/label_pairs.py PAIRS_DIR OUT_DIR [--every 1] [--sheet sheet.jpg]
+"""
+import argparse
+import math
+import os
+import shutil
+import sys
+
+import cv2
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'src', 'rover_obstacle_avoidance'))
+from rover_obstacle_avoidance.camera_ground import CameraGround  # noqa: E402
+
+OBSTACLE = 2            # hazard_detector.CLASSES index
+
+
+def camera(args):
+    return CameraGround(fx=args.fx, fy=args.fx, cx=args.width / 2, cy=args.height_px / 2,
+                        height=args.cam_height, pitch_up=math.radians(args.pitch),
+                        x=args.cam_x, y=0.0, yaw=math.radians(args.yaw), max_range=10.0)
+
+
+def clusters(points, gap=0.08):
+    """Returns ordered by bearing, split where neighbours are > gap apart."""
+    if not len(points):
+        return []
+    order = np.argsort(np.arctan2(points[:, 1], points[:, 0]))
+    pts = points[order]
+    out, cur = [], [pts[0]]
+    for p in pts[1:]:
+        if np.hypot(*(p - cur[-1])) <= gap:
+            cur.append(p)
+        else:
+            out.append(np.array(cur))
+            cur = [p]
+    out.append(np.array(cur))
+    return out
+
+
+def moved(a, b, tol=0.03):
+    """Did the scene move between two scans (median nearest distance)?"""
+    if a is None or b is None or len(a) < 20 or len(b) < 20:
+        return True
+    a = a[np.hypot(a[:, 0], a[:, 1]) < 3.0]
+    b = b[np.hypot(b[:, 0], b[:, 1]) < 3.0]
+    if len(a) < 10 or len(b) < 10:
+        return True
+    d = np.sqrt(((a[:, None, :] - b[None, :, :]) ** 2).sum(-1)).min(1)
+    return float(np.median(d)) > tol
+
+
+def boxes(points, cam, args):
+    """Obstacle boxes (u0, v0, u1, v1) for the block-sized clusters in view."""
+    found = []
+    for c in clusters(points):
+        if len(c) < 3:
+            continue
+        width = float(np.hypot(*(c[0] - c[-1])))
+        dist = float(np.min(np.hypot(c[:, 0] - args.cam_x, c[:, 1])))
+        if not (args.min_width <= width <= args.max_width and 0.25 <= dist <= args.max_range):
+            continue
+        uv = []
+        for x, y in c:
+            for z in (0.0, args.block_height):
+                p = cam.project((float(x), float(y), z))
+                if p is not None:
+                    uv.append(p)
+        if len(uv) < 4:
+            continue
+        uv = np.array(uv)
+        u0, v0 = uv.min(0)
+        u1, v1 = uv.max(0)
+        pad = 0.02 * args.fx / max(dist, 0.3)          # the faces the LiDAR missed
+        u0, u1 = u0 - pad, u1 + pad
+        if u1 < 0 or u0 > args.width or v1 < 0 or v0 > args.height_px:
+            continue
+        u0, u1 = max(0.0, u0), min(args.width - 1.0, u1)
+        v0, v1 = max(0.0, v0), min(args.height_px - 1.0, v1)
+        if u1 - u0 < 6 or v1 - v0 < 6:
+            continue
+        found.append((u0, v0, u1, v1))
+    return found
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('pairs')
+    ap.add_argument('out')
+    ap.add_argument('--every', type=int, default=1)
+    ap.add_argument('--sheet', default='')
+    ap.add_argument('--prefix', default='real')
+    # the camera, as in rover_params.yaml (measured 2026-11-06)
+    ap.add_argument('--cam-height', type=float, default=0.106)
+    ap.add_argument('--pitch', type=float, default=-9.5)
+    ap.add_argument('--yaw', type=float, default=6.4)
+    ap.add_argument('--cam-x', type=float, default=0.30)
+    ap.add_argument('--fx', type=float, default=690.0)
+    ap.add_argument('--width', type=int, default=1280)
+    ap.add_argument('--height-px', type=int, default=720)
+    ap.add_argument('--block-height', type=float, default=0.20)
+    ap.add_argument('--min-width', type=float, default=0.07)
+    ap.add_argument('--max-width', type=float, default=0.35)
+    ap.add_argument('--max-range', type=float, default=2.5)
+    args = ap.parse_args()
+    cam = camera(args)
+
+    names = sorted(f[:-4] for f in os.listdir(args.pairs) if f.endswith('.npy'))
+    for sub in ('images', 'labels'):
+        os.makedirs(os.path.join(args.out, sub), exist_ok=True)
+    prev, kept, objects, tiles = None, 0, 0, []
+    for i, name in enumerate(names):
+        pts = np.load(os.path.join(args.pairs, name + '.npy'))
+        still = not moved(prev, pts)
+        prev = pts
+        if not still or i % args.every:
+            continue
+        img_path = os.path.join(args.pairs, name + '.jpg')
+        img = cv2.imread(img_path)
+        if img is None:
+            continue
+        found = boxes(pts, cam, args)
+        stem = f'{args.prefix}_{name}'
+        shutil.copy(img_path, os.path.join(args.out, 'images', stem + '.jpg'))
+        with open(os.path.join(args.out, 'labels', stem + '.txt'), 'w') as fh:
+            for u0, v0, u1, v1 in found:
+                fh.write(f'{OBSTACLE} {(u0 + u1) / 2 / args.width:.6f} '
+                         f'{(v0 + v1) / 2 / args.height_px:.6f} '
+                         f'{(u1 - u0) / args.width:.6f} {(v1 - v0) / args.height_px:.6f}\n')
+        kept += 1
+        objects += len(found)
+        if args.sheet and len(tiles) < 48:
+            show = img.copy()
+            for u0, v0, u1, v1 in found:
+                cv2.rectangle(show, (int(u0), int(v0)), (int(u1), int(v1)), (0, 220, 0), 4)
+            cv2.putText(show, name, (10, 40), 0, 1.3, (255, 255, 255), 3)
+            tiles.append(cv2.resize(show, (320, 180)))
+    print(f'{len(names)} pairs, {kept} still frames kept, {objects} blocks labelled')
+    if args.sheet and tiles:
+        while len(tiles) % 6:
+            tiles.append(np.zeros_like(tiles[0]))
+        rows = [np.hstack(tiles[r:r + 6]) for r in range(0, len(tiles), 6)]
+        cv2.imwrite(args.sheet, np.vstack(rows))
+
+
+if __name__ == '__main__':
+    main()
