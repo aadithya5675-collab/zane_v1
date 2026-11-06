@@ -536,8 +536,10 @@ marker_node:
     # front faces the marker when the camera says it does.
     # 2026-11-06: the camera was re-mounted (lower) and then fixed rigidly;
     # LiDAR returns on four paver blocks, projected into a standing-still
-    # frame, line up with it turned 1.0 deg RIGHT (6.4 left before fixing).
-    camera_yaw_deg: -1.0
+    # frame, line up with it turned 1.0 deg RIGHT (6.4 left before fixing);
+    # after a battery change its tilt hinge had moved and was locked:
+    # 0.5 deg LEFT (four blocks, 2026-11-06 evening).
+    camera_yaw_deg: 0.5
     rotate_180: false
     # Annotated view at http://192.168.137.5:8080/ ; 0 turns it off.
     stream_port: 8080
@@ -558,8 +560,11 @@ marker_node:
     # found in a standing-still frame, height/tilt/turn fitted (every block
     # within 9 px): lens 13.4 cm up, looking 11 deg DOWN, turned 1 deg right
     # (camera_yaw_deg). Before fixing it moved (10.6 cm / 9.5 deg / 6.4 deg).
+    # Its tilt hinge then moved (battery change) and was locked; re-fitted the
+    # same way: 13.4 cm up, 3.5 deg down, 0.5 deg left (middle of the frame
+    # within ~15 px; ~30 px at the far edges -- lens distortion, not modelled).
     camera_height: 0.134
-    camera_pitch_deg: -11.0
+    camera_pitch_deg: -3.5
     # Obstacles only for now (operator, 2026-11-06): craters are not passed
     # to the navigator.
     hazard_classes: [rock, obstacle]

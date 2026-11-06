@@ -77,8 +77,9 @@ LIDAR_Z = 0.153                 # scan plane: CAD lidar top 0.178 - 0.025
 # feet and middles in a standing-still frame): lens 13.4 cm up, looking 11 deg
 # DOWN, turned 1 deg right -- rover_params camera_height / camera_pitch_deg /
 # camera_yaw_deg.
-CAMERA = dict(x=FRONT, y=0.0, z=0.134, pitch_up=math.radians(-11.0),
-              yaw=math.radians(-1.0), fx=690.0, width=1280, height=720)
+# Tilt hinge locked after it moved (evening): 3.5 deg down, 0.5 deg left.
+CAMERA = dict(x=FRONT, y=0.0, z=0.134, pitch_up=math.radians(-3.5),
+              yaw=math.radians(0.5), fx=690.0, width=1280, height=720)
 IMU_POSE = (0.045, 0.0, 0.10)   # GY-521 on the deck; only its axes matter
 DECK_FRONT = 0.215 + CAD_SHIFT  # the deck's front edge (CAD deck +-0.215 m)
 FRAME_MESH = 'chassis_frame_base'
