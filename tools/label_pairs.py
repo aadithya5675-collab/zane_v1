@@ -7,14 +7,19 @@ metres) at the same moment. The LiDAR knows exactly where each block is;
 its returns, projected through the measured camera (rover_params.yaml),
 give the block's box in the frame:
 
-* a cluster of returns 7-35 cm across, 0.25-2.2 m from the camera, with
+* a cluster of returns 7-35 cm across, 0.25-1.8 m from the camera, with
   no other return within 30 cm of its middle (chair legs and clutter have
-  neighbours), is a block: its box spans the cluster's columns, from its foot on the floor
+  neighbours), and dull grey-brown in the frame (a bag, a bucket, jeans
+  are coloured or dark), is a block: its box spans the cluster's columns, from its foot on the floor
   (z = 0) to ``--height`` (paver blocks: 0.20 m) -> class ``obstacle``;
-* a frame taken while the rover turned (the scan moved since the last one)
-  is skipped: the frame and the scan would not agree;
-* everything else in the frame stays background -- which is what the
-  floor needs to be: the simulated-only detector called bare concrete a rock.
+* a frame taken while the rover moved, or within 1.5 s after (the webcam's
+  frame lags the scan: just after a turn it still shows the view before
+  it), is skipped: the frame and the scan would not agree;
+* everything else near the rover stays background -- which is what the
+  floor needs to be: the simulated-only detector called bare concrete a rock;
+* the frame above the floor 2 m ahead is greyed out (except the boxes):
+  out there the LiDAR labels are not trusted (people's legs, bags, blocks
+  out of range), and the rover acts on camera hazards within 1.5 m only.
 
 Writes a YOLO dataset (images/, labels/) and a contact sheet to check by eye.
 
@@ -69,6 +74,20 @@ def moved(a, b, tol=0.03):
         return True
     d = np.sqrt(((a[:, None, :] - b[None, :, :]) ** 2).sum(-1)).min(1)
     return float(np.median(d)) > tol
+
+
+def looks_like_block(img, box, args):
+    """Paver blocks are dull grey-brown concrete: a bag, a bucket, jeans or a
+    chair seat is either strongly coloured or dark. The middle of the box,
+    in HSV: median saturation and brightness."""
+    u0, v0, u1, v1 = (int(round(c)) for c in box)
+    du, dv = (u1 - u0) // 4, (v1 - v0) // 4
+    patch = img[v0 + dv:v1 - dv, u0 + du:u1 - du]
+    if patch.size == 0:
+        return False
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+    sat, val = np.median(hsv[..., 1]), np.median(hsv[..., 2])
+    return sat <= args.max_sat and val >= args.min_val
 
 
 def boxes(points, cam, args):
@@ -127,28 +146,50 @@ def main():
     ap.add_argument('--block-height', type=float, default=0.20)
     ap.add_argument('--min-width', type=float, default=0.07)
     ap.add_argument('--max-width', type=float, default=0.35)
-    ap.add_argument('--max-range', type=float, default=2.2)
+    ap.add_argument('--max-range', type=float, default=1.8)
+    ap.add_argument('--mask-beyond', type=float, default=2.0,
+                    help='grey out the frame above the floor row this far '
+                         'ahead (m), except the labelled boxes; 0 = off')
     ap.add_argument('--isolation', type=float, default=0.30)
+    ap.add_argument('--still', type=int, default=3,
+                    help='scans back (2 Hz) that must match: the frame lags')
+    ap.add_argument('--max-sat', type=float, default=120)
+    ap.add_argument('--min-val', type=float, default=70)
     args = ap.parse_args()
     cam = camera(args)
 
     names = sorted(f[:-4] for f in os.listdir(args.pairs) if f.endswith('.npy'))
     for sub in ('images', 'labels'):
         os.makedirs(os.path.join(args.out, sub), exist_ok=True)
-    prev, kept, objects, tiles = None, 0, 0, []
+    history, kept, objects, tiles = [], 0, 0, []
     for i, name in enumerate(names):
         pts = np.load(os.path.join(args.pairs, name + '.npy'))
-        still = not moved(prev, pts)
-        prev = pts
+        # still for --still scans back: the webcam's frame lags the scan, so
+        # a frame taken just after a turn still shows the view before it
+        still = len(history) >= args.still and not any(moved(h, pts) for h in history)
+        history = (history + [pts])[-args.still:]
         if not still or i % args.every:
             continue
         img_path = os.path.join(args.pairs, name + '.jpg')
         img = cv2.imread(img_path)
         if img is None:
             continue
-        found = boxes(pts, cam, args)
+        found = [b for b in boxes(pts, cam, args) if looks_like_block(img, b, args)]
         stem = f'{args.prefix}_{name}'
-        shutil.copy(img_path, os.path.join(args.out, 'images', stem + '.jpg'))
+        if args.mask_beyond > 0:
+            # beyond mask_beyond the labels are not trusted (the far clutter,
+            # blocks out of label range): grey it out, except the boxes,
+            # so it is neither a block nor background to the network
+            row = cam.project((args.cam_x + args.mask_beyond, 0.0, 0.0))
+            cut = int(max(0, min(args.height_px, row[1]))) if row is not None else 0
+            keep = img.copy()
+            img[:cut] = 114
+            for u0, v0, u1, v1 in found:
+                img[int(v0):int(v1) + 1, int(u0):int(u1) + 1] =                     keep[int(v0):int(v1) + 1, int(u0):int(u1) + 1]
+            cv2.imwrite(os.path.join(args.out, 'images', stem + '.jpg'), img,
+                        [cv2.IMWRITE_JPEG_QUALITY, 92])
+        else:
+            shutil.copy(img_path, os.path.join(args.out, 'images', stem + '.jpg'))
         with open(os.path.join(args.out, 'labels', stem + '.txt'), 'w') as fh:
             for u0, v0, u1, v1 in found:
                 fh.write(f'{OBSTACLE} {(u0 + u1) / 2 / args.width:.6f} '
