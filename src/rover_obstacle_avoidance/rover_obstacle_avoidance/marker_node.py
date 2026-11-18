@@ -143,6 +143,7 @@ class MarkerNode(Node):
         # 'default' = the model shipped in this package's models/ folder.
         self.declare_parameter('hazard_model', '')
         self.declare_parameter('hazard_rate', 3.0)        # detections per second
+        self.declare_parameter('hazard_size', 416)        # network input, px (320 or 416)
         self.declare_parameter('hazard_conf', 0.4)
         self.declare_parameter('hazard_threads', 2)       # CPU threads for it
         self.declare_parameter('hazard_max_range', 3.0)   # m from the camera
@@ -215,12 +216,13 @@ class MarkerNode(Node):
             from ament_index_python.packages import get_package_share_directory
             import os
             path = os.path.join(get_package_share_directory('rover_obstacle_avoidance'),
-                                'models', 'hazards_yolo11n_320.onnx')
+                                'models', f'hazards_yolo11n_{int(get("hazard_size"))}.onnx')
         from geometry_msgs.msg import PoseArray
         from rover_obstacle_avoidance.camera_ground import CameraGround
         from rover_obstacle_avoidance.hazard_detector import HazardDetector
         try:
-            self._hazard_net = HazardDetector(path, conf=float(get('hazard_conf')),
+            self._hazard_net = HazardDetector(path, size=int(get('hazard_size')),
+                                              conf=float(get('hazard_conf')),
                                               threads=int(get('hazard_threads')))
         except Exception as err:   # a missing or broken model must not stop the marker
             self.get_logger().error(f'camera hazards OFF: cannot load {path}: {err}')

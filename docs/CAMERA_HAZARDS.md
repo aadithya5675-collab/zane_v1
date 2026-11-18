@@ -154,3 +154,10 @@ Decisions taken on the way:
   until the camera has steered on the real rover; `camera_hazards:=true` to try it.
 * `tools/fit_camera_pose.py`: the camera's height/tilt/turn from block feet (lens distortion
   fitted negligible, k1 +0.04).
+* **416 px input** (`hazard_size: 416`, `models/hazards_yolo11n_416.onnx`; the same weights as
+  the 320 export): raw layout 1 precision 0.93 / recall 0.56 / mAP50 0.64 vs 0.69 / 0.55 / 0.58
+  at 320 -- far fewer ghost boxes. ~1.7x the work; on the Pi to be measured (`/target/status`),
+  `hazard_size: 320` if it cannot keep up. Training at 416 was not better.
+* **Simulated arena with the new detector** (5 seeds, camera on, craters not passed on):
+  5/5 reach the excavation zone, 0 rock contacts, 1440/1500 -- the 3 crater crossings are the
+  "obstacles only" choice (LiDAR-only had the same 3). At 416: 2/2 seeds, 0 contacts.
