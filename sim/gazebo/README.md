@@ -156,9 +156,15 @@ fitted.
 
 ## Install (Windows 11, WSL Ubuntu 24.04)
 
-The drone-swarm setup (`HackOrbital-DroneSwarm/sim/setup/01_ros_gazebo.sh`) already
-installed ROS 2 Jazzy with Gazebo Harmonic (`ros-jazzy-ros-gz`); nothing else is needed.
-From the repo root in PowerShell:
+A fresh WSL Ubuntu 24.04 (`wsl --install -d Ubuntu-24.04`, a user with sudo) gets ROS 2
+Jazzy, Gazebo Harmonic (`ros-jazzy-ros-gz`), the Python modules and a built workspace from
+one script (2026-11-18, after the old distro was lost):
+
+```
+wsl -d Ubuntu-24.04 -- bash sim/gazebo/tools/setup_wsl.sh
+```
+
+After that, from the repo root in PowerShell:
 
 ```
 wsl -d Ubuntu-24.04 -- bash sim/gazebo/tools/sync.sh       # after any change on the Windows side

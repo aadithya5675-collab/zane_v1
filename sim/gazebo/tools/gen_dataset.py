@@ -282,7 +282,7 @@ def label_lines(objs, rover, cam):
         visible = int((mask & (1 - covered)).sum()) / area
         if cls != 1:
             covered |= mask
-        if visible < MIN_VISIBLE:
+        if cls < 0 or visible < MIN_VISIBLE:      # cls -1: hides others, never labelled
             continue
         lines.append(f'{cls} {(u0 + u1) / 2 / w:.6f} {(v0 + v1) / 2 / h:.6f} '
                      f'{(u1 - u0) / w:.6f} {(v1 - v0) / h:.6f}')

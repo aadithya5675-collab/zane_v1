@@ -14,9 +14,8 @@ network does not learn one mount -- the real one moved between runs.
 Labels: blocks only (class 2, obstacle), from the world as built, with
 gen_dataset's occlusion rule.
 
-NOT YET RUN (2026-11-18): the WSL Ubuntu disk went missing before the first
-test -- run a 1-world smoke test (--worlds 1 --views 6) and look at the
-frames and labels before a full run.
+2026-11-18: 30 worlds x 60 views = 1800 images, 7050 block labels (~1 h on the
+RTX 4060); smoke-tested by eye first (colours, lying blocks, occlusion).
 """
 import argparse
 import math
@@ -54,20 +53,13 @@ def concrete(path, rng, size=1024, tape=True):
     cv2.imwrite(path, np.clip(img, 0, 255).astype(np.uint8))
 
 
-def block_texture(path, rng):
-    """Paver concrete: grey to orange-brown, pitted."""
-    base = np.array([rng.uniform(95, 165)] * 3) + np.array([rng.uniform(-25, 5), rng.uniform(-10, 10), rng.uniform(0, 35)])
-    img = np.full((256, 256, 3), base, np.float32)
-    img += rng.normal(0, rng.uniform(6, 16), (256, 256, 1))
-    pits = rng.random((256, 256)) < 0.02
-    img[pits] *= 0.6
-    cv2.imwrite(path, np.clip(cv2.GaussianBlur(img, (3, 3), 0), 0, 255).astype(np.uint8))
-
-
 # ----------------------------------------------------------------- meshes
-def dogbone(path, tex):
+BLOCK_BOXES = [(0.13, 0.045, 0.0225), (0.09, 0.11, 0.10), (0.13, 0.045, 0.1775)]   # (x size, z size, z centre)
+def dogbone():
     """Dog-bone paver: I-shaped face 0.20 x 0.13 m (waist 0.09), 0.08 thick.
-    Local frame: x across the face, y the thickness, z up from the floor."""
+    Local frame: x across the face, y the thickness, z up from the floor.
+    Returns its vertices (for labels); Gazebo draws it as three boxes
+    (BLOCK_BOXES) -- an OBJ mesh rendered white whatever its material."""
     prof = [(-0.065, 0), (0.065, 0), (0.065, 0.045), (0.045, 0.065), (0.045, 0.135), (0.065, 0.155),
             (0.065, 0.20), (-0.065, 0.20), (-0.065, 0.155), (-0.045, 0.135), (-0.045, 0.065), (-0.065, 0.045)]
     n = len(prof)
@@ -82,16 +74,6 @@ def dogbone(path, tex):
         j = (i + 1) % n
         f.append((2 * n, j, i))
         f.append((2 * n + 1, n + i, n + j))
-    with open(path, 'w') as o:
-        o.write(f'mtllib {os.path.basename(path)[:-4]}.mtl\nusemtl m\n')
-        for x, y, z in v:
-            o.write(f'v {x:.4f} {y:.4f} {z:.4f}\n')
-        for x, y, z in v:                                       # planar-ish UVs
-            o.write(f'vt {(x + y) * 4 + 0.5:.4f} {z * 4:.4f}\n')
-        for face in f:
-            o.write('f ' + ' '.join(f'{k + 1}/{k + 1}' for k in face) + '\n')
-    with open(path[:-4] + '.mtl', 'w') as o:
-        o.write(f'newmtl m\nKa 1 1 1\nKd 1 1 1\nmap_Kd {os.path.basename(tex)}\n')
     return np.array(v)
 
 
@@ -144,8 +126,11 @@ def world_sdf(name, blocks, clutter, rng, floor_tex):
     for k, b in enumerate(blocks):
         roll = math.pi / 2 if b['lying'] else 0.0
         z = 0.04 if b['lying'] else 0.0
+        g = rng.uniform(0.38, 0.65)                  # paver concrete: grey to orange-brown
+        col = f"{g + rng.uniform(0, 0.12):.2f} {g + rng.uniform(-0.03, 0.05):.2f} {g - rng.uniform(0, 0.1):.2f}"
         out.append(f"""  <model name="block{k}"><static>true</static><pose>{b['x']:.3f} {b['y']:.3f} {z} {roll} 0 {b['yaw']:.3f}</pose>
-    <link name="l"><visual name="v"><geometry><mesh><uri>model://lab_floor/block{b['tex']}.obj</uri></mesh></geometry></visual></link></model>""")
+    <link name="l">""" + ''.join(f'''<visual name="v{i}"><pose>0 0 {zc} 0 0 0</pose><geometry><box><size>{sx} 0.08 {sz}</size></box></geometry>
+      <material><diffuse>{col} 1</diffuse><ambient>{col} 1</ambient></material></visual>''' for i, (sx, sz, zc) in enumerate(BLOCK_BOXES)) + """</link></model>""")
     for k, c in enumerate(clutter):
         col = ' '.join(f'{v:.2f}' for v in c['c'])
         geom, z = {'leg': ('<cylinder><radius>0.015</radius><length>0.7</length></cylinder>', 0.35),
@@ -168,6 +153,13 @@ def floor_obj(path):
                 'vt 0 0\nvt 4 0\nvt 4 4\nvt 0 4\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1 4/4/1\n')
     with open(path[:-4] + '.mtl', 'w') as o:
         o.write('newmtl m\nKa 1 1 1\nKd 1 1 1\nmap_Kd floor.png\n')
+
+
+def clutter_points(c):
+    """Corner points of a clutter item's bounding box (for occlusion)."""
+    r, h = {'leg': (0.015, 0.7), 'bucket': (0.15, 0.3), 'disc': (0.18, 0.03), 'box': (0.25, 0.6)}[c['kind']]
+    rx, ry = (0.25, 0.2) if c['kind'] == 'box' else (r, r)
+    return np.array([(c['x'] + sx * rx, c['y'] + sy * ry, z) for sx in (-1, 1) for sy in (-1, 1) for z in (0, h)])
 
 
 def block_points(b, local):
@@ -230,10 +222,7 @@ def main():
         os.makedirs(mdir, exist_ok=True)
         concrete(os.path.join(mdir, 'floor.png'), rng)
         floor_obj(os.path.join(mdir, 'floor.obj'))
-        local = None
-        for t in range(4):
-            block_texture(os.path.join(mdir, f'tex{t}.png'), rng)
-            local = dogbone(os.path.join(mdir, f'block{t}.obj'), os.path.join(mdir, f'tex{t}.png'))
+        local = dogbone()
         with open(os.path.join(mdir, 'model.config'), 'w') as o:
             o.write('<?xml version="1.0"?><model><name>lab_floor</name><sdf version="1.9">model.sdf</sdf></model>')
         with open(os.path.join(mdir, 'model.sdf'), 'w') as o:
@@ -243,6 +232,7 @@ def main():
         with open(world, 'w') as o:
             o.write(world_sdf('lab', blocks, clutter, rng, 'floor.png'))
         objs = [(2, block_points(b, local), (b['x'], b['y'], 0.12)) for b in blocks]
+        objs += [(-1, clutter_points(c), (c['x'], c['y'], 0.2)) for c in clutter]   # occluders only
         sim = FreeCam(world, 'lab', [os.path.join(wdir, 'models'), os.path.join(SHARE, 'models')],
                       f'zane_lab_{os.getpid()}_{k}', os.path.join(wdir, 'gz.log'))
         done = 0

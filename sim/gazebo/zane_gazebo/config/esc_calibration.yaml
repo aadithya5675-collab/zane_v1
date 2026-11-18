@@ -32,11 +32,14 @@ battery: 22.2
 # rolling speed -- which sets how fast the turn rate rises after that. Both
 # fitted to drive 11's turn table. mu_longitudinal is not fitted (straight
 # runs never reach it); joint_damping 0: no viscous loss in the drive train.
+# 2026-11-18: refitted to the lab drives of 2026-11-06 (17 pivots in six
+# bags, sim/gazebo/tools/bag_turns.py): 0.38 rad/s commanded turned 0.113
+# (sim 0.114), 0.60 turned 0.525 (sim 0.523). Was 0.5 / 1.2 (drive 11).
 tyre:
-  mu_lateral: 0.5
+  mu_lateral: 0.545
   mu_longitudinal: 0.9
   joint_damping: 0.0
-  slip_longitudinal: 1.2
+  slip_longitudinal: 1.0
   slip_lateral: 0.0
 # What the fit got (simulated, flat floor, rover alone):
 #   straight: [direction, duty %, floor m/s, sim m/s]
