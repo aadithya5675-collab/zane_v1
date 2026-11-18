@@ -132,3 +132,25 @@ Decisions taken on the way:
   Next: more drives with the blocks rearranged each time (layout 1 recorded), then test on a
   layout held out from training.
 * `hazard_classes: [rock, obstacle]` (no craters for now); `hazard_max_range` 1.5 m.
+
+## Software night, 2026-11-18/19
+
+* **Greying the far frame was a mistake.** A model trained and tested on greyed frames scored
+  0.99, but 0.30-0.46 mAP50 on the raw frames the rover sees. `tools/label_pairs.py` now labels
+  raw frames out to 3.5 m (`--mask-beyond 0` default).
+* **Synthetic lab images** (`sim/gazebo/tools/gen_lab_dataset.py`): 30 random layouts of
+  dog-bone pavers (standing, lying, pairs) on stained concrete with tape and clutter, random
+  light, the webcam at a random mount (10-16 cm, 0-13° down, ±7°); 1800 images.
+* **The model now in `models/`** (synthetic lab + raw real drives 1 and 4 + no-object frames):
+
+  | test | before (real only) | now |
+  |---|---|---|
+  | layout 1, raw frames, unseen layout | 0.20 mAP50 | **0.58** (P 0.69, R 0.55) |
+  | drive 3, camera at another tilt: frames with a block found | 10 / 25 | **24 / 25** |
+
+  On unseen layout-2 frames: boxes on blocks, none on floor, tape, bucket, fan or people;
+  very close or blurred blocks still missed. 19 ms a frame on the laptop CPU.
+* **`camera_hazards` now defaults to false** in `seek.launch.py` / `rover_navigation.launch.py`
+  until the camera has steered on the real rover; `camera_hazards:=true` to try it.
+* `tools/fit_camera_pose.py`: the camera's height/tilt/turn from block feet (lens distortion
+  fitted negligible, k1 +0.04).

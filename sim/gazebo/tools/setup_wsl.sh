@@ -20,6 +20,9 @@ sudo apt-get install -y -q ros-jazzy-ros-base ros-jazzy-ros-gz ros-jazzy-tf2-ros
   python3-matplotlib python3-yaml python3-flask python3-pip mesa-utils
 # ONNX Runtime for the camera hazard detector (keeps Ubuntu's numpy 1.26, as on the Pi)
 pip3 install --user --break-system-packages -q onnxruntime
+# OpenCV with the current ArUco API (generateImageMarker, ArucoDetector), as on
+# the Pi (5.0); Ubuntu's 4.6 lacks it. 4.10 still works with numpy 1.26.
+pip3 install --user --break-system-packages -q "opencv-contrib-python==4.10.0.84" "numpy<2"
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 bash "$REPO/sim/gazebo/tools/sync.sh"
 bash "$HOME/zane_sim/tools/build.sh"

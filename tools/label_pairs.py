@@ -7,7 +7,7 @@ metres) at the same moment. The LiDAR knows exactly where each block is;
 its returns, projected through the measured camera (rover_params.yaml),
 give the block's box in the frame:
 
-* a cluster of returns 7-35 cm across, 0.25-1.8 m from the camera, with
+* a cluster of returns 7-35 cm across, 0.25-3.5 m from the camera, with
   no other return within 30 cm of its middle (chair legs and clutter have
   neighbours), and dull grey-brown in the frame (a bag, a bucket, jeans
   are coloured or dark), is a block: its box spans the cluster's columns, from its foot on the floor
@@ -17,9 +17,9 @@ give the block's box in the frame:
   it), is skipped: the frame and the scan would not agree;
 * everything else near the rover stays background -- which is what the
   floor needs to be: the simulated-only detector called bare concrete a rock;
-* the frame above the floor 2 m ahead is greyed out (except the boxes):
-  out there the LiDAR labels are not trusted (people's legs, bags, blocks
-  out of range), and the rover acts on camera hazards within 1.5 m only.
+* --mask-beyond greys out the frame beyond a distance: OFF by default --
+  a network trained on greyed frames scored 0.99 on greyed test frames but
+  0.30-0.46 mAP50 on the raw frames the rover sees (2026-11-18).
 
 Writes a YOLO dataset (images/, labels/) and a contact sheet to check by eye.
 
@@ -146,8 +146,8 @@ def main():
     ap.add_argument('--block-height', type=float, default=0.20)
     ap.add_argument('--min-width', type=float, default=0.07)
     ap.add_argument('--max-width', type=float, default=0.35)
-    ap.add_argument('--max-range', type=float, default=1.8)
-    ap.add_argument('--mask-beyond', type=float, default=2.0,
+    ap.add_argument('--max-range', type=float, default=3.5)
+    ap.add_argument('--mask-beyond', type=float, default=0.0,
                     help='grey out the frame above the floor row this far '
                          'ahead (m), except the labelled boxes; 0 = off')
     ap.add_argument('--isolation', type=float, default=0.30)
