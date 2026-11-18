@@ -1,3 +1,29 @@
+# Next rover session — the retrained camera detector (written 2026-11-19)
+
+The detector was retrained on raw real frames + synthetic lab scenes (docs/CAMERA_HAZARDS.md,
+"Software night"). `camera_hazards` is now **off by default**; this session decides whether it
+can be switched on.
+
+1. **Camera mount rigid** (a bracket, no hinge). Then one standing frame with ~4 blocks 0.8–2 m
+   ahead: `python3 tools/capture_pairs.py --out ~/pairs/cal --seconds 4` (LiDAR up:
+   `bash tools/lidar_up.sh`), and on the laptop `python tools/fit_camera_pose.py list FRAME.npy`,
+   read each block's foot off the frame, `fit OBS.json` → `camera_height`, `camera_pitch_deg`,
+   `camera_yaw_deg` in `rover_params.yaml`.
+2. **Deploy**: `git push ssh://zane@<pi>/home/zane/zane_v1 origin/nav-oct-2026:refs/remotes/origin/nav-oct-2026`,
+   on the Pi `git merge --ff-only origin/nav-oct-2026` and `colcon build --packages-select rover_obstacle_avoidance --symlink-install`.
+   The Pi's own OpenCV 5 reads the model; ONNX Runtime is not needed there.
+3. **Speed at 416 px**: `bash tools/drive_record.sh start t0 false` with the rover lifted, watch
+   `ros2 topic echo /target/status` → `hazards=N (ms)`. Under ~250 ms keep 416; else
+   `hazard_size: 320`.
+4. **Watch only** (`camera_hazards:=false`, the default): a recorded drive, the 8080 stream —
+   boxes on blocks, none on floor/tape/bags/people.
+5. **Camera on**: `bash tools/drive_record.sh start c1 true` in the fenced course; compare with a
+   LiDAR-only drive of the same layout. Every drive is also training data (`tools/label_pairs.py`)
+   and a twin comparison (`sim/gazebo/tools/real_path.py`, `compare_twin.py`).
+6. Before each drive: rover at the start, course cleared, gyro 0 pointing into the course.
+
+---
+
 # Morning test — camera hazards on the real rover (2026-11-06)
 
 What changed overnight (details: `docs/CAMERA_HAZARDS.md`, `CHANGES.md`):
