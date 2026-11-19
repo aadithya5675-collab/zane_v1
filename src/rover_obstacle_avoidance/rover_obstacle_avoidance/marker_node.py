@@ -144,6 +144,9 @@ class MarkerNode(Node):
         self.declare_parameter('hazard_model', '')
         self.declare_parameter('hazard_rate', 3.0)        # detections per second
         self.declare_parameter('hazard_size', 416)        # network input, px (320 or 416)
+        # input as wide as hazard_size and only as high as the frame needs
+        # (416 x 256 for 1280 x 720): the same pixels, ~60 % of the work
+        self.declare_parameter('hazard_rect', True)
         self.declare_parameter('hazard_conf', 0.4)
         self.declare_parameter('hazard_threads', 2)       # CPU threads for it
         self.declare_parameter('hazard_max_range', 3.0)   # m from the camera
@@ -212,22 +215,29 @@ class MarkerNode(Node):
         path = str(get('hazard_model')).strip()
         if not path:
             return
+        from geometry_msgs.msg import PoseArray
+        from rover_obstacle_avoidance.camera_ground import CameraGround
+        from rover_obstacle_avoidance.hazard_detector import HazardDetector, input_height
+        w, h = int(get('frame_width')), int(get('frame_height'))
+        size = int(get('hazard_size'))
+        height = input_height(size, w, h) if bool(get('hazard_rect')) else 0
         if path == 'default':
             from ament_index_python.packages import get_package_share_directory
             import os
-            path = os.path.join(get_package_share_directory('rover_obstacle_avoidance'),
-                                'models', f'hazards_yolo11n_{int(get("hazard_size"))}.onnx')
-        from geometry_msgs.msg import PoseArray
-        from rover_obstacle_avoidance.camera_ground import CameraGround
-        from rover_obstacle_avoidance.hazard_detector import HazardDetector
+            models = os.path.join(get_package_share_directory('rover_obstacle_avoidance'),
+                                  'models')
+            path = os.path.join(models, f'hazards_yolo11n_{size}x{height}.onnx' if height
+                                else f'hazards_yolo11n_{size}.onnx')
+            if height and not os.path.exists(path):
+                self.get_logger().warn(f'no {path}: square {size} input instead')
+                height, path = 0, os.path.join(models, f'hazards_yolo11n_{size}.onnx')
         try:
-            self._hazard_net = HazardDetector(path, size=int(get('hazard_size')),
+            self._hazard_net = HazardDetector(path, size=size, height=height,
                                               conf=float(get('hazard_conf')),
                                               threads=int(get('hazard_threads')))
         except Exception as err:   # a missing or broken model must not stop the marker
             self.get_logger().error(f'camera hazards OFF: cannot load {path}: {err}')
             return
-        w, h = int(get('frame_width')), int(get('frame_height'))
         fx = self.locator.focal_px(w)
         self._ground = CameraGround(
             fx, fx, w / 2.0, h / 2.0, float(get('camera_height')),
@@ -241,7 +251,8 @@ class MarkerNode(Node):
         self._hazard_period = 1.0 / max(0.2, float(get('hazard_rate')))
         threading.Thread(target=self._hazard_loop, daemon=True).start()
         self.get_logger().info(f'camera hazards ON ({self._hazard_net.backend}): '
-                               f'{path} at {get("hazard_rate")} Hz, '
+                               f'{path} ({size} x {self._hazard_net.height} input) '
+                               f'at {get("hazard_rate")} Hz, '
                                f'camera {get("camera_height")} m up, pitched '
                                f'{get("camera_pitch_deg")} deg, turned '
                                f'{self._hazard_yaw():.1f} deg; navigator gets '

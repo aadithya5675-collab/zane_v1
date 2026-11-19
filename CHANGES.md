@@ -743,6 +743,8 @@ camera, so the software was checked against every 2026-11-06 drive first
 | The navigator plans round what the camera finds | `camera_hazards:=true` (both launch files, `tools/drive_record.sh`) | `camera_hazards:=false` (watch-only) |
 | Seek position from LiDAR scan matching (`scan_odometry.py`), gyro heading | `seek_lidar_odometry: true` | `seek_lidar_odometry: false` (commanded speed x time) |
 | With it, sidestep legs measured instead of counted from the command | `seek_measured_legs: true` | `seek_measured_legs: false` |
+| The detector sees 416 x 256 (the frame's shape) instead of a grey-barred 416 square: same accuracy, ~2/3 of the work | `hazard_rect: true` | `hazard_rect: false` |
+| A camera hazard is planned round only once seen in 2 frames | `seek_hazard_confirm: 2` (SeekConfig) | `seek_hazard_confirm: 1` |
 
 * Why the odometry: commanded-speed dead reckoning was 0.15-3.8 m off on the five bags (the rover
   made 0.069 m/s for 0.12), which moves every camera hazard once it leaves the frame and cuts
@@ -752,6 +754,7 @@ camera, so the software was checked against every 2026-11-06 drive first
   against its LiDAR), `fit_camera_pose.py auto` (camera pose from detector boxes + LiDAR, no
   reading by eye; `--height` from a tape), `tools/camera_run_check.sh` (whole stack, motors off:
   detection time, rates, pose and switches in use), `sim/gazebo/tools/odometry_check.py`.
-  `capture_pairs.py` now adds to a folder instead of overwriting.
+  `capture_pairs.py` now adds to a folder instead of overwriting. `sim.launch.py set:=` takes
+  list values (`marker_node.hazard_classes=[rock,crater,obstacle]`).
 * Simulation with both on: see `docs/CAMERA_HAZARDS.md` (arena scoreboard, lab twins).
 **Not run on the rover.** Low rocks have no truth in the lab; the Pi's time at 416 px is unmeasured.

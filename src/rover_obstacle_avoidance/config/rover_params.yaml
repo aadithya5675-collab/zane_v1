@@ -480,6 +480,10 @@ lidar_navigator:
     #                         camera finds (/camera/hazards, marker_node's
     #                         hazard_model). Set by the launch argument
     #                         camera_hazards (default true; false = watch only).
+    #   seek_hazard_confirm   (2) camera frames a hazard must be seen in before it
+    #                         is planned round: a one-off false detection never
+    #                         is (it would block the way for hazard_max_age s).
+    #                         1 = at once, as before 2026-11-19.
     #   seek_lidar_odometry   (true) position from LiDAR scan matching, heading
     #                         from the gyro (scan_odometry.py), for the camera's
     #                         remembered hazards and the marker's spot; the
@@ -564,6 +568,12 @@ marker_node:
     # vs 0.69 at 320 (2026-11-19), ~1.7x the work (~100 ms on the Pi 5,
     # to be measured: /target/status). 320 if the Pi cannot keep up.
     hazard_size: 416
+    # true: the network sees 416 x 256, the frame's own shape, instead of a
+    # 416 x 416 square with grey bars -- the same pixels for ~2/3 of the work
+    # (laptop, OpenCV 5, 2 threads: 27.6 vs 41.9 ms; the 320 square, 57 ms
+    # on the Pi, costs the same as 416 x 256). Equal on the real drives
+    # (tools/replay_camera.py --square to compare). 320 gives 320 x 192.
+    hazard_rect: true
     hazard_conf: 0.4
     hazard_threads: 2
     # From a lens 10 cm up, 1 deg of tilt moves a point 2 m out by ~1 m:

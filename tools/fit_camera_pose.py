@@ -140,7 +140,7 @@ def auto(argv):
     import cv2
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, os.path.join(here, '..', 'src', 'rover_obstacle_avoidance'))
-    from rover_obstacle_avoidance.hazard_detector import HazardDetector
+    from rover_obstacle_avoidance.hazard_detector import HazardDetector, input_height
     ap = argparse.ArgumentParser(prog='fit_camera_pose.py auto')
     ap.add_argument('pairs')
     ap.add_argument('--every', type=int, default=1)
@@ -153,9 +153,15 @@ def auto(argv):
     ap.add_argument('--height', type=float, default=None,
                     help='camera lens height above the floor (m, tape): fit tilt and turn only')
     a = ap.parse_args(argv)
-    net = HazardDetector(os.path.join(here, '..', 'src', 'rover_obstacle_avoidance', 'models',
-                                      f'hazards_yolo11n_{a.size}.onnx'), size=a.size, conf=a.conf)
     names = sorted(glob.glob(os.path.join(a.pairs, '*.jpg')))[a.first:a.last + 1:a.every]
+    if not names:
+        print(f'no NNNNN.jpg + .npy pairs in {a.pairs}')
+        return None
+    fh, fw = cv2.imread(names[0]).shape[:2]
+    net_rows = input_height(a.size, fw, fh)                # the rover's input (hazard_rect)
+    net = HazardDetector(os.path.join(here, '..', 'src', 'rover_obstacle_avoidance', 'models',
+                                      f'hazards_yolo11n_{a.size}x{net_rows}.onnx'),
+                         size=a.size, height=net_rows, conf=a.conf)
     seen = []
     for name in names:
         img = cv2.imread(name)

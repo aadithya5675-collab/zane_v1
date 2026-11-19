@@ -63,6 +63,22 @@ def test_memory_merges_repeats_and_forgets_old_ones():
     assert len(mem) == 0
 
 
+def test_a_hazard_seen_in_one_frame_only_is_not_planned_around():
+    mem = HazardMemory(confirm=2)
+    foot = [[1.2, y] for y in (-0.05, 0.0, 0.05, 0.10)]          # one frame's foot line
+    mem.add(foot, pose=(0.0, 0.0, 0.0), now=0.0)
+    assert len(mem) == 4 and len(mem.near((0.0, 0.0, 0.0))) == 0  # its own cells do not count
+    mem.add([[1.2, 0.03]], pose=(0.0, 0.0, 0.0), now=0.3)        # the next frame sees it again
+    assert len(mem.near((0.0, 0.0, 0.0))) >= 2
+
+
+def test_a_foot_that_moves_a_cell_between_frames_is_confirmed():
+    mem = HazardMemory(confirm=2)
+    mem.add([[1.0, 0.049]], pose=(0.0, 0.0, 0.0), now=0.0)
+    mem.add([[1.0, 0.051]], pose=(0.0, 0.0, 0.0), now=0.3)       # the next cell over
+    assert len(mem.near((0.0, 0.0, 0.0))) == 2
+
+
 # ------------------------------------------------ closed loop with the seek
 from course_sim import run  # noqa: E402
 from rover_obstacle_avoidance.marker_seek import MarkerSeeker, SeekConfig  # noqa: E402
@@ -148,7 +164,8 @@ def test_a_crater_ring_on_the_line_of_sight_is_never_the_board():
 
 # ----------------------------------------------------- the detector's maths
 from rover_obstacle_avoidance.hazard_detector import (board_region, decode,  # noqa: E402
-                                                      hazard_points)
+                                                      hazard_points, input_height,
+                                                      letterbox)
 
 
 def _yolo_output(boxes, nc=3, anchors=2100):
@@ -168,6 +185,25 @@ def test_decode_undoes_the_letterbox():
     assert len(found) == 1
     name, score, (u0, v0, u1, v1) = found[0]
     assert name == 'crater' and score == pytest.approx(0.9)
+    assert (u0, v0, u1, v1) == pytest.approx((560, 320, 720, 400))
+
+
+def test_the_rectangular_input_holds_the_frame_without_bars():
+    # 1280 x 720 at 416 wide is 234 high: a 256-high input, 11 px bars, the
+    # same scale as the 416 square (whose bars are 91 px)
+    assert input_height(416, 1280, 720) == 256 and input_height(320, 1280, 720) == 192
+    assert letterbox(1280, 720, 416, 256) == (0.325, 0, 11, 416, 234)
+    assert letterbox(1280, 720, 416, 416) == (0.325, 0, 91, 416, 234)
+    # a 4:3 frame is limited by the height instead
+    scale, left, top, nw, nh = letterbox(640, 480, 416, 256)
+    assert (nw, nh, top) == (341, 256, 0) and left == (416 - 341) // 2
+
+
+def test_decode_undoes_a_rectangular_letterbox():
+    out = _yolo_output([(208, 128, 52, 26, 2, 0.8)], anchors=2184)
+    scale, left, top, _, _ = letterbox(1280, 720, 416, 256)
+    (name, _, (u0, v0, u1, v1)), = decode(out, scale, left, top, 1280, 720)
+    assert name == 'obstacle'
     assert (u0, v0, u1, v1) == pytest.approx((560, 320, 720, 400))
 
 
@@ -212,7 +248,8 @@ def test_a_rock_the_lidar_sees_is_left_to_the_lidar():
     pts = block + low_rock + crater
     groups = [0, 0, 0, 1, 1, 2, 2]
     kinds = [2, 2, 2, 0, 0, 1, 1]
-    seeker.add_hazards(pts, groups=groups, kinds=kinds)
+    for _ in range(2):                                          # two camera frames
+        seeker.add_hazards(pts, groups=groups, kinds=kinds)
     kept = seeker.hazards.near((0.0, 0.0, 0.0), radius=5.0)
     assert len(kept) == 4                                        # low rock + crater
     assert not np.any(np.hypot(kept[:, 0] - 1.55, kept[:, 1]) < 0.01)

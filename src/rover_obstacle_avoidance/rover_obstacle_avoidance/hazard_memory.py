@@ -4,9 +4,15 @@ The camera sees rocks and craters ahead of the rover but nothing close in
 front of it (the bottom of its frame is ~0.7 m ahead) and nothing behind. A
 crater seen at 2 m has left the frame long before the rover reaches it, so
 what it saw is kept in the gyro frame -- the seek's own frame: gyro heading
-and the position dead-reckoned from the commands -- and every cycle the
+and its position (scan-matched with seek_lidar_odometry) -- and every cycle the
 hazards near the rover are handed back in the body frame, to be planned
 around exactly like LiDAR returns.
+
+A hazard is handed back only once it has been seen in ``confirm`` different
+camera frames (counting the neighbouring cells, so a foot that moves a cell
+between frames still counts): a rock approached from 1.5 m is seen in many
+frames, a one-off false detection in one, and without this it would block
+the way for ``max_age`` seconds.
 
 Pure Python, no ROS: unit-tested on its own.
 """
@@ -21,14 +27,17 @@ class HazardMemory:
     One point per cell: a hazard seen again refreshes its cell rather than
     piling up. A cell not seen again for ``max_age`` seconds is dropped --
     dead reckoning drifts, and a stale hazard in the wrong place blocks the
-    way as surely as a real one.
+    way as surely as a real one. ``confirm`` frames before a cell counts.
     """
 
-    def __init__(self, cell=0.05, max_age=90.0, max_cells=6000):
+    def __init__(self, cell=0.05, max_age=90.0, max_cells=6000, confirm=1):
         self.cell = float(cell)
         self.max_age = float(max_age)
         self.max_cells = int(max_cells)
-        self._cells = {}          # (i, j) -> [x, y, last_seen]
+        self.confirm = int(confirm)
+        # (i, j) -> [x, y, last_seen, frames it was seen in (last 3), confirmed]
+        self._cells = {}
+        self._frame = 0
 
     def __len__(self):
         return len(self._cells)
@@ -49,9 +58,26 @@ class HazardMemory:
         c, s = math.cos(yaw), math.sin(yaw)
         wx = x + c * points[:, 0] - s * points[:, 1]
         wy = y + s * points[:, 0] + c * points[:, 1]
+        self._frame += 1
+        touched = set()
         for px, py in zip(wx, wy):
             key = (int(math.floor(px / self.cell)), int(math.floor(py / self.cell)))
-            self._cells[key] = [float(px), float(py), float(now)]
+            cell = self._cells.get(key)
+            if cell is None:
+                cell = self._cells[key] = [0.0, 0.0, 0.0, [], self.confirm <= 1]
+            cell[0], cell[1], cell[2] = float(px), float(py), float(now)
+            if self._frame not in cell[3]:
+                cell[3] = (cell[3] + [self._frame])[-3:]
+            touched.add(key)
+        for i, j in touched:
+            if self._cells[(i, j)][4]:
+                continue
+            around = [self._cells.get((i + di, j + dj))
+                      for di in (-1, 0, 1) for dj in (-1, 0, 1)]
+            around = [a for a in around if a is not None]
+            if len({f for a in around for f in a[3]}) >= self.confirm:
+                for a in around:                  # the same object, seen again
+                    a[4] = True
         if len(self._cells) > self.max_cells:
             oldest = sorted(self._cells.items(), key=lambda kv: kv[1][2])
             for key, _ in oldest[:len(self._cells) - self.max_cells]:
@@ -64,10 +90,10 @@ class HazardMemory:
 
     def near(self, pose, radius=2.5):
         """The remembered hazards within ``radius`` of ``pose``, body frame."""
-        if not self._cells:
+        world = np.array([v[:2] for v in self._cells.values() if v[4]]).reshape(-1, 2)
+        if not len(world):
             return np.empty((0, 2))
         x, y, yaw = pose
-        world = np.array([v[:2] for v in self._cells.values()])
         dx, dy = world[:, 0] - x, world[:, 1] - y
         keep = dx * dx + dy * dy <= radius * radius
         dx, dy = dx[keep], dy[keep]

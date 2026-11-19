@@ -225,3 +225,43 @@ enough for the LiDAR, so its clusters are the truth):
   dead reckoning. Package tests: 412 pass.
 * Not shown by any of this: low rocks (the LiDAR cannot see them, so no truth in the lab), the
   arena's lighting and floor, the Pi's time at 416 px.
+
+## Software tuning without the rover (2026-11-19, later)
+
+* **The detector's input is now 416 x 256** (`hazard_rect: true`; models
+  `hazards_yolo11n_416x256.onnx` and `_320x192.onnx`, the same mix3 weights). A 1280 x 720 frame
+  scaled to 416 wide is 234 high, so the 416 square spent 40 % of its work on grey bars. Laptop,
+  OpenCV 5 (as on the Pi), 2 threads, real frames:
+
+  | Input | ms / frame | boxes in 20 frames |
+  |---|---|---|
+  | 416 x 416 | 41.9 | 30 |
+  | **416 x 256** | **27.6** | 30 |
+  | 320 x 320 | 28.0 | 32 |
+  | 320 x 192 | 15.5 | 33 |
+
+  The 320 square took 57 ms on the Pi, so 416 x 256 should too. Replayed on the real drives
+  (`tools/replay_camera.py`, `--square` for the old input) it is the same detector: on a block
+  144/145 vs 134/135 (L1), 133/133 vs 136/137 (L2), 241/243 vs 240/240 (drive 4); phantoms 3 vs 2
+  in 361 frames, misses 162 vs 160.
+* **Craters on real floors**: 0 crater boxes in all 927 real lab frames, even at conf 0.25 (the
+  rover uses 0.4) -- stains, tape and shadows never read as craters. Craters stay off for the
+  first camera run (operator), but switching them on would not fill the lab with holes.
+* **A camera hazard must be seen in 2 frames** before it is planned round
+  (`seek_hazard_confirm: 2`; neighbouring cells count, so a foot that moves a cell between frames
+  still confirms, and one frame's own points never confirm each other). A one-off false
+  detection used to block the way for 90 s; a real rock is seen in many frames from 1.5 m.
+* **Cost on the Pi**: the seek with LiDAR odometry takes 1.3 ms a scan (median; 3.1 ms at the
+  95th percentile; 0.5 / 1.1 without it) on the laptop -- a few ms on the Pi against a 100 ms
+  scan. The one slow cycle left is planning a sidestep (64 ms once per plan), as before.
+* **Simulation on the final code** (416 x 256 input -- the logs show the rover loading
+  `hazards_yolo11n_416x256.onnx` -- LiDAR odometry, measured legs, 2-frame confirmation): arena
+  5/5 reach the excavation zone, 1440/1500, 0 rock contacts, 3 crater crossings (craters off);
+  lab twins 0 contacts on both layouts. Package tests: 416 pass.
+* **Crater mode in the sim** (`hazard_classes: [rock, crater, obstacle]`; off for the first camera
+  run): 4 runs of seeds 101/2026/4242 reached the excavation zone with 0 crater crossings, 300
+  each (square and 416 x 256 alike). One batch of the same three seeds, run while the full test
+  suite loaded the CPU, failed all three -- boxed in at the start by crater rings, though the
+  same input finds the same craters on simulated frames (118 boxes each in 150, 134 labelled).
+  Crater rings add many points to plan round; on the Pi, with less CPU to spare, check the
+  navigator keeps up (`/nav_status` rate) before switching craters on.

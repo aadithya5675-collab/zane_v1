@@ -27,8 +27,9 @@ battery. Why both, with the numbers: docs/CAMERA_HAZARDS.md, "Replay of the real
    range error within ±0.05 m. (Without `--height` it fits the height too, which needs ~40+
    box/LiDAR pairs; it warns when there are fewer.)
 4. **Readiness, motors off**: `bash tools/camera_run_check.sh` (~35 s, nothing moves): the
-   detection time at 416 px (`hazards=N (T ms)`: under ~250 ms keep 416, else
-   `hazard_size: 320` -- both models are in `models/`), /scan, /imu/yaw and /camera/hazards
+   detection time (`hazards=N (T ms)`; the 416 x 256 input should take ~60 ms -- the 320
+   square it costs the same as took 57 ms on this Pi. Under ~250 ms keep it, else
+   `hazard_size: 320` for 320 x 192 -- all the models are in `models/`), /scan, /imu/yaw and /camera/hazards
    rates, the camera pose and switches the nodes really use, errors in the log. Put a block
    1 m in front of the camera so the detector has something to find.
 5. **Camera run** in the fenced, cleared course: `bash tools/drive_record.sh start c1`.

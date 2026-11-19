@@ -2,8 +2,11 @@
 
 A YOLO11n network, exported to ONNX and run with OpenCV's DNN module --
 OpenCV is already on the Pi for the ArUco detection, so nothing else has to
-be installed there. 320 x 320 input; the frame is letterboxed into it the
-way the network was trained (grey 114 bars, centred).
+be installed there. The input is ``size`` wide and ``height`` high (square
+when ``height`` is 0); the frame is letterboxed into it the way the network
+was trained (grey 114 bars, centred). A 1280 x 720 frame scaled to 416 wide
+is 234 high, so a 416 x 256 input sees exactly what a 416 x 416 one does --
+the same pixels, without the grey bars -- for ~60 % of the work.
 
 ``HazardDetector.detect`` gives boxes in the frame's pixels;
 ``hazard_points`` turns them into points on the ground (body frame, m) with
@@ -11,22 +14,40 @@ way the network was trained (grey 114 bars, centred).
 
 Pure Python (OpenCV + numpy), no ROS.
 """
+import math
+
 import numpy as np
 
 CLASSES = ('rock', 'crater', 'obstacle')
+
+
+def input_height(size, frame_width, frame_height, stride=32):
+    """The network input height that holds a frame scaled to ``size`` wide:
+    the frame's aspect, rounded up to the network's stride (1280 x 720 at
+    416 -> 256, at 320 -> 192)."""
+    return int(math.ceil(size * frame_height / frame_width / stride) * stride)
+
+
+def letterbox(frame_width, frame_height, size, height):
+    """(scale, left, top, scaled width, scaled height): the frame scaled to
+    fit a ``size`` x ``height`` input and centred, as in training."""
+    scale = min(size / frame_width, height / frame_height)
+    nw, nh = int(round(frame_width * scale)), int(round(frame_height * scale))
+    return scale, (size - nw) // 2, (height - nh) // 2, nw, nh
 
 
 class HazardDetector:
     """``model_path``: the ONNX export. ``conf``: lowest score kept."""
 
     def __init__(self, model_path, size=320, conf=0.4, iou=0.5, threads=0,
-                 backend='auto'):
+                 backend='auto', height=0):
         """``backend``: 'opencv' (cv2.dnn), 'onnxruntime', or 'auto' -- OpenCV
         if it loads the model and runs it, else ONNX Runtime (older OpenCV,
         e.g. Ubuntu's 4.6, can fail on newer YOLO graphs)."""
         import cv2
         self.cv2 = cv2
         self.size = int(size)
+        self.height = int(height) or self.size
         self.conf = float(conf)
         self.iou = float(iou)
         self.net = None
@@ -39,7 +60,7 @@ class HazardDetector:
                 net = cv2.dnn.readNetFromONNX(model_path)
                 net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
                 net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
-                net.setInput(np.zeros((1, 3, self.size, self.size), np.float32))
+                net.setInput(np.zeros((1, 3, self.height, self.size), np.float32))
                 out = np.asarray(net.forward())
                 if out.ndim != 3:
                     raise ValueError(f'unexpected output shape {out.shape}')
@@ -65,13 +86,11 @@ class HazardDetector:
         """[(class name, score, (u0, v0, u1, v1))] in ``frame`` pixels."""
         cv2 = self.cv2
         h, w = frame.shape[:2]
-        scale = self.size / max(w, h)
-        nw, nh = int(round(w * scale)), int(round(h * scale))
-        left, top = (self.size - nw) // 2, (self.size - nh) // 2
-        canvas = np.full((self.size, self.size, 3), 114, np.uint8)
+        scale, left, top, nw, nh = letterbox(w, h, self.size, self.height)
+        canvas = np.full((self.height, self.size, 3), 114, np.uint8)
         canvas[top:top + nh, left:left + nw] = cv2.resize(
             frame, (nw, nh), interpolation=cv2.INTER_LINEAR)
-        blob = cv2.dnn.blobFromImage(canvas, 1.0 / 255.0, (self.size, self.size),
+        blob = cv2.dnn.blobFromImage(canvas, 1.0 / 255.0, (self.size, self.height),
                                      swapRB=True, crop=False)
         if self.net is not None:
             self.net.setInput(blob)

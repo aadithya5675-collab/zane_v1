@@ -26,6 +26,7 @@ In order:
 """
 import json
 import os
+import re
 import time
 
 from ament_index_python.packages import (get_package_prefix,
@@ -109,7 +110,9 @@ def _setup(context):
     # Experiments: set:=node.param=value[,node.param=value] for this run only.
     # They land in the run's rover_params_sim.yaml; the rover's file is untouched.
     trial = {}
-    for item in filter(None, LaunchConfiguration('set').perform(context).split(',')):
+    # split only where a new node.param= starts: a value may be a list, [rock,crater]
+    text = LaunchConfiguration('set').perform(context)
+    for item in filter(None, re.split(r',(?=\s*[A-Za-z_]\w*\.[A-Za-z_]\w*=)', text)):
         key, value = item.split('=', 1)
         node, name = key.strip().split('.', 1)
         known = name in params.get(node, {}).get('ros__parameters', {})

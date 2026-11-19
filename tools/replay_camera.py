@@ -36,7 +36,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from label_pairs import clusters  # noqa: E402
 from rover_obstacle_avoidance.camera_ground import CameraGround  # noqa: E402
-from rover_obstacle_avoidance.hazard_detector import HazardDetector, hazard_groups  # noqa: E402
+from rover_obstacle_avoidance.hazard_detector import (HazardDetector, hazard_groups,  # noqa: E402
+                                                      input_height)
 
 BODY = (-0.21, 0.30, 0.23)      # rover outline about the LiDAR: back, front, half width
 GATE = 0.15                     # marker_seek hazard_lidar_gate
@@ -99,8 +100,10 @@ def main():
     ap.add_argument('--yaw', type=float, default=0.5)
     ap.add_argument('--fx', type=float, default=690.0)
     ap.add_argument('--cam-x', type=float, default=0.30)
-    ap.add_argument('--size', type=int, default=416)
-    ap.add_argument('--model', default='', help='ONNX (default: models/hazards_yolo11n_SIZE.onnx)')
+    ap.add_argument('--size', type=int, default=416, help='network input width, px')
+    ap.add_argument('--square', action='store_true',
+                    help='a SIZE x SIZE input (the rover: hazard_rect false)')
+    ap.add_argument('--model', default='', help='ONNX (default: the one the rover picks)')
     ap.add_argument('--conf', default='0.25,0.3,0.4,0.5', help='comma list',
                     type=lambda s: [float(c) for c in s.split(',')])
     ap.add_argument('--max-range', type=float, default=1.5)
@@ -112,12 +115,16 @@ def main():
     ap.add_argument('--verbose', action='store_true', help='list each phantom (last --conf)')
     args = ap.parse_args()
 
-    model = args.model or os.path.join(HERE, '..', 'src', 'rover_obstacle_avoidance',
-                                       'models', f'hazards_yolo11n_{args.size}.onnx')
-    net = HazardDetector(model, size=args.size, conf=min(args.conf))
     names = sorted(glob.glob(os.path.join(args.pairs, '*.jpg')))[args.first:args.last + 1]
     if not names:
         sys.exit(f'no NNNNN.jpg + .npy pairs in {args.pairs}')
+    fh, fw = cv2.imread(names[0]).shape[:2]
+    height = 0 if args.square else input_height(args.size, fw, fh)
+    model = args.model or os.path.join(
+        HERE, '..', 'src', 'rover_obstacle_avoidance', 'models',
+        f'hazards_yolo11n_{args.size}x{height}.onnx' if height
+        else f'hazards_yolo11n_{args.size}.onnx')
+    net = HazardDetector(model, size=args.size, height=height, conf=min(args.conf))
     frames = []
     for name in names:
         img = cv2.imread(name)
@@ -135,7 +142,8 @@ def main():
             rate[i] = (a + b) / (2 * args.dt)
 
     print(f'{args.pairs}: {len(frames)} frames, pose {args.height:.3f} m '
-          f'{args.pitch:+.1f} deg tilt {args.yaw:+.1f} deg turn, {args.size} px, '
+          f'{args.pitch:+.1f} deg tilt {args.yaw:+.1f} deg turn, '
+          f'{args.size} x {net.height} input, '
           f'{net.backend}; turning in {int(np.sum(rate != 0))} frames')
     for conf in args.conf:
         n_box = n_match = n_gated = n_phantom = n_blocks = n_missed = 0
