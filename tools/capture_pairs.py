@@ -59,7 +59,9 @@ def main():
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
-    n, start, last = 0, time.time(), 0.0
+    # numbering continues, so several captures (rover turned by hand) share one folder
+    n = sum(f.endswith('.jpg') for f in os.listdir(args.out))
+    start, last = time.time(), 0.0
     while time.time() - start < args.seconds:
         ok, frame = cap.read()            # read every frame: the newest wins
         if not ok:

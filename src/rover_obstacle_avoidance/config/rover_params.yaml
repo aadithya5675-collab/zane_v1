@@ -480,6 +480,16 @@ lidar_navigator:
     #                         camera finds (/camera/hazards, marker_node's
     #                         hazard_model). Set by the launch argument
     #                         camera_hazards (default true; false = watch only).
+    #   seek_lidar_odometry   (true) position from LiDAR scan matching, heading
+    #                         from the gyro (scan_odometry.py), for the camera's
+    #                         remembered hazards and the marker's spot; the
+    #                         commanded speed only when a scan will not match.
+    #                         seek_measured_legs (default true) also measures
+    #                         the sidestep legs with it. Replayed on
+    #                         the five 2026-11-06 bags: 0-6 cm median off the
+    #                         scan-to-map path, against 0.15-2.1 m for the
+    #                         command (0.069 m/s real for 0.12 commanded).
+    seek_lidar_odometry: true
 
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).
@@ -567,6 +577,10 @@ marker_node:
     # Its tilt hinge then moved (battery change) and was locked; re-fitted the
     # same way: 13.4 cm up, 3.5 deg down, 0.5 deg left (middle of the frame
     # within ~15 px; ~30 px at the far edges -- lens distortion, not modelled).
+    # 2026-11-19: tools/fit_camera_pose.py auto on the layout-2 drive found the
+    # "locked" hinge at ~1 deg down at its start, ~10.8 by frame 60. These three
+    # are a placeholder (the Gazebo camera is built to match them): refit on the
+    # rigid bracket before a camera run (docs/MORNING_TEST.md step 3).
     camera_height: 0.134
     camera_pitch_deg: -3.5
     # Obstacles only for now (operator, 2026-11-06): craters are not passed

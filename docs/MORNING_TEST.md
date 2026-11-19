@@ -1,26 +1,48 @@
-# Next rover session — the retrained camera detector (written 2026-11-19)
+# Next rover session — straight to the camera run (written 2026-11-19)
 
-The detector was retrained on raw real frames + synthetic lab scenes (docs/CAMERA_HAZARDS.md,
-"Software night"). `camera_hazards` is now **off by default**; this session decides whether it
-can be switched on.
+The operator wants the next run to use the camera (image processing), not LiDAR alone. So
+`camera_hazards` is now **on by default** (`seek.launch.py`, `rover_navigation.launch.py`,
+`tools/drive_record.sh`). The LiDAR still sees every tall obstacle and still drives the safety
+stop; the camera adds what it finds (rocks, obstacles) to the same plan. The seek's position now
+comes from **LiDAR scan matching** (`seek_lidar_odometry: true`), so what the camera saw stays
+in place after it leaves the frame, and sidestep legs are as long as planned even on a tired
+battery. Why both, with the numbers: docs/CAMERA_HAZARDS.md, "Replay of the real drives".
 
-1. **Camera mount rigid** (a bracket, no hinge). Then one standing frame with ~4 blocks 0.8–2 m
-   ahead: `python3 tools/capture_pairs.py --out ~/pairs/cal --seconds 4` (LiDAR up:
-   `bash tools/lidar_up.sh`), and on the laptop `python tools/fit_camera_pose.py list FRAME.npy`,
-   read each block's foot off the frame, `fit OBS.json` → `camera_height`, `camera_pitch_deg`,
-   `camera_yaw_deg` in `rover_params.yaml`.
-2. **Deploy**: `git push ssh://zane@<pi>/home/zane/zane_v1 origin/nav-oct-2026:refs/remotes/origin/nav-oct-2026`,
-   on the Pi `git merge --ff-only origin/nav-oct-2026` and `colcon build --packages-select rover_obstacle_avoidance --symlink-install`.
-   The Pi's own OpenCV 5 reads the model; ONNX Runtime is not needed there.
-3. **Speed at 416 px**: `bash tools/drive_record.sh start t0 false` with the rover lifted, watch
-   `ros2 topic echo /target/status` → `hazards=N (ms)`. Under ~250 ms keep 416; else
-   `hazard_size: 320`.
-4. **Watch only** (`camera_hazards:=false`, the default): a recorded drive, the 8080 stream —
-   boxes on blocks, none on floor/tape/bags/people.
-5. **Camera on**: `bash tools/drive_record.sh start c1 true` in the fenced course; compare with a
-   LiDAR-only drive of the same layout. Every drive is also training data (`tools/label_pairs.py`)
-   and a twin comparison (`sim/gazebo/tools/real_path.py`, `compare_twin.py`).
-6. Before each drive: rover at the start, course cleared, gyro 0 pointing into the course.
+1. **Camera mount rigid** (a bracket, no hinge). The 2026-11-06 replay: with the right pose
+   the camera puts blocks within 1–5 cm; with the tilt 2° wrong, it adds obstacles where
+   nothing is.
+2. **Deploy** from the laptop:
+   `git push ssh://zane@<pi>/home/zane/zane_v1 nav-oct-2026:refs/remotes/origin/nav-oct-2026`,
+   then on the Pi `cd ~/zane_v1 && git merge --ff-only origin/nav-oct-2026 &&
+   colcon build --packages-select rover_obstacle_avoidance --symlink-install`.
+3. **Camera pose, automatic** (no reading feet by eye): measure the lens height above the floor
+   with a tape (H). ~5 paver blocks 0.8–2.5 m ahead, spread out, not in a line. On the Pi:
+   `bash tools/lidar_up.sh`, then `python3 tools/capture_pairs.py --out ~/pairs/cal --seconds 5`;
+   turn the rover ~30° left **by hand**, run it again into `~/pairs/cal` (it adds frames), then
+   ~30° right. On the laptop: `scp -r zane@<pi>:pairs/cal .` and
+   `python tools/fit_camera_pose.py auto cal --height H` → paste its three lines
+   (`camera_height`, `camera_pitch_deg`, `camera_yaw_deg`) into `config/rover_params.yaml`
+   (marker_node), commit, and push + build on the Pi as in step 2. Check it:
+   `python tools/replay_camera.py cal --height H --pitch P --yaw Y` → "0 phantom" and
+   range error within ±0.05 m. (Without `--height` it fits the height too, which needs ~40+
+   box/LiDAR pairs; it warns when there are fewer.)
+4. **Readiness, motors off**: `bash tools/camera_run_check.sh` (~35 s, nothing moves): the
+   detection time at 416 px (`hazards=N (T ms)`: under ~250 ms keep 416, else
+   `hazard_size: 320` -- both models are in `models/`), /scan, /imu/yaw and /camera/hazards
+   rates, the camera pose and switches the nodes really use, errors in the log. Put a block
+   1 m in front of the camera so the detector has something to find.
+5. **Camera run** in the fenced, cleared course: `bash tools/drive_record.sh start c1`.
+   Watch http://<pi>:8080/ (boxes) and the overhead Logitech.
+6. **After every drive** (laptop, a minute): copy `~/pairs/c1` and `~/bags/c1`, then
+   `python tools/replay_camera.py c1 --height H --pitch P --yaw Y` (phantoms, misses, range
+   error: did the mount move?) and, in WSL, `python3 sim/gazebo/tools/real_path.py BAG real.csv`
+   then `python3 sim/gazebo/tools/odometry_check.py BAG real.csv` (LiDAR odometry and dead
+   reckoning against the scan-to-map path). For a LiDAR-only comparison of the same layout:
+   `bash tools/drive_record.sh start l1 false`.
+7. Before each drive: rover at the start, course cleared, gyro 0 pointing into the course.
+
+To go back to the old behaviour for a drive: `camera_hazards:=false` (camera watch-only) and/or
+`seek_lidar_odometry: false` in `rover_params.yaml` (commanded-speed dead reckoning).
 
 ---
 

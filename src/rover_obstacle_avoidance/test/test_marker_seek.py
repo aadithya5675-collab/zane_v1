@@ -664,6 +664,26 @@ def test_the_course_from_other_starts(start, seed, lag, drift):
     assert result.gap_to(MARKER) < 0.30
 
 
+@pytest.mark.parametrize('course', ['drive10', 'drive12'])
+@pytest.mark.parametrize('speed_scale', [1.0, 0.575])
+def test_the_real_courses_with_lidar_odometry(course, speed_scale):
+    """seek_lidar_odometry (the rover's setting): position and sidestep legs
+    from scan matching. 0.575 = 2026-11-06's tired battery (0.069 m/s for
+    0.12 commanded), where legs counted by the command came up short: on
+    drive 10 a back-off and an extra sidestep, on drive 12 nine sidesteps."""
+    if course == 'drive10':
+        segments, marker = SEGMENTS, MARKER
+    else:
+        points, marker = load_course('drive12_start.json')
+        segments = solids(points)
+    seeker = MarkerSeeker(seek_config=SeekConfig(lidar_odometry=True))
+    result = run(seeker, segments, marker, speed_scale=speed_scale, steps=2000)
+    assert not result.collided
+    assert result.arrived, seeker.status
+    assert result.gap_to(marker) < 0.30
+    assert BACKUP not in result.states
+
+
 def test_it_gets_through_the_drive12_course():
     """Drive 12's start: wedged at row 2 on a stale heading, backed off and
     reached the board side-on. With the board found behind the row-2 block

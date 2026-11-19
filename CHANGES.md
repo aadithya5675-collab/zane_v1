@@ -731,3 +731,27 @@ morning").** `docs/CAMERA_HAZARDS.md`, `docs/MORNING_TEST.md`.
 * Sim: ground collision is a plane (the mesh froze the rover), shadows off in batches (driver
   resets), random light for the dataset, `hazards:=camera|oracle|none`.
 **Not run on the rover.** Needs onnxruntime on the Pi and the camera measured first.
+
+## 9. Straight to the camera run: camera on, LiDAR odometry (2026-11-19)
+
+Operator: "jump lidar to image processing used run" -- the next rover session drives with the
+camera, so the software was checked against every 2026-11-06 drive first
+(`docs/CAMERA_HAZARDS.md`, "Replay of the real drives"; plan: `docs/MORNING_TEST.md`).
+
+| Change | Default | Back to the old behaviour |
+|---|---|---|
+| The navigator plans round what the camera finds | `camera_hazards:=true` (both launch files, `tools/drive_record.sh`) | `camera_hazards:=false` (watch-only) |
+| Seek position from LiDAR scan matching (`scan_odometry.py`), gyro heading | `seek_lidar_odometry: true` | `seek_lidar_odometry: false` (commanded speed x time) |
+| With it, sidestep legs measured instead of counted from the command | `seek_measured_legs: true` | `seek_measured_legs: false` |
+
+* Why the odometry: commanded-speed dead reckoning was 0.15-3.8 m off on the five bags (the rover
+  made 0.069 m/s for 0.12), which moves every camera hazard once it leaves the frame and cuts
+  sidestep legs short; the matcher agrees with the scan-to-map path to 0-6 cm (median). Closed
+  loop at the real speed: the crater course is passed only with it.
+* New tools: `tools/replay_camera.py` (a frame dump through the rover's camera code, scored
+  against its LiDAR), `fit_camera_pose.py auto` (camera pose from detector boxes + LiDAR, no
+  reading by eye; `--height` from a tape), `tools/camera_run_check.sh` (whole stack, motors off:
+  detection time, rates, pose and switches in use), `sim/gazebo/tools/odometry_check.py`.
+  `capture_pairs.py` now adds to a folder instead of overwriting.
+* Simulation with both on: see `docs/CAMERA_HAZARDS.md` (arena scoreboard, lab twins).
+**Not run on the rover.** Low rocks have no truth in the lab; the Pi's time at 416 px is unmeasured.

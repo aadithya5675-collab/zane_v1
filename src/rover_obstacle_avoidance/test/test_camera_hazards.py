@@ -123,6 +123,20 @@ def test_with_camera_hazards_it_goes_round_the_crater_and_arrives():
     assert len(seeker.hazards) > 0
 
 
+def test_at_the_real_rovers_speed_lidar_odometry_keeps_the_crater_in_place():
+    # 2026-11-06: 0.069 m/s for 0.12 commanded, so dead reckoning runs 1.7x
+    # ahead and a crater out of the frame drifts with it; scan matching
+    # (seek_lidar_odometry) keeps it where it is.
+    seeker = MarkerSeeker(seek_config=SeekConfig(camera_hazards=True, lidar_odometry=True))
+    result = run(seeker, ROOM + _board_at(4.0, 0.0), (4.0, 0.0), speed_scale=0.575,
+                 camera_hazards=_crater_camera, steps=2000)
+    assert not result.collided
+    assert result.arrived, seeker.status
+    assert not _crossed(result)
+    x, y, _ = result.poses[-1]
+    assert math.hypot(seeker._pose[0] - x, seeker._pose[1] - y) < 0.15
+
+
 def test_a_crater_ring_on_the_line_of_sight_is_never_the_board():
     seeker = MarkerSeeker(seek_config=SeekConfig(camera_hazards=True))
     result = run(seeker, ROOM + _board_at(4.0, 0.0), (4.0, 0.0),

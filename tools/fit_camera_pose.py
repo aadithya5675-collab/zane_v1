@@ -11,9 +11,19 @@ paver blocks the LiDAR sees.
    One pose per frame; with "distortion" one k1, k2 shared by all frames
    (the lens does not change, the mount may).
 
-A fully automatic fit (floor-contact edges) was tried on 2026-11-18 and
-locked onto furniture and tape in the cluttered lab; reading four feet by
-eye takes a minute and is reliable to ~1 deg.
+auto:      python tools/fit_camera_pose.py auto PAIRS_DIR [--height 0.134]
+   No reading by eye: the rover's own detector boxes the blocks, each box is
+   paired with the one isolated LiDAR block in its columns (columns hardly
+   depend on the tilt, so a wrong starting tilt still pairs right), and one
+   pose is fitted to all the box bottoms. Any frame dump works: a few
+   standing views (rover turned by hand between them), or a whole drive
+   (marker_node frame_dump). With fewer than ~40 pairs, height and tilt trade
+   off (a 20-frame window of layout 2 came out 7 cm high): measure the lens
+   height with a tape and pass --height, so only tilt and turn are fitted.
+
+An automatic fit from floor-contact edges was tried on 2026-11-18 and
+locked onto furniture and tape in the cluttered lab; the detector boxes
+only blocks, which is what makes ``auto`` work.
 """
 import json
 import math
@@ -77,6 +87,106 @@ def fit_pose(blocks, k1=0.0, k2=0.0, prior=None):
     return best[1]
 
 
+def fit_points(pts, uv, prior=None, clip=40.0, height=None):
+    """One pose for floor points (N, 2) seen at pixels (N, 2): a coarse grid
+    (or ``prior``), then +-1.5 deg / 2 cm around the best. Residuals are
+    clipped at ``clip`` px so a wrong pairing cannot drag the fit. A known
+    ``height`` (tape) is kept: with few blocks height and tilt trade off."""
+    def cost(g):
+        r = project(pts, g[0], math.radians(g[1]), math.radians(g[2])) - uv
+        return float(np.sum(np.minimum((r[:, 0] / 2) ** 2 + r[:, 1] ** 2, clip * clip)))
+    if prior is None:
+        grid = [(h, p, y) for h in ([height] if height else np.arange(0.06, 0.221, 0.01))
+                for p in np.arange(-18, 6.1, 1.0) for y in np.arange(-10, 10.1, 1.0)]
+    else:
+        grid = [(prior[0], math.degrees(prior[1]), math.degrees(prior[2]))]
+    h0, p0, y0 = min(grid, key=cost)
+    fine = [(h, p, y)
+            for h in ([height] if height else np.arange(h0 - 0.02, h0 + 0.021, 0.002))
+            for p in np.arange(p0 - 1.5, p0 + 1.51, 0.1)
+            for y in np.arange(y0 - 1.5, y0 + 1.51, 0.1)]
+    h, p, y = min(fine, key=cost)
+    return h, math.radians(p), math.radians(y)
+
+
+def pair_boxes(scan, boxes, pose, w=1280, h=720):
+    """[(floor point, (u, v))]: each box whose columns hold exactly one
+    isolated block-sized LiDAR cluster -> that cluster's middle and the box's
+    bottom middle. Boxes cut by the frame edge are skipped (no true foot)."""
+    cl = []
+    for c in clusters(scan):
+        m = c.mean(0)
+        if 0.07 <= np.hypot(*(c[0] - c[-1])) <= 0.35 and \
+                np.sum(np.hypot(scan[:, 0] - m[0], scan[:, 1] - m[1]) < 0.30) <= len(c):
+            cl.append(m)                                  # a block standing alone
+    if not cl:
+        return []
+    cl = np.array(cl)
+    cols = project(cl, *pose)[:, 0]
+    found = []
+    for u0, v0, u1, v1 in boxes:
+        if u0 < 3 or u1 > w - 3 or v1 > h - 3:
+            continue
+        inside = np.flatnonzero((cols >= u0) & (cols <= u1))
+        if len(inside) == 1:
+            found.append((cl[inside[0]], ((u0 + u1) / 2, v1)))
+    return found
+
+
+def auto(argv):
+    import argparse
+    import glob
+    import os
+    import cv2
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, os.path.join(here, '..', 'src', 'rover_obstacle_avoidance'))
+    from rover_obstacle_avoidance.hazard_detector import HazardDetector
+    ap = argparse.ArgumentParser(prog='fit_camera_pose.py auto')
+    ap.add_argument('pairs')
+    ap.add_argument('--every', type=int, default=1)
+    ap.add_argument('--first', type=int, default=0)
+    ap.add_argument('--last', type=int, default=10 ** 9)
+    ap.add_argument('--conf', type=float, default=0.5)
+    ap.add_argument('--size', type=int, default=416)
+    ap.add_argument('--start', type=float, nargs=3, default=(0.13, -8.0, 0.0),
+                    metavar=('H', 'PITCH', 'YAW'), help='only the turn matters for pairing')
+    ap.add_argument('--height', type=float, default=None,
+                    help='camera lens height above the floor (m, tape): fit tilt and turn only')
+    a = ap.parse_args(argv)
+    net = HazardDetector(os.path.join(here, '..', 'src', 'rover_obstacle_avoidance', 'models',
+                                      f'hazards_yolo11n_{a.size}.onnx'), size=a.size, conf=a.conf)
+    names = sorted(glob.glob(os.path.join(a.pairs, '*.jpg')))[a.first:a.last + 1:a.every]
+    seen = []
+    for name in names:
+        img = cv2.imread(name)
+        boxes = [b for cls, _, b in net.detect(img) if cls == 'obstacle']
+        seen.append((np.load(name[:-4] + '.npy').astype(float), boxes, img.shape[1], img.shape[0]))
+    pose = (a.height or a.start[0], math.radians(a.start[1]), math.radians(a.start[2]))
+    prior = None
+    for _ in range(3):                     # pair, fit, pair again with the better turn
+        pairs = [p for scan, boxes, w, h in seen for p in pair_boxes(scan, boxes, pose, w, h)]
+        if len(pairs) < 4:
+            print(f'{a.pairs}: only {len(pairs)} box/LiDAR pairs in {len(seen)} frames -- '
+                  f'need paver blocks 0.7-3 m ahead, standing apart')
+            return None
+        pts = np.array([p for p, _ in pairs])
+        uv = np.array([q for _, q in pairs])
+        pose = fit_points(pts, uv, prior, height=a.height)
+        prior = pose
+    if a.height is None and len(pts) < 40:
+        print(f'  only {len(pts)} pairs: height and tilt trade off -- measure the lens height '
+              f'and run again with --height')
+    r = project(pts, *pose) - uv
+    good = np.hypot(r[:, 0] / 2, r[:, 1]) < 40
+    rng = np.hypot(pts[:, 0] - CAM_X, pts[:, 1])
+    rows = float(np.median(np.abs(r[good, 1])))
+    print(f'{a.pairs}: {len(pts)} box/LiDAR pairs from {len(seen)} frames ({good.sum()} agree), '
+          f'blocks {rng.min():.1f}-{rng.max():.1f} m; foot rows off {rows:.1f} px median')
+    print(f'    camera_height: {pose[0]:.3f}\n    camera_pitch_deg: {math.degrees(pose[1]):.1f}\n'
+          f'    camera_yaw_deg: {math.degrees(pose[2]):.1f}')
+    return pose
+
+
 def load(obs):
     frames = []
     for path, feet in obs['frames'].items():
@@ -91,6 +201,9 @@ def load(obs):
 
 
 def main():
+    if sys.argv[1] == 'auto':
+        auto(sys.argv[2:])
+        return
     if sys.argv[1] == 'list':
         scan = np.load(sys.argv[2])
         for c in clusters(scan):
@@ -127,11 +240,17 @@ def _self_check():
         blocks.append((c, tuple(np.median(project(c, *pose), 0) + rng.normal(0, 1, 2))))
     h, p, yw = fit_pose(blocks)
     assert abs(h - 0.13) < 0.01 and abs(math.degrees(p) + 6) < 0.6 and abs(math.degrees(yw) - 2) < 0.6
+    pts = np.array([[x, y] for x in (1.0, 1.6, 2.3) for y in (-0.5, 0.0, 0.5)])
+    uv = project(pts, *pose) + rng.normal(0, 2, (len(pts), 2))
+    uv[0] += (0, 120)                                   # one wrong pairing
+    h, p, yw = fit_points(pts, uv)
+    assert abs(h - 0.13) < 0.01
+    assert abs(math.degrees(p) + 6) < 0.5 and abs(math.degrees(yw) - 2) < 0.5
 
 
 if __name__ == '__main__':
     if len(sys.argv) < 3:
         _self_check()
-        print('self-check ok; usage: list FRAME.npy | fit OBS.json')
+        print('self-check ok; usage: list FRAME.npy | fit OBS.json | auto PAIRS_DIR')
     else:
         main()

@@ -33,9 +33,10 @@ def generate_launch_description():
         'shadow_mode': 'false',
         'enable_motor_output': 'true',
         'use_camera': 'false',
-        # plan round what the camera finds; false (default until proven on the
-        # rover) = watch only: it still detects and draws on http://<pi>:8080/
-        'camera_hazards': 'false',
+        # plan round what the camera finds (operator 2026-11-19: the next run
+        # uses the camera); false = watch only: it still detects and draws on
+        # http://<pi>:8080/
+        'camera_hazards': 'true',
         # save raw frames + scans here (training data); '' = off
         'frame_dump': '',
     }

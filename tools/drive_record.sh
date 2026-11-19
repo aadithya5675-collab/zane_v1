@@ -1,6 +1,6 @@
 #!/bin/bash
 # A recorded seek drive: the launch, a bag and the camera's frame + scan pairs.
-#   bash tools/drive_record.sh start NAME [camera_hazards=false]
+#   bash tools/drive_record.sh start NAME [camera_hazards=true]  (false = camera watch-only)
 #   bash tools/drive_record.sh stop
 # NAME -> ~/pairs/NAME (marker_node frame_dump), ~/bags/NAME, /tmp/seek_NAME.log.
 # Runs in tmux sessions "seek" and "bag"; stop sends Ctrl-C to both (the
@@ -9,7 +9,7 @@ set -u
 case "${1:-}" in
 start)
     NAME=$2
-    HAZ=${3:-false}
+    HAZ=${3:-true}
     tmux kill-session -t lidar 2>/dev/null
     tmux kill-session -t seek 2>/dev/null
     tmux kill-session -t bag 2>/dev/null

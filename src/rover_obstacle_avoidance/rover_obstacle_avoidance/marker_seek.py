@@ -92,6 +92,7 @@ from rover_obstacle_avoidance.scan_geometry import (free_distance,
                                                     lane_obstruction,
                                                     nearest_open_heading,
                                                     pivot_clearance)
+from rover_obstacle_avoidance.scan_odometry import ScanOdometry
 
 WAIT = 'WAIT'
 SEARCH = 'SEARCH'
@@ -226,6 +227,15 @@ class SeekConfig:
         # course, gaps 3.5 cm a side, the camera's copies closed them). Craters
         # (the LiDAR cannot see a hole) and rocks under its scan plane stay.
         self.hazard_lidar_gate = 0.15  # m
+        # Position from LiDAR scan matching (scan_odometry.py) instead of the
+        # commanded speed, which the real rover does not make (0.069 m/s for
+        # 0.12 on 2026-11-06): what the camera saw stays where it was once it
+        # leaves the frame. Falls back to the command when a scan will not match.
+        self.lidar_odometry = False
+        # With lidar_odometry: a sidestep leg's length measured, not counted
+        # from the command -- on a tired battery the rover makes ~0.6x the
+        # commanded speed and counted legs turn back before they are past.
+        self.measured_legs = True
         self.backup_distance = 0.15    # m
         self.max_backups = 3           # in a row, before waiting
         self.stall_time = 3.0          # s driving with the scan unchanged
@@ -331,7 +341,7 @@ class _Leg:
         self.alpha = alpha             # rad off the target, unsigned
         self.lane0 = lane0             # m of target lane when planned
         self.cost = cost
-        self.driven = 0.0              # m so far (commanded speed x time)
+        self.driven = 0.0              # m so far: measured, or commanded x time
 
 
 class MarkerSeeker:
@@ -361,8 +371,11 @@ class MarkerSeeker:
         self._yaw = None
         self._rate = 0.0
         self._yaws = deque()
-        # Dead-reckoned position (gyro frame, m) and the board's, if found.
+        # Position (gyro frame, m) -- dead-reckoned, or scan-matched with
+        # lidar_odometry -- and the board's, if found.
         self._pose = [0.0, 0.0]
+        self._odometry = ScanOdometry() if self.config.lidar_odometry else None
+        self._moved = (0.0, 0.0)       # m, gyro frame: the last cycle's motion
         self._last_linear = 0.0
         self._marker_xy = None
         self._last_seen = None
@@ -428,11 +441,17 @@ class MarkerSeeker:
             self._last_linear = 0.0
             return self._stop(self.state, self.status)
         yaw = normalise_angle(float(yaw))
+        before = (self._pose[0], self._pose[1])
         if self._yaw is not None and self._last_linear:
             # No encoders: the last command, along the measured heading.
             mid = self._yaw + 0.5 * normalise_angle(yaw - self._yaw)
             self._pose[0] += self._last_linear * dt * math.cos(mid)
             self._pose[1] += self._last_linear * dt * math.sin(mid)
+        if self._odometry is not None:
+            matched = self._odometry.step(points, yaw, self._pose)
+            if matched is not None:
+                self._pose[0], self._pose[1] = matched
+        self._moved = (self._pose[0] - before[0], self._pose[1] - before[1])
         self._note_yaw(yaw)
         self._n_lidar = points.shape[0]
         self._lidar_now = points
@@ -927,7 +946,12 @@ class MarkerSeeker:
             self._blocked_ahead = True
             return self._start_settle(None, 'not moving on the sidestep: '
                                             'planning again')
-        if self._executed:
+        if self._odometry is not None and cfg.measured_legs:
+            # what it really drove along the leg (2026-11-06: 0.069 m/s real
+            # for 0.12 commanded)
+            leg.driven += (self._moved[0] * math.cos(leg.heading)
+                           + self._moved[1] * math.sin(leg.heading))
+        elif self._executed:
             leg.driven += pc.forward_speed * self._dt
         if leg.driven > 0.10:
             self._backups = 0

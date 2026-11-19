@@ -161,3 +161,67 @@ Decisions taken on the way:
 * **Simulated arena with the new detector** (5 seeds, camera on, craters not passed on):
   5/5 reach the excavation zone, 0 rock contacts, 1440/1500 -- the 3 crater crossings are the
   "obstacles only" choice (LiDAR-only had the same 3). At 416: 2/2 seeds, 0 contacts.
+
+## Replay of the real drives (2026-11-19): straight to the camera run
+
+The operator wants the next run to steer by the camera, so before switching it on, every
+2026-11-06 drive was replayed through the rover's own camera code (`tools/replay_camera.py`:
+HazardDetector -> CameraGround -> hazard_groups, OpenCV 5 like the Pi, 416 px, conf 0.4) and
+each camera obstacle scored against the LiDAR scan saved with its frame (paver blocks are tall
+enough for the LiDAR, so its clusters are the truth):
+
+| Drive (pose) | Camera obstacles on a block | Phantoms | Range error (median) |
+|---|---|---|---|
+| L1, unseen layout (by-eye pose 0.134 m / -11.0 / -1.0) | 136 / 141 | 5 (the same block, 0.31-0.41 m off) | -0.046 m |
+| L1 (auto-fitted pose 0.128 / -10.1 / -0.6) | 134 / 135 | 1 | -0.022 m |
+| L2 start, by-eye -3.5 deg (the hinge had really moved to ~-1) | 10 / 18 | 8 | -0.055 m, IQR +-6 cm |
+| L2 start, auto-fitted (0.112 / -1.2 / -0.1) | 8 / 10 | 2 | +0.001 m |
+| L2 later frames (-11) | 79 / 79 | 0 | -0.068 m |
+| drive 4, drive 1 (in training) | 240 / 240, 162 / 164 | 0, 2 | -0.009, -0.010 m |
+
+* **Camera lag is not a problem**: the bearing error against the turn rate (scan-to-scan
+  rotation) gives the frame within -0.16..+0.05 s of the scan on every drive -- never older,
+  and the navigator already places hazards with the gyro heading of the frame's stamp.
+* **The pose is the risk**: a 2 deg tilt error moves blocks 10+ cm and adds obstacles where
+  nothing is. Hence `tools/fit_camera_pose.py auto PAIRS`: the detector boxes the blocks, each
+  box is paired with the one isolated LiDAR block in its columns (columns hardly depend on the
+  tilt), one pose is fitted to all the box bottoms (clipped residuals). It matches the by-eye
+  fit on drive 4 to 4 mm / 0.0 / 0.3 deg and beats it on L1 and L2 (table). A single standing
+  frame has too few blocks (2-3): capture three views, turning the rover by hand.
+* **Dead reckoning was the hidden one**: the seek placed everything (camera hazards out of view,
+  the marker) and measured its sidestep legs by commanded speed x time; the real rover makes
+  0.069 m/s for 0.12. New `scan_odometry.py`: each scan matched to a keyframe, translation only,
+  heading from the gyro; a keyframe point on a surface counts only across it (thinned
+  point-to-point matching slid along walls: a sparse-wall test read -1 cm for +5 cm), a point on
+  none (posts, legs, corners) counts in full, a direction nothing constrains keeps the command's
+  guess; falls back to the command when a scan will not match; ~1.6 ms a scan on the laptop.
+  Replayed on the five bags against real_path.py's scan-to-map path
+  (`sim/gazebo/tools/odometry_check.py`):
+
+  | Bag | Dead reckoning error median / max | LiDAR odometry median / max |
+  |---|---|---|
+  | drive1 | 1.48 / 2.78 m | 0.02 / 0.05 m |
+  | drive4 | 2.09 / 3.84 m | 0.00 / 0.02 m |
+  | drive2 (under the desks, where the reference itself loses track) | 0.46 / 0.72 m | 0.06 / 0.10 m |
+  | L1 | 0.15 / 0.26 m | 0.01 / 0.03 m |
+  | L2 | 0.19 / 0.43 m | 0.01 / 0.05 m |
+
+  The reference is scan matching too, so this is agreement with the map-based path, not ground
+  truth; in the lab there is plenty to match. On by default (`seek_lidar_odometry: true`), and
+  with it the sidestep legs are measured, not counted from the command.
+* **Closed loop at the real rover's speed** (course_sim, `speed_scale=0.575`): the crater course
+  with the camera on -- dead reckoning 2.6 m out, drives into the crater; LiDAR odometry 0.09 m
+  out, goes round and arrives. The drive-10 course: 64 s with a back-off and an extra sidestep
+  by the command, 53 s and none measured; drive 12: nine sidesteps against four. At full speed
+  both arrive alike. (`test_at_the_real_rovers_speed_lidar_odometry_keeps_the_crater_in_place`,
+  `test_the_real_courses_with_lidar_odometry`.)
+* **Simulation with camera + LiDAR odometry + measured legs** (the defaults now, the twin's ESC
+  at the real 0.069 m/s for 0.12): arena 5 seeds -- 5/5 reach the excavation zone, 1440/1500,
+  0 rock contacts, 3 crater crossings (craters are not passed to the navigator: the same
+  scoreboard as every camera batch). One seed-7 run backed off 24 times on the way (still
+  300/300); rerun, it was clean (73 s, no back-off) and with `seek_measured_legs: false` 76 s
+  with 14 legs that "ran long" -- run-to-run spread, not the legs. Lab twins with the camera on:
+  0 contacts on both layouts (`lab_course` 3.5 m driven, `lab_course4` 2.6 m in 70 s), as with
+  dead reckoning. Package tests: 412 pass.
+* Not shown by any of this: low rocks (the LiDAR cannot see them, so no truth in the lab), the
+  arena's lighting and floor, the Pi's time at 416 px.
