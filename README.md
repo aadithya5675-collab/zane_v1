@@ -1,4 +1,46 @@
-# Zane v1 (Rover Obstacle Avoidance)
+<h1 align="center">Zane v1</h1>
+
+<p align="center">
+  Map-free LiDAR + gyro navigation for a skid-steer rover on ROS 2 Jazzy, with a MuJoCo / Unreal simulator of the Caterpillar Autonomy Challenge arena.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/ROS_2-Jazzy-70a5fd?style=for-the-badge&logo=ros&logoColor=white&labelColor=1a1b27" alt="ROS 2 Jazzy">
+  <img src="https://img.shields.io/badge/Python-3-bf91f3?style=for-the-badge&logo=python&logoColor=white&labelColor=1a1b27" alt="Python">
+  <img src="https://img.shields.io/badge/Raspberry_Pi-5-70a5fd?style=for-the-badge&logo=raspberrypi&logoColor=white&labelColor=1a1b27" alt="Raspberry Pi 5">
+  <img src="https://img.shields.io/badge/MuJoCo-simulation-bf91f3?style=for-the-badge&labelColor=1a1b27" alt="MuJoCo">
+  <img src="https://img.shields.io/badge/Unreal_Engine-5-70a5fd?style=for-the-badge&logo=unrealengine&logoColor=white&labelColor=1a1b27" alt="Unreal Engine 5">
+  <img src="https://img.shields.io/badge/tested_with-pytest-bf91f3?style=for-the-badge&logo=pytest&logoColor=white&labelColor=1a1b27" alt="pytest">
+</p>
+
+<p align="center">
+  <img src="sim/media/unreal_arena_tour.jpg" alt="Zane rover in the Unreal Engine render of the challenge arena" width="820">
+</p>
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Repository Layout](#repository-layout)
+- [Package Contents](#package-contents)
+- [How the Planner Works](#how-the-planner-works)
+- [Build](#build)
+- [Test](#test)
+- [Wiring](#wiring)
+- [Run](#run)
+- [Safety Interlocks](#safety-interlocks)
+- [LiDAR Scan Mode](#lidar-scan-mode)
+- [Performance](#performance)
+- [Tools](#tools)
+- [Tuning](#tuning)
+- [Known Limitations](#known-limitations)
+- [Arena Simulator](#arena-simulator)
+- [Candidate Algorithms (`test_cases/`)](#candidate-algorithms-test_cases)
+- [Status](#status)
+- [Author](#author)
+
+## Overview
 
 ROS 2 (Jazzy) package for the Zane v1 rover: LiDAR-driven obstacle avoidance
 and autonomous local navigation, with no map and no SLAM.
@@ -9,7 +51,31 @@ not decoration -- the planner reasons about the real oriented rectangle, so
 the inscribed radius (0.25 m) and the circumscribed radius (0.372 m) differ
 enough to change what it will and will not attempt.
 
-## Contents
+The rover is being built for the **Caterpillar Autonomy Challenge**: a 9 × 5 m
+arena of tilled dry sand where the robot crosses an obstacle zone of boulders
+and craters, digs sand in an excavation zone, carries it, and builds a berm in
+a construction zone. Hardware is a Raspberry Pi 5, an RPLIDAR, an MPU6050
+(GY-521, gyro only), a front webcam and a two-channel brushed ESC driving four
+motors in skid steer. See [`HANDOFF.md`](HANDOFF.md) for the full rules
+summary and project history.
+
+## Repository Layout
+
+```
+src/rover_obstacle_avoidance/   production ROS 2 package (runs on the Pi)
+  config/rover_params.yaml      every tunable, with the reasoning in comments
+  launch/                       rover_navigation.launch.py
+  test/                         unit + closed-loop tests (2-D kinematic sim)
+src/sllidar_ros2/               Slamtec RPLIDAR ROS 2 driver
+sim/                            MuJoCo arena simulator (+ Unreal Engine view)
+test_cases/                     candidate algorithms, simulated, not wired in
+tools/                          bench and diagnostic scripts
+udev/                           udev rules for PWM and the RPLIDAR
+docs/                           arena specification
+HANDOFF.md                      project handover notes
+```
+
+## Package Contents
 
 ### Autonomous navigation (the current stack)
 * `rover_geometry.py` — footprint, clearance, collision and trajectory
@@ -43,7 +109,7 @@ while the command stream knows the wheels are turning.
 * `rover_teleop.py` — keyboard teleoperation.
 * `image_processing_node.py` — camera processing.
 
-## How the planner works
+## How the Planner Works
 
 Each cycle it proposes a set of constant-twist manoeuvres — drive straight,
 arc left or right at four radii, pivot on the spot either way, reverse
@@ -316,7 +382,7 @@ Pause without killing anything:
 ros2 topic pub --once /nav_enable std_msgs/Bool "{data: false}"
 ```
 
-## Safety interlocks
+## Safety Interlocks
 
 * **Shadow mode is on by default.** Clearing it is the single act that gives
   the planner authority to move the rover.
@@ -328,7 +394,7 @@ ros2 topic pub --once /nav_enable std_msgs/Bool "{data: false}"
 * **Hand detection**: while `/hand_detected` is true the rover holds still.
 * **`TRAPPED` stops rather than guesses** when nothing is feasible.
 
-## LiDAR scan mode
+## LiDAR Scan Mode
 
 Use **`Sensitivity`**. Measured on this unit on 2026-09-18:
 
@@ -386,7 +452,7 @@ touching first:
 
 Re-run the tests after tuning: the suite exercises whatever is in this file.
 
-## Known limitations
+## Known Limitations
 
 * **No drop-off detection.** A planar LiDAR cannot see stairs, table edges or
   kerbs. Never start the rover on a raised surface.
@@ -406,3 +472,67 @@ Re-run the tests after tuning: the suite exercises whatever is in this file.
   every turn afterwards, and `/imu/recalibrate` is the way out.
 * **The planner has no goal.** It drives forward, avoids what it meets, and
   eases back onto its original line. It is not navigating to anywhere.
+
+## Arena Simulator
+
+`sim/` is a physics model of the Caterpillar Autonomy Challenge arena and of
+this rover (built from the CAD export), so the autonomy stack can be driven
+thousands of times before it is driven once on sand. It wraps the
+**unmodified** production planner and the production duty map with a LiDAR,
+gyro and webcam model, an ArUco marker localiser, an A* route planner and a
+stage-1 mission controller (`LOCALIZE -> TO_EXCAVATION -> EXCAVATE -> TO_DUMP -> DUMP`).
+A second-generation 3D arena adds deformable M-sand, a bucket and servo, and
+an electrical drive and battery model; `sim/view_unreal.py` renders the same
+physics in Unreal Engine 5.
+
+```bash
+pip install mujoco trimesh opencv-python scipy pyyaml networkx
+python sim/run.py --layout diagram --plot out.png          # one episode
+python sim/run.py --viewer                                 # watch it live
+python sim/batch.py --seeds 0-11 --sheet grid.png          # many, in parallel
+python -m pytest sim/ -q
+```
+
+<p align="center">
+  <img src="sim/media/plot_diagram.png" alt="Two-cycle mission on the diagram layout" width="640">
+</p>
+
+On the diagram layout (seed 1) the simulated rover completed both cycles in
+366 s with no rock or wall contacts. Full documentation, modelling
+assumptions and honest limits are in [`sim/README.md`](sim/README.md) and
+[`sim/unreal/README.md`](sim/unreal/README.md).
+
+## Candidate Algorithms (`test_cases/`)
+
+Built and simulated ahead of hardware time and deliberately **not wired into
+`src/`** until proven on the rover:
+
+| Folder | Answers |
+|---|---|
+| `crater_detection/` | Can one tilted LiDAR see 40–50 cm craters? |
+| `speed_tuning/` | How fast can it cross without hitting things? |
+| `wall_filter/` | Can we prove we don't navigate by the walls? |
+| `localization/` | Where is the rover, with markers only behind it? |
+| `mission/` | Does a goal bearing actually get it there? |
+
+```bash
+python3 -m pytest test_cases/ -q
+```
+
+Details in [`test_cases/README.md`](test_cases/README.md).
+
+## Status
+
+From [`HANDOFF.md`](HANDOFF.md) (2026-09-24):
+
+- **Working in simulation:** obstacle avoidance on sand, IMU turns, route
+  planning around rocks, the virtual fence, marker localization within ~7 m,
+  and the full mission loop on the diagram layout.
+- **Open:** marker localization is the weak link on random fields; nothing in
+  `sim/` or `test_cases/` is wired into `src/` yet; craters are deferred to
+  stage 2 (tilted LiDAR); the GY-521 power connection needs fixing before the
+  IMU is re-validated on hardware.
+
+## Author
+
+**Aadithya G** - [@aadithya5675-collab](https://github.com/aadithya5675-collab)
