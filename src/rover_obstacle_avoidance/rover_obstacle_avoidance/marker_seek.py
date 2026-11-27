@@ -235,6 +235,12 @@ class SeekConfig:
         # 0.12 on 2026-11-06): what the camera saw stays where it was once it
         # leaves the frame. Falls back to the command when a scan will not match.
         self.lidar_odometry = False
+        # Obstacles from the camera alone (operator 2026-11-27): the LiDAR still
+        # measures position (lidar_odometry) but its returns are not planned
+        # round, except inside lidar_bumper m of it (a last-resort stop the
+        # camera cannot give: it sees nothing nearer than ~0.7 m). 0 = none.
+        self.camera_only_obstacles = False
+        self.lidar_bumper = 0.45
         # With lidar_odometry: a sidestep leg's length measured, not counted
         # from the command -- on a tired battery the rover makes ~0.6x the
         # commanded speed and counted legs turn back before they are past.
@@ -457,6 +463,8 @@ class MarkerSeeker:
                 self._pose[0], self._pose[1] = matched
         self._moved = (self._pose[0] - before[0], self._pose[1] - before[1])
         self._note_yaw(yaw)
+        if self.config.camera_only_obstacles:
+            points = points[np.hypot(points[:, 0], points[:, 1]) < self.config.lidar_bumper]
         self._n_lidar = points.shape[0]
         self._lidar_now = points
         if self.config.camera_hazards:
@@ -493,9 +501,10 @@ class MarkerSeeker:
             lidar = self._lidar_now
             keep = np.ones(len(points), dtype=bool)
             gate = self.config.hazard_lidar_gate
+            cfg_camera_only = self.config.camera_only_obstacles   # no LiDAR to defer to
             for g in np.unique(groups):
                 member = groups == g
-                if kinds[member][0] == 1 or not len(lidar):
+                if kinds[member][0] == 1 or not len(lidar) or cfg_camera_only:
                     continue                    # a crater: the LiDAR is blind to it
                 pts = points[member]
                 near = np.min(np.hypot(pts[:, None, 0] - lidar[None, :, 0],

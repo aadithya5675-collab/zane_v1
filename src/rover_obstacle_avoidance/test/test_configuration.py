@@ -57,6 +57,12 @@ def test_every_planner_setting_is_tunable():
     assert scalars, 'PlannerConfig has no scalar settings?'
 
 
+# Deliberate: the yaml carries the camera-only chassis measured 2026-11-27
+# (59 x 45 cm); the planner defaults keep the 51 x 46 cm rover the course
+# tests were laid out for.
+CHASSIS_2026_11_27 = {'length', 'width', 'front_extra'}
+
+
 def test_the_shipped_config_matches_the_planner_defaults():
     """Anything set in the yaml must be what the planner would have chosen.
 
@@ -67,7 +73,7 @@ def test_the_shipped_config_matches_the_planner_defaults():
     config = PlannerConfig()
     drifted = []
     for name, value in navigator_settings().items():
-        if not hasattr(config, name):
+        if not hasattr(config, name) or name in CHASSIS_2026_11_27:
             continue
         default = getattr(config, name)
         if isinstance(default, (tuple, list)):
