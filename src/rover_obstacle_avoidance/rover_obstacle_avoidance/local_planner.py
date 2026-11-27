@@ -126,6 +126,7 @@ class PlannerConfig:
         self.length = 0.42
         self.width = 0.46
         self.front_extra = 0.09
+        self.rear_extra = 0.0
         # 3 cm (operator, 2026-11-05), was 0: see rover_params.yaml.
         self.margin = 0.03
 
@@ -461,7 +462,8 @@ class LocalPlanner:
         self.config = config or PlannerConfig()
         self.footprint = Footprint(self.config.length, self.config.width,
                                    self.config.margin,
-                                   front_extra=self.config.front_extra)
+                                   front_extra=self.config.front_extra,
+                                   rear_extra=self.config.rear_extra)
         self.state = CRUISE
         self._committed = None
         self._commit_elapsed = 0.0

@@ -360,7 +360,8 @@ class MarkerSeeker:
         self.planner_config = planner_config or PlannerConfig()
         pc = self.planner_config
         self.footprint = Footprint(pc.length, pc.width, pc.margin,
-                                   front_extra=pc.front_extra)
+                                   front_extra=pc.front_extra,
+                                   rear_extra=pc.rear_extra)
         self.config = seek_config or SeekConfig()
         #: Marker heading in the gyro frame (rad); None until first seen --
         #: or the fallback heading while ``heading_only``.
