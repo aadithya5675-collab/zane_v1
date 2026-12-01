@@ -39,6 +39,13 @@ SOURCES = {
     'real_lab': ({0: 0, 1: 1, 2: 2}, {'trainval': [f'{D}/dataset_real1/images/train', f'{D}/dataset_real1/images/val'],
                                       'test': [f'{D}/dataset_real1/images/test']}),
     'sand_bg': ({}, {'sample': [f'{DS}/tregional-construction-sand-image-dataset/Dataset/Dataset']}),
+    # added after the first model; listed last so the splits above stay as they were
+    'mars_rocks': ({0: 0}, {'group': [f'{DS}/mars-rocks-detection/train/images']}),
+    'ai4mars': ({0: 0}, {'trainval': [f'{DS}/ai4mars-selected-6dhbj/train/images',   # 'Sand' patches dropped
+                                      f'{DS}/ai4mars-selected-6dhbj/valid/images'],
+                         'test': [f'{DS}/ai4mars-selected-6dhbj/test/images']}),
+    'lunar_render': ({0: 0}, {'trainval': [f'{DS}/lunar_rocks/trainval/images'],
+                              'test': [f'{DS}/lunar_rocks/test/images']}),
 }
 for real in sorted(glob.glob(os.path.join(DS, 'real_arena*'))):
     SOURCES[os.path.basename(real)] = ({0: 0, 1: 1, 2: 2, 3: 3}, {'group': [os.path.join(real, 'images')]})

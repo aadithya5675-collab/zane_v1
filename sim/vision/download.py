@@ -13,8 +13,12 @@ OUT = r'C:\Users\Aadithya\zane_ml\datasets'
 ROBOFLOW = [  # (workspace, project); latest version is taken
     ('jeevanathan', 'heap-detection'),
     ('ali-alsamty-vpw3s', 'saudi_improvement_eye'),
+    ('ritesh-laf7m', 'mars-rocks-detection'),        # rover-view Mars rocks
+    ('nakshatra-desai', 'stockpile-detection'),     # coal stockpiles -> heap
+    ('mars-rover-uwcnv', 'ai4mars-selected-6dhbj'),  # Mars navcam rocks, public domain
 ] + [tuple(a.split('/')) for a in sys.argv[1:]]   # extra workspace/project args
-KAGGLE = ['shuaebnixon/tregional-construction-sand-image-dataset']
+KAGGLE = ['shuaebnixon/tregional-construction-sand-image-dataset',
+          'romainpessia/artificial-lunar-rocky-landscape-dataset']  # 5.4 GB: ground-level lunar renders + rock boxes
 
 
 def roboflow_key():
