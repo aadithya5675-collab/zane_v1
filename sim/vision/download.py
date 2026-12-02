@@ -41,11 +41,14 @@ def main():
         if os.path.isdir(dest):
             print('have', name)
             continue
-        project = rf.workspace(ws).project(name)
-        version = max(project.versions(), key=lambda v: int(str(v.version).split('/')[-1]))
-        print(f'{ws}/{name}: v{version.version}, licence: {getattr(project, "license", "?")}, '
-              f'classes: {getattr(project, "classes", "?")}')
-        version.download('yolov11', location=dest)
+        try:
+            project = rf.workspace(ws).project(name)
+            version = max(project.versions(), key=lambda v: int(str(v.version).split('/')[-1]))
+            print(f'{ws}/{name}: v{version.version}, licence: {getattr(project, "license", "?")}, '
+                  f'classes: {getattr(project, "classes", "?")}')
+            version.download('yolov11', location=dest)
+        except Exception as e:                   # no downloadable version, removed, ...: skip it
+            print(f'{ws}/{name}: SKIPPED ({type(e).__name__}: {str(e)[:120]})')
     import kaggle
     kaggle.api.authenticate()
     for ref in KAGGLE:

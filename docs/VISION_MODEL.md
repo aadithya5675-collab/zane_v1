@@ -2,104 +2,157 @@
 
 One YOLO11n detector, four classes: **0 rock, 1 crater, 2 obstacle** (the
 column, blocks), **3 heap** (heaped / excavated sand, a dumped pile, a built
-berm). Flat sand is background. Model: **`src/rover_obstacle_avoidance/models/arena_v2_416x256.onnx`**
-(v2, more public rock data and 3x the heap renders; v1 `arena_yolo11n_416x256.onnx` kept for comparison) (10.5 MB,
-same input and output layout as the deployed `hazards_yolo11n_416x256.onnx`,
+berm). Flat sand is background. Model: **`src/rover_obstacle_avoidance/models/arena_v4_416x256.onnx`**
+(10.5 MB, same input and output layout as the deployed `hazards_yolo11n_416x256.onnx`,
 plus one class). Not wired into the rover yet.
+
+Versions kept in `models/` for comparison: v1 `arena_yolo11n` (synthetic + public), v2
+(+ public rocks, 3x MuJoCo heaps), v3 (**real images only**: Gazebo and MuJoCo renders
+removed, real heap photos added), **v4** (v3 + two ground-level crater sets).
+
+**Role on the rover:** the LiDAR is coming back for obstacles, so the camera's job is
+the hazards the LiDAR cannot see: **craters** first, then heaps and low rocks. The
+obstacle class stays in the model (it costs nothing) but is not what it is tuned for.
 
 ## Why heap is a 4th detection class
 - **One forward pass**, no extra Pi time (measured below: same speed as the 3-class model).
 - Boxes feed straight into the existing `camera_ground` foot-of-box → ground-point pipeline,
   so a heap becomes a remembered area like a rock, without new plumbing.
-- The heap sources (public + MuJoCo renders) are box-labelled; a seg head would need
-  masks that do not exist yet, and costs ~20-30% more time on the Pi.
+- The heap sources are box-labelled; a seg head would need masks that do not exist
+  yet, and costs ~20-30% more time on the Pi.
 - A per-patch classifier needs a second model and a second pass.
 - Limit: a box over-covers an elongated windrow. If the planner needs the heap's
   outline, YOLO11n-seg is the upgrade; labels would then need polygons.
 
-## Datasets
+## Datasets (v4)
+
+All real photos, except the lunar renders (Kaggle, not ours; neither Gazebo nor MuJoCo).
 
 | source | what | licence | used as | train / val / test |
 |---|---|---|---|---|
-| synth_gazebo | Gazebo 2026 arenas, rocks/craters/column on flat sand (`sim/gazebo/tools/gen_dataset.py`, existing) | ours | rock, crater, obstacle | 1634 / 181 / 285 |
-| synth_heaps | MuJoCo arena (`sim/arena3d.py`): tilled bed + dumped piles + rocks, real camera geometry (`sim/vision/gen_heaps.py`, 90 arenas, seeds 5000-5089) | ours | rock, heap | 2640 / 360 / 600 |
-| real_lab | real webcam, lab block course (`dataset_real1`, existing) | ours | obstacle | 1063 / 118 / 18 |
+| real_lab | real webcam, lab block course (`dataset_real1`, ours) | ours | obstacle | 1063 / 118 / 18 |
 | [Lunabotics Computer Vision](https://universe.roboflow.com/carlos-ssyrh/lunabotics-computer-vision-vjhkj) | ground-level sand craters and rocks | CC BY 4.0 | Rock→rock, crater→crater | 481 / 53 / 48 |
-| [heap-detection](https://universe.roboflow.com/jeevanathan/heap-detection) | material piles | CC BY 4.0 | Asphalt, Gravel, Sand, Temporary Soil→heap; images with Hay dropped | 272 / 31 / 12 |
+| [Craters (lunar, ground level)](https://universe.roboflow.com/muhammad-hussnain-jyzx1/craters-rlxrd) | Chang'e / Apollo surface photos | CC BY 4.0 | crater, rock; 46 frames shared with change_rover left out | 995 / 101 / 71 |
+| [Crater detection (sand)](https://universe.roboflow.com/adi-6q0yr/crater-detection-egcg1) | craters dug in sand, competition-style | CC BY 4.0 | Crater→crater; images with the orange cylinder left out | 72 / 8 / 8 |
+| [Earth (Chang'e rover)](https://universe.roboflow.com/spaceworkspace/earth-boq7a) | Yutu rover camera | CC BY 4.0 | crater, rock; artifact, rocky region, slope dropped | 305 / 33 / 30 |
+| [Piled Materials](https://universe.roboflow.com/dataset-piled-materials/piled-materials) | ground-level sand and gravel piles | CC BY 4.0 | Rock (gravel pile), Sand→heap | 888 / 98 / 109 |
+| [Materials (M-Sand, Jalli)](https://universe.roboflow.com/hatsih/materials-vtwnz) | M-sand and crushed-stone piles, close | CC BY 4.0 | heap | 310 / 34 / 29 |
+| [Gravel (Brokk40)](https://universe.roboflow.com/brokk40-project/gravel-bkqot) | low gravel piles on a lab floor, robot-arm view | CC BY 4.0 | Gravel→heap; Marker dropped | 1013 / 112 / 99 |
+| [Pile detection](https://universe.roboflow.com/yolodatagen/pile-detection) | quarry gravel piles from a wheel-loader cab | CC BY 4.0 | pile of gravel→heap; anchor dropped | 45 / 4 / 0 (consecutive video frames: train only) |
+| [heap-detection](https://universe.roboflow.com/jeevanathan/heap-detection) | material piles | CC BY 4.0 | Asphalt, Gravel, Sand, Temporary Soil→heap; images with Hay dropped | 274 / 29 / 12 |
 | [Mars rocks detection](https://universe.roboflow.com/ritesh-laf7m/mars-rocks-detection) (v4) | Mars rover-eye rocks on sand; only the larger rocks are boxed | CC BY 4.0 | rock | 204 / 27 / 45 |
-| [AI4MARS-Selected](https://universe.roboflow.com/mars-rover-uwcnv/ai4mars-selected-6dhbj) | Curiosity navcam, greyscale | Public Domain | Rock→rock; 'Sand' patch boxes dropped (flat sand is background) | 83 / 9 / 10 |
-| [Artificial Lunar Landscape (Kaggle)](https://www.kaggle.com/datasets/romainpessia/artificial-lunar-rocky-landscape-dataset) | ground-level lunar renders, 720x480 (`sim/vision/convert_lunar.py`: 3000 of 9766, flagged frames out, boxes from the authors' clean masks, blobs >= 14x10 px) | **CC BY-NC-SA 4.0** (non-commercial, share-alike) | rock | 2430 / 270 / 300 |
-| [Regional sand (Kaggle)](https://www.kaggle.com/datasets/shuaebnixon/tregional-construction-sand-image-dataset) | close-up sand texture | **CC BY-NC 4.0** (non-commercial: fine for the competition, not for a product) | background (no boxes), 100 per region | 480 / 60 / 60 |
+| [AI4MARS-Selected](https://universe.roboflow.com/mars-rover-uwcnv/ai4mars-selected-6dhbj) | Curiosity navcam, greyscale | Public Domain | Rock→rock; 'Sand' patch boxes dropped | 83 / 9 / 10 |
+| [Artificial Lunar Landscape (Kaggle)](https://www.kaggle.com/datasets/romainpessia/artificial-lunar-rocky-landscape-dataset) | ground-level lunar renders (`sim/vision/convert_lunar.py`: 3000 of 9766, flagged frames out, boxes from the authors' clean masks) | **CC BY-NC-SA 4.0** | rock | 2430 / 270 / 300 |
+| [Regional sand (Kaggle)](https://www.kaggle.com/datasets/shuaebnixon/tregional-construction-sand-image-dataset) | close-up sand texture | **CC BY-NC 4.0** | background (no boxes) | 480 / 60 / 60 |
 
-Looked at and **not used** (`sim/vision/download.py` fetches them all):
-- [saudi_improvement_eye](https://universe.roboflow.com/ali-alsamty-vpw3s/saudi_improvement_eye) (CC BY 4.0):
-  street scenes. Potholes in asphalt are a poor crater analogue and would teach a road domain.
-- crater-and-boulder (projects-cvr), crater-and-boulder-detection (tejas): orbital lunar imagery,
-  the wrong viewpoint.
-- cobble-boulder-detection (clarovia): greyscale, off-domain.
-- rock-fhwws (hariprasad): whole gravel fields boxed as one "ROCK".
-- [stockpile-detection](https://universe.roboflow.com/nakshatra-desai/stockpile-detection) (CC BY 4.0):
-  coal stockpiles, all aerial drone views. No public ground-level heap set beyond heap-detection was found.
-- The lunar set's own `bounding_boxes.csv`: misses many plain foreground rocks, so its masks are used instead.
-- Roboflow sets with no downloadable version (suparo_updated) or under 100 images were skipped.
+8,643 training images. Each source is split with its own seed (`merge.py`), so adding or
+removing a source does not reshuffle the others.
+
+**Removed in v3** (generators kept, no longer merged): synth_gazebo (Gazebo arenas,
+`sim/gazebo/tools/gen_dataset.py`) and synth_heaps (MuJoCo arenas, `sim/vision/gen_heaps.py`).
+
+Looked at and **not used** (`sim/vision/download.py` fetches the ones it lists):
+- Orbital crater sets (wrong viewpoint): crater-and-boulder (projects-cvr, tejas), craters-clxwc,
+  craters-eqlql (JPL), craters-tyshx, crater-detection_v8, craters-plz3b, craters-detector,
+  crater-ktbce, craters-who0w, Mars/Lunar Crater, ISRO craters-boulders.
+- Holes and pits: hole-asvqj (sinkholes, mines, manholes), pit-detection (asphalt potholes),
+  pits-3 (orbital and ground mixed), saudi_improvement_eye (street potholes).
+- Heaps: stockpile-detection and stockpile-m09ek (aerial), soil-3 and soil-5 (Shutterstock
+  previews, likely the same pool as heap-detection: leakage risk), m-sand (AI-generated and
+  duplicates), aggregate sets (texture close-ups, truck beds), gravel-eapsy (roads),
+  pile-suut8 (drawings), heap-vs-non-heap (jewellery).
+- Rocks: cobble-boulder-detection (greyscale, off-domain), rock-fhwws (gravel fields as one box),
+  the lunar set's own `bounding_boxes.csv` (misses foreground rocks).
+- Kaggle had no heap or ground-level crater sets.
 
 CC BY means credit is owed: keep this table with the model.
 
 ## Results (held-out test split per source, mAP50)
 
-Both models scored on the same v2 splits (test images never trained on by either; v1 never
-saw the three new sources at all, so its 0.0x there is "never trained on it", not noise).
+v3 and v4 scored on the same v4 splits; no test image was trained on by either.
 
-| source | images | v1 rock | v2 rock | crater v1→v2 | obstacle v1→v2 | heap v1→v2 | all v1 → **v2** |
-|---|---|---|---|---|---|---|---|
-| lunar_render | 300 | 0.02 | 0.79 | - | - | - | 0.02 → **0.79** |
-| mars_rocks | 45 | 0.05 | 0.69 | - | - | - | 0.05 → **0.69** |
-| ai4mars | 10 | 0.00 | 0.46 | - | - | - | 0.00 → **0.46** |
-| lunabotics | 48 | 0.92 | 0.97 | 0.93→0.95 | - | - | 0.92 → **0.96** |
-| real_lab | 18 | - | - | - | 0.95→0.99 | - | 0.95 → **0.99** |
-| synth_heaps (unseen arenas) | 600 | 0.90 | 0.91 | - | - | 0.93→0.94 | 0.91 → **0.93** |
-| synth_gazebo | 285 | 0.99 | 0.99 | 0.94→0.93 | 0.95→0.93 | - | 0.96 → **0.95** |
-| heaps_public | 12 | - | - | - | - | 0.93→0.92 | 0.93 → **0.92** |
-| sand_bg (no objects) | 60 | | | | | | false alarms 1/60 → 1/60 at conf 0.25 |
+| source | images | v3 | **v4** |
+|---|---|---|---|
+| sand_craters | 8 | crater 0.39 | **crater 0.97** |
+| lunar_craters | 71 | rock 0.18, crater 0.26 | **rock 0.43, crater 0.59** |
+| change_rover | 30 | rock 0.57, crater 0.46 | **rock 0.64, crater 0.62** |
+| lunabotics | 48 | rock 0.87, crater 0.93 | **rock 0.90, crater 0.94** |
+| piled_materials | 109 | heap 0.95 | **heap 0.96** |
+| msand_jalli | 29 | heap 0.98 | **heap 0.99** |
+| lab_gravel | 99 | heap 0.99 | **heap 0.99** |
+| heaps_public | 12 | heap 0.92 | **heap 0.94** |
+| real_lab | 18 | obstacle 0.99 | **obstacle 0.99** |
+| lunar_render | 300 | rock 0.79 | rock 0.78 |
+| mars_rocks | 45 | rock 0.64 | rock 0.62 |
+| ai4mars | 10 | rock 0.37 | rock 0.41 |
+| sand_bg (no objects) | 60 | false alarms 1/60 | **0/60** (conf 0.25) |
 
-v2: 100 epochs, 416 px, RTX 4060, ~85 min, 9,300 training images (v1: 4,800).
-Rock on real photos of other places is where v2 gained; the arena-like sources held or
-moved within noise (Gazebo -0.01, heaps_public 12 images).
+v2 (synthetic heaps) against v3 (real heaps) on the v3 splits: heap 0.79→0.95 on
+piled_materials, 0.46→0.98 on msand_jalli, 0.09→0.99 on lab_gravel, and v2 called
+49 heaps "crater" at conf 0.4 where v3 called none.
+
+### Craters at the rover's threshold
+
+`evaluate.py` also counts craters found at `hazard_conf` 0.4 (the rover's setting): a
+crater counts as found if a crater box overlaps it by IoU >= 0.3.
+
+| source | craters | v4 found | recall | false craters |
+|---|---|---|---|---|
+| sand_craters | 58 | 53 | **0.91** | 0 |
+| lunabotics | 42 | 37 | **0.88** | 3 |
+| lunar_craters | 164 | 89 | 0.54 | 22 |
+| change_rover | 12 | 4 | 0.33 | 2 |
+| non-crater test sets (heaps, sand, lab, rocks) | 0 | - | - | **0** |
+
+The two sand sets, the nearest thing to the arena, find about 9 in 10 craters per
+frame. The lunar photos are harder (many small, far, low-contrast craters). With the
+rover's 2-frame confirmation, a crater found in 9 of 10 frames is missed for a whole
+approach only rarely, but that is an estimate from single frames, not a drive.
+
+Lowering the crater threshold buys little on the sand sets (0.3: sand 55/58, lunabotics
+38/42) and doubles false craters (27 → 54 over all sets, nearly all on lunar photos).
+**Keep 0.4.**
+
+v4: 100 epochs, 416 px, RTX 4060, ~60 min (run cut at epoch 82 and resumed with
+`train.py --resume`).
 
 ## Pi 5 timing
-`sim/vision/evaluate.py` times both ONNX files with OpenCV dnn 5.1 (4 threads) on the
-dev PC: v1 16.0 ms vs deployed 16.4 ms; re-run for v2 (same network, only the weights differ) 29.7 vs 30.3 ms on a busier PC. The deployed model takes 57 ms on the Pi 5, so
-the new one is **~55 ms, about 18 Hz** for inference alone. Even with capture and
-decode that is well over the 3 Hz target. **No Hailo HAT needed.** Not yet timed on
-the Pi itself (it was not touched): run `evaluate.py`'s `cpu_ms` there to confirm.
+`sim/vision/evaluate.py` times the new ONNX next to the deployed one with OpenCV dnn
+(4 threads) on the dev PC; v4 and the deployed model are the same network size
+(29.2 vs 29.1 ms on a busy PC, 16.0 vs 16.4 ms on an idle one). The deployed model takes
+57 ms on the Pi 5, so v4 is **~57 ms, about 17-18 Hz** for inference alone, well over the
+3 Hz target. **No Hailo HAT needed.** Not yet timed on the Pi itself: run
+`evaluate.py`'s `cpu_ms` there to confirm.
 
 ## Adding real frames (the recreated arena)
 1. Film with the rover's webcam on the rover (same height and tilt). Mix lighting,
-   both zones, heaps close and far, the column, every boulder.
+   both zones, heaps close and far, every boulder, and **drive up to every crater**
+   from several directions: that footage is the crater test that counts.
 2. `python sim/vision/prelabel.py <video.mp4> <recording>` (no underscores in the name):
    frames at 2 fps into `datasets/real_arena_<recording>/`, pre-labelled by this model.
 3. Correct the boxes in any YOLO-txt labeller. Simplest: `pip install labelImg`, open
    the images folder, set the save dir to `labels/`, YOLO format, classes in this
    order: rock, crater, obstacle, heap. Or upload images + txt to a Roboflow project.
-   Draw a box per heap/berm; leave flat sand unboxed.
+   Draw a box per crater, heap or berm; leave flat sand unboxed.
 4. `python sim/vision/merge.py` (picks up every `real_arena*` folder and holds out whole
    recordings as `test_real_arena_<name>`), then
-   `python sim/vision/train.py --init C:/Users/Aadithya/zane_ml/runs/arena_v2/weights/best.pt --epochs 30 --name arena_ft`
-   (about 10 min), then `evaluate.py` on the result.
+   `python sim/vision/train.py --init C:/Users/Aadithya/zane_ml/runs/arena_v4/weights/best.pt --epochs 30 --name arena_ft`
+   (about 10 min), then `evaluate.py` on the result: its crater table gives recall at
+   the rover threshold per recording.
 
 ## Honest limits
-- **No real arena frames yet.** Every high score is on synthetic arenas, a different
-  real place (lab, Lunabotics pit) or internet photos. Expect a real-arena drop like
-  the lab's (0.99 synthetic → 0.20-0.58 real, docs/CAMERA_HAZARDS.md) until real frames
-  are added. That number is the one that counts.
-- Small public test splits (10, 12, 18, 45, 48 images): ±0.05 on those rows is noise (ai4mars, 10 images, more).
-- Mars/AI4MARS label only some rocks per image, so their mAP is held down by "misses" of rocks nobody boxed.
-- The lunar renders are CC BY-NC-SA: fine for the competition; a product would need the model retrained without them.
-- real_lab has blocks only. Rock and crater on the real webcam rest on Lunabotics photos
-  (other cameras).
-- Heaps: renders are MuJoCo's lit heightfield with a noise texture, and the public heaps
-  are stock photos of large piles. A 20 cm berm in real light is a subtler cue. Low
-  heaps against flat sand at 3-4 m will be the first thing to fail.
-- The synthetic heap labels have no occlusion test: a rock behind a heap is still boxed.
-- The crater test is on Gazebo and Lunabotics craters. The MuJoCo arena has none.
+- **No real arena frames yet.** "Completely reliable in craters" cannot be shown from
+  this data: every crater test is from another place (a lab sand pit, the Moon). The
+  number that counts is the crater recall on your own arena recordings (step 1 above).
+- The sand-crater set is small (72 train, 8 test images, 58 craters): its 0.91 could
+  move by ±0.1 on another 8 images.
+- Small public test splits (10, 12, 18, 30, 45, 48 images): ±0.05 on those rows is noise.
+- Mars/AI4MARS and the lunar photos label only some rocks per image, so their rock
+  mAP is held down by "misses" of rocks nobody boxed.
+- Obstacle now rests only on the real lab blocks (the Gazebo column is gone): the real
+  column is the LiDAR's job.
+- The heap photos are mostly large piles; a 20 cm berm in real light is a subtler cue.
+  Low heaps against flat sand at 3-4 m will be the first thing to fail.
+- The lunar renders are CC BY-NC-SA: fine for the competition; a product would need the
+  model retrained without them.
 - Pi time is an estimate from a ratio, not a measurement on the Pi.

@@ -25,10 +25,9 @@ DROP = 'drop'          # an image holding this class is left out whole
 
 # source -> (class map, {split: [image dirs]}); a map value None drops the box
 # only where the class is harmless as background.
+# Real images only since v3: the Gazebo (dataset/) and MuJoCo (synth_heaps/) renders are
+# no longer merged (their generators, sim/gazebo/tools/gen_dataset.py and gen_heaps.py, remain).
 SOURCES = {
-    'synth_gazebo': ({0: 0, 1: 1, 2: 2},
-                     {'trainval': [f'{D}/dataset/images/train'], 'test': [f'{D}/dataset/images/val']}),
-    'synth_heaps': ({0: 0, 3: 3}, {'group': [f'{DS}/synth_heaps/images']}),
     'lunabotics': ({0: 0, 1: 1}, {'trainval': [f'{DS}/lunabotics-computer-vision-vjhkj/train/images',
                                                f'{DS}/lunabotics-computer-vision-vjhkj/valid/images'],
                                   'test': [f'{DS}/lunabotics-computer-vision-vjhkj/test/images']}),
@@ -46,7 +45,31 @@ SOURCES = {
                          'test': [f'{DS}/ai4mars-selected-6dhbj/test/images']}),
     'lunar_render': ({0: 0}, {'trainval': [f'{DS}/lunar_rocks/trainval/images'],
                               'test': [f'{DS}/lunar_rocks/test/images']}),
+    # v3 heap sources (all ground-level photos; class names in comments)
+    'piled_materials': ({0: 3, 1: 3}, {'trainval': [f'{DS}/piled-materials/train/images',   # Rock (gravel pile), Sand
+                                                    f'{DS}/piled-materials/valid/images'],
+                                       'test': [f'{DS}/piled-materials/test/images']}),
+    'msand_jalli': ({0: 3, 1: 3}, {'trainval': [f'{DS}/materials-vtwnz/train/images',        # Jalli, M-Sand piles
+                                                f'{DS}/materials-vtwnz/valid/images'],
+                                   'test': [f'{DS}/materials-vtwnz/test/images']}),
+    'lab_gravel': ({0: 3}, {'trainval': [f'{DS}/gravel-bkqot/train/images',                 # Gravel; Marker dropped
+                                         f'{DS}/gravel-bkqot/valid/images'],
+                            'test': [f'{DS}/gravel-bkqot/test/images']}),
+    # 49 consecutive video frames: train only (any test split would share scenes with train)
+    'loader_piles': ({1: 3}, {'trainval': [f'{DS}/pile-detection/train/images'], 'test': []}),  # pile of gravel; anchor dropped
+    'change_rover': ({1: 1, 2: 0}, {'trainval': [f'{DS}/earth-boq7a/train/images',          # crater, rock;
+                                                 f'{DS}/earth-boq7a/valid/images'],         # artifact, rocky region, slope dropped
+                                    'test': [f'{DS}/earth-boq7a/test/images']}),
+    # crater sources (camera's main job once the LiDAR is back for obstacles)
+    'lunar_craters': ({0: 1, 1: 0}, {'trainval': [f'{DS}/craters-rlxrd/train/images',      # crater, rock: ground-level
+                                                  f'{DS}/craters-rlxrd/valid/images'],     # Chang'e / Apollo photos
+                                     'test': [f'{DS}/craters-rlxrd/test/images']}),
+    'sand_craters': ({0: 1, 1: DROP}, {'trainval': [f'{DS}/crater-detection-egcg1/train/images',  # craters dug in sand;
+                                                    f'{DS}/crater-detection-egcg1/valid/images'],  # orange-cylinder images left out
+                                       'test': [f'{DS}/crater-detection-egcg1/test/images']}),
 }
+# frames one source shares with another (same original photo): left out of the second
+SAME_AS = {'lunar_craters': 'change_rover'}
 for real in sorted(glob.glob(os.path.join(DS, 'real_arena*'))):
     SOURCES[os.path.basename(real)] = ({0: 0, 1: 1, 2: 2, 3: 3}, {'group': [os.path.join(real, 'images')]})
 
@@ -81,6 +104,11 @@ def convert(img, cmap):
         if xy[2] > 0.005 and xy[3] > 0.005:
             out.append(f'{cls} ' + ' '.join(f'{c:.5f}' for c in xy))
     return out
+
+
+def stem(path):
+    """Original photo name: Roboflow exports are '<name>_<ext>.rf.<hash>.jpg'."""
+    return os.path.basename(path).split('.rf.')[0]
 
 
 def images(dirs):
@@ -133,11 +161,14 @@ def write(img, lines, folder, name):
 def main():
     if os.path.isdir(OUT):
         shutil.rmtree(OUT)                     # merged/ is generated; the sources are untouched
-    rng = random.Random(0)
     table = []
     for src, (cmap, splits) in SOURCES.items():
         counts = {}
+        rng = random.Random(src)                 # per source: adding or removing a source leaves the others' splits alone
+        other = SAME_AS.get(src)
+        taken = {stem(f) for d in SOURCES[other][1].values() for f in images(d)} if other else set()
         for split, files in plan(src, splits, rng).items():
+            files = [f for f in files if stem(f) not in taken]
             folder = os.path.join(OUT, f'test_{src}' if split == 'test' else split)
             for d in ('images', 'labels'):
                 os.makedirs(os.path.join(folder, d), exist_ok=True)
