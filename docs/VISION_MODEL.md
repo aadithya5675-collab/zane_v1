@@ -32,8 +32,8 @@ All real photos, except the lunar renders (Kaggle, not ours; neither Gazebo nor 
 |---|---|---|---|---|
 | real_lab | real webcam, lab block course (`dataset_real1`, ours) | ours | obstacle | 1063 / 118 / 18 |
 | [Lunabotics Computer Vision](https://universe.roboflow.com/carlos-ssyrh/lunabotics-computer-vision-vjhkj) | ground-level sand craters and rocks | CC BY 4.0 | Rock→rock, crater→crater | 481 / 53 / 48 |
-| [Craters (lunar, ground level)](https://universe.roboflow.com/muhammad-hussnain-jyzx1/craters-rlxrd) | Chang'e / Apollo surface photos | CC BY 4.0 | crater, rock; 46 frames shared with change_rover left out | 995 / 101 / 71 |
-| [Crater detection (sand)](https://universe.roboflow.com/adi-6q0yr/crater-detection-egcg1) | craters dug in sand, competition-style | CC BY 4.0 | Crater→crater; images with the orange cylinder left out | 72 / 8 / 8 |
+| [Craters (lunar, ground level)](https://universe.roboflow.com/muhammad-hussnain-jyzx1/craters-rlxrd) | Chang'e / Apollo surface photos | CC BY 4.0 | crater, rock; 46 frames shared with change_rover left out | 995 / 104 / 71 |
+| [Crater detection (sand)](https://universe.roboflow.com/adi-6q0yr/crater-detection-egcg1) | craters dug in sand, competition-style | CC BY 4.0 | Crater→crater; images with the orange cylinder left out | 72 / 4 / 8 |
 | [Earth (Chang'e rover)](https://universe.roboflow.com/spaceworkspace/earth-boq7a) | Yutu rover camera | CC BY 4.0 | crater, rock; artifact, rocky region, slope dropped | 305 / 33 / 30 |
 | [Piled Materials](https://universe.roboflow.com/dataset-piled-materials/piled-materials) | ground-level sand and gravel piles | CC BY 4.0 | Rock (gravel pile), Sand→heap | 888 / 98 / 109 |
 | [Materials (M-Sand, Jalli)](https://universe.roboflow.com/hatsih/materials-vtwnz) | M-sand and crushed-stone piles, close | CC BY 4.0 | heap | 310 / 34 / 29 |
@@ -115,6 +115,23 @@ Lowering the crater threshold buys little on the sand sets (0.3: sand 55/58, lun
 
 v4: 100 epochs, 416 px, RTX 4060, ~60 min (run cut at epoch 82 and resumed with
 `train.py --resume`).
+
+### Tried after v4, not adopted
+
+Same splits, craters at conf 0.4. "Arena-like" = sand_craters + lunabotics (100 craters).
+
+| model | change | arena-like found / false | lunar_craters found / false | Pi estimate |
+|---|---|---|---|---|
+| **v4** | YOLO11n, 100 epochs | **90 / 3** | 89 / 22 | **55-57 ms (~18 Hz)** |
+| v5n | YOLO11n, 150 epochs, sand_craters x4 and lunabotics x2 in train | 92 / 4 | 95 / 27 | 57 ms |
+| v5s | YOLO11s (2.7x compute), 120 epochs, same data as v5n | 94 / 5 | 104 / 54 | 151 ms (6.6 Hz) |
+
+Two to four craters out of 100 is within noise, and v5s doubles the false craters on
+the lunar photos for 2.7x the Pi time. Longer training and a bigger network do not move
+the arena-like numbers: the model is limited by data, not by size or epochs. **v4 stays.**
+The next real gain is the arena footage below. `merge.py` keeps the oversampling
+(`REPEAT`): it is neutral on the public sets and gives the arena's own frames 3x weight
+once they exist. The v5 runs are in `zane_ml/runs/arena_v5n` and `arena_v5s`.
 
 ## Pi 5 timing
 `sim/vision/evaluate.py` times the new ONNX next to the deployed one with OpenCV dnn

@@ -70,8 +70,12 @@ SOURCES = {
 }
 # frames one source shares with another (same original photo): left out of the second
 SAME_AS = {'lunar_craters': 'change_rover'}
+# train images written this many times: the arena-like crater sources are small, and
+# craters are the camera's main job once the LiDAR is back for obstacles
+REPEAT = {'sand_craters': 4, 'lunabotics': 2}
 for real in sorted(glob.glob(os.path.join(DS, 'real_arena*'))):
     SOURCES[os.path.basename(real)] = ({0: 0, 1: 1, 2: 2, 3: 3}, {'group': [os.path.join(real, 'images')]})
+    REPEAT[os.path.basename(real)] = 3      # our own arena frames count most
 
 MAX_SIDE = 960
 
@@ -177,6 +181,10 @@ def main():
                 lines = convert(img, cmap)
                 if lines is not None and write(img, lines, folder, f'{src}_{i:05d}'):
                     n += 1
+                    for k in range(1, REPEAT.get(src, 1) if split == 'train' else 1):
+                        for d, ext in (('images', '.jpg'), ('labels', '.txt')):
+                            shutil.copyfile(os.path.join(folder, d, f'{src}_{i:05d}{ext}'),
+                                            os.path.join(folder, d, f'{src}_{i:05d}_r{k}{ext}'))
             counts[split] = n
         table.append((src, counts))
         with open(os.path.join(OUT, f'test_{src}.yaml'), 'w') as f:
