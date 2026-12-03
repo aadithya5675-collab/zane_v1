@@ -2,24 +2,24 @@
 
 One YOLO11n detector, four classes: **0 rock, 1 crater, 2 obstacle** (the
 column, blocks), **3 heap** (heaped / excavated sand, a dumped pile, a built
-berm). Flat sand is background. Model: **`src/rover_obstacle_avoidance/models/arena_v6_416x256.onnx`**
+berm). Flat sand is background. Model: **`src/rover_obstacle_avoidance/models/arena_v7_640x384.onnx`** (`hazard_size: 640`)
 (10.5 MB, same input and output layout as the deployed `hazards_yolo11n_416x256.onnx`,
 plus one class). Not wired into the rover yet.
 
 Versions kept in `models/` for comparison: v1 `arena_yolo11n` (synthetic + public), v2
 (+ public rocks, 3x MuJoCo heaps), v3 (**real images only**: Gazebo and MuJoCo renders
 removed, real heap photos added), v4 (v3 + two ground-level crater sets), **v6** (v4 +
-five ground-level obstacle sets, fine-tuned from v4).
+five ground-level obstacle sets, fine-tuned from v4), **v7** (v6 fine-tuned at 640 px, run at
+640 x 384 on the Pi).
 
 **Role on the rover (first run, one camera, no LiDAR):** see an obstacle, rock or crater
 in the path and steer round it. v6 adds general obstacles (cones, drums, blocks, kerbs,
 other robots) to v4's craters; craters are unchanged.
 
-### Using v6 on the rover (not done here: `rover_params.yaml` left as it is)
-- `hazard_model`: point it at `models/arena_v6_416x256.onnx` (or copy the file over
-  `hazards_yolo11n_416x256.onnx`).
-- `hazard_classes`: add `crater` (today `[rock, obstacle]`, so craters are detected but
-  not passed to the navigator). Heap comes out as class `'3'` and is ignored unless listed.
+### On the rover (`rover_params.yaml`, 2026-12-03)
+- `hazard_model: arena_v7_640x384.onnx` with `hazard_size: 640` (a bare file name is read
+  from the package's `models/`). Fallback: `arena_v6_416x256.onnx` with `hazard_size: 416`.
+- `hazard_classes: [rock, crater, obstacle]`. Heap comes out as class `'3'` and is ignored.
 - `hazard_conf` 0.4 and `seek_hazard_confirm` 2 stay.
 
 ## Why heap is a 4th detection class
@@ -159,6 +159,32 @@ At the rover threshold (conf 0.4, IoU >= 0.3):
 
 v4 knew only the lab's own blocks; v6 finds about 95% of obstacles of every new kind
 with crater recall unchanged. Same network, so the same Pi time. **v6 replaces v4.**
+
+### v7: trained and run at 640 px (measured through the rover's own `HazardDetector`)
+
+`sim/vision/pi_bench.py`: the rover's code path (letterbox to the 16:9 input, OpenCV dnn,
+decode) on 539 held-out images from 11 test sets, conf 0.4, IoU >= 0.3. "Near" = at least
+16 px across in the network input (smaller is well past `hazard_max_range` 1.5 m).
+
+| model @ input | Pi 5, 2 threads | obstacles found | false obstacles | craters, sand-like (100) | false craters (all) |
+|---|---|---|---|---|---|
+| v6 @ 416 x 256 | **62 ms** (measured) | 397 / 457 (near 255 / 267) | 8 | 88 | 19 |
+| v6 @ 640 x 384 (trained at 416) | 157 ms (measured) | 417 / 457 (near 321 / 340) | 16 | 90 | 27 |
+| v7 @ 512 x 288 | 88 ms (v6 at 512, measured) | 394 / 457 | 6 | 80 | 16 |
+| **v7 @ 640 x 384** | **157 ms** (same network and input as v6 @ 640) | **423 / 457 (near 328 / 340)** | **7** | 87 | 32 |
+
+v7 at 640 finds the most obstacles with the fewest false ones; craters on the sand-like
+sets are level with v6 (87-90 of 100 is within noise on 100). Its extra false craters
+are on the lunar photos (sand-like sets: 3). Conf 0.3 adds 7 obstacles (430) for 9 more
+false craters, so 0.4 stays. The PC and the Pi give the same finds for the same model
+(v6 @ 416: craters 174 vs 175, obstacles 397 vs 397). Of the 34 obstacles v7 misses, most
+are tiny far objects (median ~7 px) or objects held in a hand. 157 ms is ~6 Hz, double the
+3 Hz `hazard_rate`. Training: 6 epochs at batch 32 (stopped: GPU out of memory), then 24
+at batch 24 from that checkpoint (`train.py --imgsz 640 --batch 24`), ~50 min.
+
+**Pi power:** under a 4-thread load the Pi 5's 5 V rail sagged to 4.63 V and it flagged
+under-voltage and throttling (`vcgencmd get_throttled` 0x50005); it dropped off the network
+twice that afternoon. Keep `hazard_threads: 2` and give it a supply that holds 5 V at 5 A.
 
 ### Tried after v4, not adopted
 

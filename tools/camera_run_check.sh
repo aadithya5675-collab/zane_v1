@@ -4,7 +4,8 @@
 # camera run depends on, on one screen. Nothing moves; run it anywhere.
 #   bash tools/camera_run_check.sh
 # * /target/status "hazards=N (T ms)": the detector's time per frame on this
-#   Pi at hazard_size (416). Under ~250 ms keep it; else hazard_size: 320.
+#   Pi at hazard_size (640). Under ~250 ms keep it; else hazard_model
+#   arena_v6_416x256.onnx with hazard_size: 416.
 # * rates of /scan (~10 Hz), /imu/yaw, /camera/hazards (~3 Hz when it sees
 #   something; silence = nothing detected or the detector is off)
 # * the camera pose and the switches the nodes actually run with
