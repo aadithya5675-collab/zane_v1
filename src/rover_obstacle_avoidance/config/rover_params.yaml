@@ -575,8 +575,11 @@ marker_node:
     # craters and obstacles in the same frames, ~3 times a second, and puts
     # them on the ground from the camera's height and tilt -> /camera/hazards
     # -> the navigator plans round them (lidar_navigator seek_camera_hazards).
-    # Boxes are drawn on the debug stream above. hazard_model '' turns it off.
-    hazard_model: default
+    # Boxes are drawn on the debug stream above. hazard_model '' turns it off;
+    # 'default' is models/hazards_yolo11n_<size>x<h>.onnx, a bare file name is
+    # taken from models/. arena_v6 (docs/VISION_MODEL.md, 2026-12-03): rock,
+    # crater, obstacle + heap (class '3', ignored unless listed below).
+    hazard_model: arena_v6_416x256.onnx
     hazard_rate: 3.0
     # 416: the same network fed 416 px -- on raw real frames precision 0.93
     # vs 0.69 at 320 (2026-11-19), ~1.7x the work (~100 ms on the Pi 5,
@@ -607,9 +610,9 @@ marker_node:
     # rigid bracket before a camera run (docs/MORNING_TEST.md step 3).
     camera_height: 0.125    # lens 12.5 cm up (tape, 2026-11-27)
     camera_pitch_deg: 0.0    # placeholder: fit on the rover (fit_camera_pose.py auto)
-    # Obstacles only for now (operator, 2026-11-06): craters are not passed
-    # to the navigator.
-    hazard_classes: [rock, obstacle]
+    # Craters passed to the navigator since 2026-12-03 (one-camera first run:
+    # avoid obstacles and craters); 2026-11-06 to then it was obstacles only.
+    hazard_classes: [rock, crater, obstacle]
     # Real training data: launch frame_dump:=~/pairs/run1 saves raw frames +
     # scans (marker_node frame_dump_dir; not set here, or it would override
     # the launch argument).

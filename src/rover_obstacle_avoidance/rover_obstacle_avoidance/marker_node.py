@@ -221,16 +221,19 @@ class MarkerNode(Node):
         w, h = int(get('frame_width')), int(get('frame_height'))
         size = int(get('hazard_size'))
         height = input_height(size, w, h) if bool(get('hazard_rect')) else 0
-        if path == 'default':
+        import os
+        if os.path.basename(path) == path:          # 'default' or a bare file name: from models/
             from ament_index_python.packages import get_package_share_directory
-            import os
             models = os.path.join(get_package_share_directory('rover_obstacle_avoidance'),
                                   'models')
-            path = os.path.join(models, f'hazards_yolo11n_{size}x{height}.onnx' if height
-                                else f'hazards_yolo11n_{size}.onnx')
-            if height and not os.path.exists(path):
-                self.get_logger().warn(f'no {path}: square {size} input instead')
-                height, path = 0, os.path.join(models, f'hazards_yolo11n_{size}.onnx')
+            if path != 'default':
+                path = os.path.join(models, path)
+            else:
+                path = os.path.join(models, f'hazards_yolo11n_{size}x{height}.onnx' if height
+                                    else f'hazards_yolo11n_{size}.onnx')
+                if height and not os.path.exists(path):
+                    self.get_logger().warn(f'no {path}: square {size} input instead')
+                    height, path = 0, os.path.join(models, f'hazards_yolo11n_{size}.onnx')
         try:
             self._hazard_net = HazardDetector(path, size=size, height=height,
                                               conf=float(get('hazard_conf')),
