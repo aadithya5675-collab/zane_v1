@@ -16,6 +16,11 @@ ROBOFLOW = [  # (workspace, project); latest version is taken
     ('ritesh-laf7m', 'mars-rocks-detection'),        # rover-view Mars rocks
     ('nakshatra-desai', 'stockpile-detection'),     # coal stockpiles -> heap
     ('mars-rover-uwcnv', 'ai4mars-selected-6dhbj'),  # Mars navcam rocks, public domain
+    ('origincar', 'obstacle-eoxoy'),                 # v6 obstacles: cones, robot camera
+    ('yahias-workspace-w1i3v', 'obstacle-hnb4o'),    # road barrels
+    ('ucsd-dsc190', 'obstacle-detection-j5gdo'),     # robot cars, floor camera
+    ('car-vghth', 'concrete-block-detection-xk2dr'), # kerbs / concrete blocks
+    ('abhishek-amlid', 'rover-kvctr'),               # cubes, cylinders on a floor
 ] + [tuple(a.split('/')) for a in sys.argv[1:]]   # extra workspace/project args
 KAGGLE = ['shuaebnixon/tregional-construction-sand-image-dataset',
           'romainpessia/artificial-lunar-rocky-landscape-dataset']  # 5.4 GB: ground-level lunar renders + rock boxes

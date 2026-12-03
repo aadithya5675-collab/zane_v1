@@ -67,6 +67,21 @@ SOURCES = {
     'sand_craters': ({0: 1, 1: DROP}, {'trainval': [f'{DS}/crater-detection-egcg1/train/images',  # craters dug in sand;
                                                     f'{DS}/crater-detection-egcg1/valid/images'],  # orange-cylinder images left out
                                        'test': [f'{DS}/crater-detection-egcg1/test/images']}),
+    # v6 obstacle sources: ground-level, low camera, things standing on the floor (all CC BY 4.0)
+    'cones': ({0: 2}, {'trainval': [f'{DS}/obstacle-eoxoy/train/images', f'{DS}/obstacle-eoxoy/valid/images'],
+                       'test': [f'{DS}/obstacle-eoxoy/test/images']}),                    # traffic cones, robot camera
+    'barrels': ({0: 2}, {'trainval': [f'{DS}/obstacle-hnb4o/train/images', f'{DS}/obstacle-hnb4o/valid/images'],
+                         'test': [f'{DS}/obstacle-hnb4o/test/images']}),                  # road barrels / drums
+    'robot_cars': ({0: 2}, {'trainval': [f'{DS}/obstacle-detection-j5gdo/train/images',
+                                         f'{DS}/obstacle-detection-j5gdo/valid/images'],
+                            'test': [f'{DS}/obstacle-detection-j5gdo/test/images']}),     # other robots, floor camera
+    'concrete_blocks': ({0: 2}, {'trainval': [f'{DS}/concrete-block-detection-xk2dr/train/images',   # grass dropped
+                                              f'{DS}/concrete-block-detection-xk2dr/valid/images'],
+                                 'test': [f'{DS}/concrete-block-detection-xk2dr/test/images']}),
+    # rover-competition floor set: cube, cylinder, test tube -> obstacle; its 'Crater' is road potholes: image dropped
+    'rover_blocks': ({0: DROP, 1: 2, 2: 2, 3: 2}, {'trainval': [f'{DS}/rover-kvctr/train/images',
+                                                               f'{DS}/rover-kvctr/valid/images'],
+                                                  'test': [f'{DS}/rover-kvctr/test/images']}),
 }
 # frames one source shares with another (same original photo): left out of the second
 SAME_AS = {'lunar_craters': 'change_rover'}

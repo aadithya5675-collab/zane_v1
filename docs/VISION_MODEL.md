@@ -2,17 +2,25 @@
 
 One YOLO11n detector, four classes: **0 rock, 1 crater, 2 obstacle** (the
 column, blocks), **3 heap** (heaped / excavated sand, a dumped pile, a built
-berm). Flat sand is background. Model: **`src/rover_obstacle_avoidance/models/arena_v4_416x256.onnx`**
+berm). Flat sand is background. Model: **`src/rover_obstacle_avoidance/models/arena_v6_416x256.onnx`**
 (10.5 MB, same input and output layout as the deployed `hazards_yolo11n_416x256.onnx`,
 plus one class). Not wired into the rover yet.
 
 Versions kept in `models/` for comparison: v1 `arena_yolo11n` (synthetic + public), v2
 (+ public rocks, 3x MuJoCo heaps), v3 (**real images only**: Gazebo and MuJoCo renders
-removed, real heap photos added), **v4** (v3 + two ground-level crater sets).
+removed, real heap photos added), v4 (v3 + two ground-level crater sets), **v6** (v4 +
+five ground-level obstacle sets, fine-tuned from v4).
 
-**Role on the rover:** the LiDAR is coming back for obstacles, so the camera's job is
-the hazards the LiDAR cannot see: **craters** first, then heaps and low rocks. The
-obstacle class stays in the model (it costs nothing) but is not what it is tuned for.
+**Role on the rover (first run, one camera, no LiDAR):** see an obstacle, rock or crater
+in the path and steer round it. v6 adds general obstacles (cones, drums, blocks, kerbs,
+other robots) to v4's craters; craters are unchanged.
+
+### Using v6 on the rover (not done here: `rover_params.yaml` left as it is)
+- `hazard_model`: point it at `models/arena_v6_416x256.onnx` (or copy the file over
+  `hazards_yolo11n_416x256.onnx`).
+- `hazard_classes`: add `crater` (today `[rock, obstacle]`, so craters are detected but
+  not passed to the navigator). Heap comes out as class `'3'` and is ignored unless listed.
+- `hazard_conf` 0.4 and `seek_hazard_confirm` 2 stay.
 
 ## Why heap is a 4th detection class
 - **One forward pass**, no extra Pi time (measured below: same speed as the 3-class model).
@@ -24,7 +32,7 @@ obstacle class stays in the model (it costs nothing) but is not what it is tuned
 - Limit: a box over-covers an elongated windrow. If the planner needs the heap's
   outline, YOLO11n-seg is the upgrade; labels would then need polygons.
 
-## Datasets (v4)
+## Datasets (v6)
 
 All real photos, except the lunar renders (Kaggle, not ours; neither Gazebo nor MuJoCo).
 
@@ -43,9 +51,14 @@ All real photos, except the lunar renders (Kaggle, not ours; neither Gazebo nor 
 | [Mars rocks detection](https://universe.roboflow.com/ritesh-laf7m/mars-rocks-detection) (v4) | Mars rover-eye rocks on sand; only the larger rocks are boxed | CC BY 4.0 | rock | 204 / 27 / 45 |
 | [AI4MARS-Selected](https://universe.roboflow.com/mars-rover-uwcnv/ai4mars-selected-6dhbj) | Curiosity navcam, greyscale | Public Domain | Rock→rock; 'Sand' patch boxes dropped | 83 / 9 / 10 |
 | [Artificial Lunar Landscape (Kaggle)](https://www.kaggle.com/datasets/romainpessia/artificial-lunar-rocky-landscape-dataset) | ground-level lunar renders (`sim/vision/convert_lunar.py`: 3000 of 9766, flagged frames out, boxes from the authors' clean masks) | **CC BY-NC-SA 4.0** | rock | 2430 / 270 / 300 |
+| [Obstacle (OriginCar)](https://universe.roboflow.com/origincar/obstacle-eoxoy) | traffic cones on a floor mat, robot camera | CC BY 4.0 | obstacle | 525 / 58 / 65 |
+| [Obstacle (barrels)](https://universe.roboflow.com/yahias-workspace-w1i3v/obstacle-hnb4o) | road drums and barrels, low camera | CC BY 4.0 | obstacle | 167 / 18 / 21 |
+| [Obstacle detection (UCSD)](https://universe.roboflow.com/ucsd-dsc190/obstacle-detection-j5gdo) | other robot cars, floor-level camera | CC BY 4.0 | obstacle | 407 / 45 / 22 |
+| [Concrete block detection](https://universe.roboflow.com/car-vghth/concrete-block-detection-xk2dr) | kerbs and concrete blocks, low camera | CC BY 4.0 | concrete block→obstacle; grass dropped | 744 / 82 / 35 |
+| [Rover (competition floor set)](https://universe.roboflow.com/abhishek-amlid/rover-kvctr) | cubes, cylinders, test tubes on a floor | CC BY 4.0 | cube, cylinder, testtube→obstacle; images with 'Crater' (road potholes) dropped | 1677 / 195 / 92 |
 | [Regional sand (Kaggle)](https://www.kaggle.com/datasets/shuaebnixon/tregional-construction-sand-image-dataset) | close-up sand texture | **CC BY-NC 4.0** | background (no boxes) | 480 / 60 / 60 |
 
-8,643 training images. Each source is split with its own seed (`merge.py`), so adding or
+12,860 training images (v6, oversampled copies included). Each source is split with its own seed (`merge.py`), so adding or
 removing a source does not reshuffle the others.
 
 **Removed in v3** (generators kept, no longer merged): synth_gazebo (Gazebo arenas,
@@ -64,6 +77,9 @@ Looked at and **not used** (`sim/vision/download.py` fetches the ones it lists):
 - Rocks: cobble-boulder-detection (greyscale, off-domain), rock-fhwws (gravel fields as one box),
   the lunar set's own `bounding_boxes.csv` (misses foreground rocks).
 - Kaggle had no heap or ground-level crater sets.
+- Obstacles (v6): robot-car-obstacle-detection-shg2o (shop shelves), obstacle-9qezo (sewer
+  pipes), block-block-block (top-down on a table), robot-ok48l (overhead camera),
+  obstacle-detection-bbmug (stock photos of trees, people, trucks), pillar (adli: few labels).
 
 CC BY means credit is owed: keep this table with the model.
 
@@ -116,6 +132,34 @@ Lowering the crater threshold buys little on the sand sets (0.3: sand 55/58, lun
 v4: 100 epochs, 416 px, RTX 4060, ~60 min (run cut at epoch 82 and resumed with
 `train.py --resume`).
 
+### v6: obstacles added
+
+Fine-tuned from v4 best.pt, 60 epochs, ~68 min. Scored on the v6 splits next to v4.
+
+| source | v4 | **v6** (mAP50) |
+|---|---|---|
+| cones | obstacle 0.00 | **0.99** |
+| barrels | obstacle 0.28 | **0.99** |
+| robot_cars | obstacle 0.00 | **0.99** |
+| concrete_blocks | obstacle 0.00 | **0.94** |
+| rover_blocks | obstacle 0.00 | **0.97** |
+| real_lab | obstacle 0.99 | 0.99 |
+| sand_craters / lunabotics | crater 0.97 / 0.94 | 0.98 / 0.93 |
+| heaps, rocks, sand_bg | | unchanged (within ±0.03; 0/60 false alarms) |
+
+At the rover threshold (conf 0.4, IoU >= 0.3):
+
+| | v4 found / false | **v6 found / false** |
+|---|---|---|
+| obstacles, 5 new sets (440) | 3 / 1 | **420 / 14** |
+| obstacles, real_lab (17) | 17 / 0 | 17 / 0 |
+| craters, arena-like (100) | 90 / 3 | **91 / 3** |
+| craters, lunar_craters (164) | 89 / 22 | 88 / 27 |
+| false craters on the cube/cylinder floor set | 12 | **0** |
+
+v4 knew only the lab's own blocks; v6 finds about 95% of obstacles of every new kind
+with crater recall unchanged. Same network, so the same Pi time. **v6 replaces v4.**
+
 ### Tried after v4, not adopted
 
 Same splits, craters at conf 0.4. "Arena-like" = sand_craters + lunabotics (100 craters).
@@ -153,7 +197,7 @@ once they exist. The v5 runs are in `zane_ml/runs/arena_v5n` and `arena_v5s`.
    Draw a box per crater, heap or berm; leave flat sand unboxed.
 4. `python sim/vision/merge.py` (picks up every `real_arena*` folder and holds out whole
    recordings as `test_real_arena_<name>`), then
-   `python sim/vision/train.py --init C:/Users/Aadithya/zane_ml/runs/arena_v4/weights/best.pt --epochs 30 --name arena_ft`
+   `python sim/vision/train.py --init C:/Users/Aadithya/zane_ml/runs/arena_v6/weights/best.pt --epochs 30 --name arena_ft`
    (about 10 min), then `evaluate.py` on the result: its crater table gives recall at
    the rover threshold per recording.
 
@@ -166,8 +210,9 @@ once they exist. The v5 runs are in `zane_ml/runs/arena_v5n` and `arena_v5s`.
 - Small public test splits (10, 12, 18, 30, 45, 48 images): ±0.05 on those rows is noise.
 - Mars/AI4MARS and the lunar photos label only some rocks per image, so their rock
   mAP is held down by "misses" of rocks nobody boxed.
-- Obstacle now rests only on the real lab blocks (the Gazebo column is gone): the real
-  column is the LiDAR's job.
+- No set shows the arena's central column or 30-40 cm boulders as 'obstacle' on sand: the
+  obstacle sets are cones, drums, blocks and robots on floors and roads. Rocks are their
+  own class. Check the column on arena footage before trusting it.
 - The heap photos are mostly large piles; a 20 cm berm in real light is a subtler cue.
   Low heaps against flat sand at 3-4 m will be the first thing to fail.
 - The lunar renders are CC BY-NC-SA: fine for the competition; a product would need the

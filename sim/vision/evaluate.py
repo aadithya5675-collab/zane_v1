@@ -36,9 +36,9 @@ def cpu_ms(path, runs=50):
     return (time.perf_counter() - t) / runs * 1000
 
 
-def crater_check(model, src, conf=0.4, iou_min=0.3):
-    """Crater recall and false craters at the rover's own threshold (hazard_conf 0.4).
-    A crater counts as found if a crater box overlaps it by IoU >= iou_min (a hazard
+def class_check(model, src, cls=1, conf=0.4, iou_min=0.3):
+    """Recall and false boxes of one class (1 crater, 2 obstacle) at the rover's own
+    threshold (hazard_conf 0.4). A target counts as found if a box of its class overlaps it by IoU >= iou_min (a hazard
     only needs to be roughly in the right place)."""
     imgs = sorted(glob.glob(os.path.join(MERGED, f'test_{src}', 'images', '*')))
     if not imgs:
@@ -50,10 +50,10 @@ def crater_check(model, src, conf=0.4, iou_min=0.3):
         gt = []
         for line in open(lab).read().split('\n'):
             v = line.split()
-            if v and v[0] == '1':
+            if v and v[0] == str(cls):
                 cx, cy, bw, bh = (float(x) for x in v[1:5])
                 gt.append(np.array([(cx - bw / 2) * w, (cy - bh / 2) * h, (cx + bw / 2) * w, (cy + bh / 2) * h]))
-        pred = [b for b, c in zip(r.boxes.xyxy.cpu().numpy(), r.boxes.cls.tolist()) if int(c) == 1]
+        pred = [b for b, c in zip(r.boxes.xyxy.cpu().numpy(), r.boxes.cls.tolist()) if int(c) == cls]
         def iou(a, b):
             i = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
             return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i + 1e-9)
@@ -85,14 +85,15 @@ def main():
         per = dict(zip(m.box.ap_class_index.tolist(), m.box.ap50.tolist()))
         cells = [f'{per[i]:.2f}' if i in per else '-' for i in range(len(names))]
         print(f'| {src} | {n} | ' + ' | '.join(cells) + f' | {m.box.map50:.2f} |', flush=True)
-    print('\nCraters at the rover threshold (conf 0.4, IoU >= 0.3):')
-    print('| source | images | craters | found | recall | false craters |')
-    print('|---|---|---|---|---|---|')
-    for yaml in sorted(glob.glob(os.path.join(MERGED, 'test_*.yaml'))):
-        src = os.path.basename(yaml)[5:-5]
-        gt_n, found, false, n = crater_check(model, src)
-        if gt_n or false:
-            print(f'| {src} | {n} | {gt_n} | {found} | {found / max(gt_n, 1):.2f} | {false} |', flush=True)
+    for cls, label in ((1, 'Craters'), (2, 'Obstacles')):
+        print(f'\n{label} at the rover threshold (conf 0.4, IoU >= 0.3):')
+        print('| source | images | targets | found | recall | false |')
+        print('|---|---|---|---|---|---|')
+        for yaml in sorted(glob.glob(os.path.join(MERGED, 'test_*.yaml'))):
+            src = os.path.basename(yaml)[5:-5]
+            gt_n, found, false, n = class_check(model, src, cls)
+            if gt_n or false:
+                print(f'| {src} | {n} | {gt_n} | {found} | {found / max(gt_n, 1):.2f} | {false} |', flush=True)
     new, old = cpu_ms(onnx), cpu_ms(DEPLOYED)
     print(f'\nOpenCV dnn {cv2.__version__}, this PC, 4 threads: new {new:.1f} ms, deployed {old:.1f} ms '
           f'-> Pi 5 estimate {PI_DEPLOYED_MS * new / old:.0f} ms ({1000 / (PI_DEPLOYED_MS * new / old):.1f} Hz)')
