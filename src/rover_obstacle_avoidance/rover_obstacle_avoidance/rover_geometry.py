@@ -28,19 +28,23 @@ class Footprint:
     was the rover and how much was the margin.
     """
 
-    def __init__(self, length=0.55, width=0.50, margin=0.06, front_extra=0.0):
+    def __init__(self, length=0.55, width=0.50, margin=0.06, front_extra=0.0,
+                 rear_extra=0.0):
         """``front_extra`` is anything sticking out ahead of the body -- the
         bucket, 4.5 cm on this rover -- so the rectangle runs from
         ``-length/2`` behind the LiDAR to ``length/2 + front_extra`` ahead.
+        ``rear_extra`` the same behind: the 2026-11-27 chassis has the LiDAR
+        20 cm from the front and 39 cm from the back.
         """
         if length <= 0.0 or width <= 0.0:
             raise ValueError('footprint dimensions must be positive')
-        if margin < 0.0 or front_extra < 0.0:
-            raise ValueError('margin and front_extra must not be negative')
+        if margin < 0.0 or front_extra < 0.0 or rear_extra < 0.0:
+            raise ValueError('margin, front_extra and rear_extra must not be negative')
         self.length = float(length)
         self.width = float(width)
         self.margin = float(margin)
         self.front_extra = float(front_extra)
+        self.rear_extra = float(rear_extra)
 
     @property
     def front(self):
@@ -50,7 +54,7 @@ class Footprint:
     @property
     def rear(self):
         """Distance from the LiDAR to the rear edge."""
-        return self.length / 2.0
+        return self.length / 2.0 + self.rear_extra
 
     def _x_extents(self, inflated):
         pad = self.margin if inflated else 0.0

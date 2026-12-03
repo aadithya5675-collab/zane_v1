@@ -6,7 +6,7 @@
     # 32x20 cm body offset 16 cm behind the sensor, which under-stated the
     # swept area by more than half and would have driven the corners into
     # anything it turned past.
-    footprint: "[[0.295, 0.225], [0.295, -0.225], [-0.295, -0.225], [-0.295, 0.225]]"
+    footprint: "[[0.20, 0.225], [0.20, -0.225], [-0.39, -0.225], [-0.39, 0.225]]"
     footprint_padding: 0.06
 
     # Obstacle avoidance thresholds
@@ -218,12 +218,13 @@ lidar_navigator:
     # Re-measured 2026-10-25: 51 cm overall (bucket included) by 46 cm
     # across the wheels. LiDAR centred across the width, 30 cm from the
     # bucket tip and 21 cm from the back: 0.42 m centred + 0.09 m ahead.
-    # 2026-11-27 camera-only chassis (operator): 59 cm overall (front tyres
-    # 1 cm ahead of the lens, 58 cm lens to back), 45 cm across the tyres;
-    # body frame centred on the chassis.
-    length: 0.59
+    # 2026-11-27 chassis (operator, tape): 59 cm overall, 45 cm across the
+    # tyres; the LiDAR on the centre line 20 cm from the front, 39 cm from the
+    # back (the body frame's origin): a 40 cm body about it + 19 cm behind.
+    length: 0.40
     width: 0.45
     front_extra: 0.0
+    rear_extra: 0.19
     # 3 cm (operator, 2026-11-05), was 0: in the simulated 2026 arena with
     # irregular rocks, zero margin touched rocks 4 times over 5 arenas, 3 cm
     # none, and the runs were faster (CHANGES.md, the scoreboard).
@@ -498,16 +499,16 @@ lidar_navigator:
     #                         command (0.069 m/s real for 0.12 commanded).
     # 2026-11-27 camera-only test (operator: "completely forget lidar"): off,
     # position from the commanded speed. true = scan matching.
-    seek_lidar_odometry: false
+    seek_lidar_odometry: false   # as on the 2026-11-06 LiDAR drives
     # Camera-only obstacle test (2026-11-27): LiDAR returns are not planned
     # round except within seek_lidar_bumper (0.45 m) of the LiDAR -- a bumper.
     # false = LiDAR + camera as before.
-    seek_camera_only_obstacles: true
+    seek_camera_only_obstacles: false   # LiDAR drive again (operator 2026-11-27)
     # 0: no LiDAR bumper either -- the scan only paces the navigator's loop
     seek_lidar_bumper: 0.0
     # no reversing: the camera cannot see behind (backing up checked the rear
     # with the LiDAR); boxed in, it waits instead
-    seek_max_backups: 0
+    seek_max_backups: 3
 
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).
@@ -556,7 +557,7 @@ marker_node:
     camera_fx: 690.0
     # Camera at the bucket tip, centred, facing forward: 0.30 m ahead of the
     # LiDAR. The line of sight on /target/ray starts here.
-    camera_x: 0.285      # lens: 29.5 cm half-length - 1 cm (2026-11-27)
+    camera_x: 0.19       # lens 1 cm behind the front tyres, LiDAR 20 cm from them
     camera_y: 0.0
     # The camera is mounted turned 3.9 deg left of the rover's front: at the
     # start of drives 11, 12 and 13 it put the marker 3.7-4.0 deg right of
@@ -567,7 +568,7 @@ marker_node:
     # frame, line up with it turned 1.0 deg RIGHT (6.4 left before fixing);
     # after a battery change its tilt hinge had moved and was locked:
     # 0.5 deg LEFT (four blocks, 2026-11-06 evening).
-    camera_yaw_deg: 0.0
+    camera_yaw_deg: -2.1
     rotate_180: false
     # Annotated view at http://192.168.137.5:8080/ ; 0 turns it off.
     stream_port: 8080
@@ -609,7 +610,8 @@ marker_node:
     # are a placeholder (the Gazebo camera is built to match them): refit on the
     # rigid bracket before a camera run (docs/MORNING_TEST.md step 3).
     camera_height: 0.125    # lens 12.5 cm up (tape, 2026-11-27)
-    camera_pitch_deg: 0.0    # placeholder: fit on the rover (fit_camera_pose.py auto)
+    camera_pitch_deg: -17.1  # taped fit 2026-11-27 (3 blocks, feet by eye, 0.2 px)
+    camera_roll_deg: 4.2     # camera twist (fit_camera_pose.py taped)
     # Craters passed to the navigator since 2026-12-03 (one-camera first run:
     # avoid obstacles and craters); 2026-11-06 to then it was obstacles only.
     hazard_classes: [rock, crater, obstacle]

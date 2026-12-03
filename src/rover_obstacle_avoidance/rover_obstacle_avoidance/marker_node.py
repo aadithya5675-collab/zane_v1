@@ -147,6 +147,7 @@ class MarkerNode(Node):
         # input as wide as hazard_size and only as high as the frame needs
         # (416 x 256 for 1280 x 720): the same pixels, ~60 % of the work
         self.declare_parameter('hazard_rect', True)
+        self.declare_parameter('camera_roll_deg', 0.0)   # camera twist, see CameraGround
         self.declare_parameter('hazard_conf', 0.4)
         self.declare_parameter('hazard_threads', 2)       # CPU threads for it
         self.declare_parameter('hazard_max_range', 3.0)   # m from the camera
@@ -247,7 +248,8 @@ class MarkerNode(Node):
             pitch_up=math.radians(float(get('camera_pitch_deg'))),
             x=float(get('camera_x')), y=float(get('camera_y')),
             yaw=math.radians(self._hazard_yaw()),
-            max_range=float(get('hazard_max_range')))
+            max_range=float(get('hazard_max_range')),
+            roll=math.radians(float(get('camera_roll_deg'))))
         self._hazard_classes = {str(c) for c in get('hazard_classes')}
         self._hazard_pub = self.create_publisher(PoseArray, '/camera/hazards', 10)
         self._PoseArray = PoseArray

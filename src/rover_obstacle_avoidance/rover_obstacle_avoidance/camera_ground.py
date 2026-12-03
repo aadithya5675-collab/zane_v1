@@ -16,20 +16,27 @@ import numpy as np
 class CameraGround:
     """A pinhole camera at (x, y, height) on the body, looking along ``yaw``
     (rad, positive left) and pitched up by ``pitch_up`` (rad; negative looks
-    down). ``fx``/``fy`` in pixels, (``cx``, ``cy``) the image centre."""
+    down). ``fx``/``fy`` in pixels, (``cx``, ``cy``) the image centre.
+    ``roll`` (rad): the camera twisted about its axis, positive = the image's
+    right side shows the level world lower (a 2.8 deg twist on 2026-11-27)."""
 
     def __init__(self, fx, fy, cx, cy, height, pitch_up=0.0, x=0.0, y=0.0,
-                 yaw=0.0, max_range=3.0):
+                 yaw=0.0, max_range=3.0, roll=0.0):
         self.fx, self.fy, self.cx, self.cy = float(fx), float(fy), float(cx), float(cy)
         self.height = float(height)
         self.pitch_up = float(pitch_up)
         self.x, self.y, self.yaw = float(x), float(y), float(yaw)
         self.max_range = float(max_range)
+        self.roll = float(roll)
 
     def ray(self, u, v):
         """Unit direction of pixel (u, v) in the body frame."""
         # camera axes: forward, left, up; image u right, v down
-        d = np.array([1.0, -(u - self.cx) / self.fx, -(v - self.cy) / self.fy])
+        du, dv = u - self.cx, v - self.cy
+        if self.roll:
+            cr, sr = math.cos(self.roll), math.sin(self.roll)
+            du, dv = cr * du + sr * dv, -sr * du + cr * dv
+        d = np.array([1.0, -du / self.fx, -dv / self.fy])
         cp, sp = math.cos(self.pitch_up), math.sin(self.pitch_up)
         d = np.array([cp * d[0] - sp * d[2], d[1], sp * d[0] + cp * d[2]])
         cy_, sy_ = math.cos(self.yaw), math.sin(self.yaw)
@@ -57,7 +64,11 @@ class CameraGround:
         dx, dz = cp * dx - sp * dz, sp * dx + cp * dz
         if dx <= 1e-6:
             return None
-        return self.cx - self.fx * dy / dx, self.cy - self.fy * dz / dx
+        du, dv = -self.fx * dy / dx, -self.fy * dz / dx
+        if self.roll:
+            cr, sr = math.cos(self.roll), math.sin(self.roll)
+            du, dv = cr * du - sr * dv, sr * du + cr * dv
+        return self.cx + du, self.cy + dv
 
     def box_points(self, box, kind, spacing=0.05):
         """Ground points for a detection box (u0, v0, u1, v1) in pixels.

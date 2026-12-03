@@ -193,6 +193,70 @@ def auto(argv):
     return pose
 
 
+def taped(argv):
+    """Camera-only pose: blocks at tape-measured spots, one frame, no LiDAR.
+    --block FWD,LEFT per block: metres from the lens to the middle of the
+    block's near face (forward, left +)."""
+    import argparse
+    import os
+    import cv2
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, os.path.join(here, '..', 'src', 'rover_obstacle_avoidance'))
+    from rover_obstacle_avoidance.hazard_detector import HazardDetector, input_height
+    ap = argparse.ArgumentParser(prog='fit_camera_pose.py taped')
+    ap.add_argument('frames', nargs='+')
+    ap.add_argument('--block', action='append', required=True, metavar='FWD,LEFT')
+    ap.add_argument('--height', type=float, required=True)
+    ap.add_argument('--conf', type=float, default=0.4)
+    ap.add_argument('--uv', action='append', default=[], metavar='U,V',
+                    help='each block foot read off the frame (bottom middle), same order as --block')
+    a = ap.parse_args(argv)
+    spots = np.array([[CAM_X + float(f), float(l)] for f, l in
+                      (b.split(',') for b in a.block)])
+    img = cv2.imread(a.frames[0])
+    rows = input_height(416, img.shape[1], img.shape[0])
+    net = HazardDetector(os.path.join(here, '..', 'src', 'rover_obstacle_avoidance', 'models',
+                                      f'hazards_yolo11n_416x{rows}.onnx'),
+                         size=416, height=rows, conf=a.conf)
+    pts, uv = [], []
+    guess = (a.height, math.radians(-5.0), 0.0)
+    if a.uv:                                           # feet read by eye: no detector
+        pts = list(spots)
+        uv = [tuple(float(c) for c in q.split(',')) for q in a.uv]
+        a.frames = []
+    for name in a.frames:
+        boxes = [b for cls, _, b in net.detect(cv2.imread(name)) if cls == 'obstacle']
+        if not boxes:
+            continue
+        cols = np.array([(b[0] + b[2]) / 2 for b in boxes])
+        for spot, col in zip(spots, project(spots, *guess)[:, 0]):
+            i = int(np.argmin(np.abs(cols - col)))       # columns hardly depend on tilt
+            pts.append(spot)
+            uv.append(((boxes[i][0] + boxes[i][2]) / 2, boxes[i][3]))
+    if len(pts) < 2:
+        print(f'only {len(pts)} blocks boxed: check the frame and the blocks')
+        return None
+    pts, uv = np.array(pts), np.array(uv)
+    best = None
+    for roll in np.arange(-8.0, 8.01, 0.2):        # undo a twist, then the usual fit
+        cr, sr = math.cos(math.radians(roll)), math.sin(math.radians(roll))
+        du, dv = uv[:, 0] - CX, uv[:, 1] - CY
+        level = np.column_stack((CX + cr * du + sr * dv, CY - sr * du + cr * dv))
+        h, p, y = fit_points(pts, level, height=a.height)
+        r = project(pts, h, p, y) - level
+        cost = float(np.sum(r ** 2))
+        if best is None or cost < best[0]:
+            best = (cost, roll, h, p, y, r)
+    _, roll, h, p, y, r = best
+    print(f'{len(pts)} blocks; foot rows off {np.median(np.abs(r[:, 1])):.1f} px median, '
+          f'worst {np.abs(r[:, 1]).max():.0f} px')
+    print(f'    camera_roll_deg: {roll:.1f}')
+    print(f'    camera_height: {h:.3f}')
+    print(f'    camera_pitch_deg: {math.degrees(p):.1f}')
+    print(f'    camera_yaw_deg: {math.degrees(y):.1f}')
+    return h, p, y
+
+
 def load(obs):
     frames = []
     for path, feet in obs['frames'].items():
@@ -209,6 +273,9 @@ def load(obs):
 def main():
     if sys.argv[1] == 'auto':
         auto(sys.argv[2:])
+        return
+    if sys.argv[1] == 'taped':
+        taped(sys.argv[2:])
         return
     if sys.argv[1] == 'list':
         scan = np.load(sys.argv[2])
