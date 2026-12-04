@@ -45,6 +45,14 @@ class ExcavatorNode(Node):
                             speed=get('speed_deg_s'))
         self.pins = (int(get('gpio_lift')), int(get('gpio_tilt')))
         self.h = None
+        # lgpio times every servo pulse in a thread of this process: real-time
+        # priority keeps other work from stretching the pulses (the jitter).
+        # Threads started after this inherit it. Needs an rtprio limit.
+        try:
+            import os
+            os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(45))
+        except (AttributeError, PermissionError, OSError) as err:
+            self.get_logger().warn(f'no real-time priority ({err}): servos may jitter')
         if get('enable_output') and hasattr(lgpio, 'tx_servo'):  # not the sim's emulator
             for chip in (4, 0):              # RP1 on a Pi 5, else the first chip
                 try:
@@ -87,7 +95,10 @@ class ExcavatorNode(Node):
             self._sent = pulses
             return
         for pin, us in zip(self.pins, pulses or (0, 0)):
-            lgpio.tx_servo(self.h, pin, int(us), 50)      # 0 us = no pulses
+            if us:
+                lgpio.tx_servo(self.h, pin, int(us), 50)
+            else:                                          # lgpio refuses 0 us
+                lgpio.tx_pwm(self.h, pin, 50, 0)
         self._sent = pulses
 
     def report(self):
@@ -98,7 +109,7 @@ class ExcavatorNode(Node):
     def destroy_node(self):
         if self.h is not None:
             for pin in self.pins:
-                lgpio.tx_servo(self.h, pin, 0)
+                lgpio.tx_pwm(self.h, pin, 50, 0)
             lgpio.gpiochip_close(self.h)
         super().destroy_node()
 

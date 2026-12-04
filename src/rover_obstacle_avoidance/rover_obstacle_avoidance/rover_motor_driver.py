@@ -26,6 +26,10 @@ class MotorDriverNode(Node):
         self.declare_parameter('enable_motor_output', False)
         self.declare_parameter('pwm_frequency', 50.0)
         self.declare_parameter('neutral_duty', 7.5)
+        # An ESC that drives forward BELOW neutral (2026-12-04 rover: <= 7.0
+        # forward, >= 8.0 back): every duty is mirrored about neutral as it is
+        # written, so the calibration below keeps "forward = above neutral".
+        self.declare_parameter('invert_direction', False)
         self.declare_parameter('min_forward_duty', 7.6)
         self.declare_parameter('max_forward_duty', 8.0)
         self.declare_parameter('min_reverse_duty', 7.2)
@@ -82,6 +86,7 @@ class MotorDriverNode(Node):
         self.enable_motor_output = self.get_parameter('enable_motor_output').value
         self.freq = self.get_parameter('pwm_frequency').value
         self.neutral = self.get_parameter('neutral_duty').value
+        self.invert = bool(self.get_parameter('invert_direction').value)
         self.min_fwd = self.get_parameter('min_forward_duty').value
         self.max_fwd = self.get_parameter('max_forward_duty').value
         self.l_trim = self.get_parameter('left_trim').value
@@ -254,6 +259,8 @@ class MotorDriverNode(Node):
         """
         if not self.pwm_active:
             return
+        if self.invert:
+            duty = 2.0 * self.neutral - duty
         if not force and self._written.get(pin) == duty:
             return
         if self.hardware_pwm is not None:

@@ -10,7 +10,6 @@
 #   ros2 topic echo /excavator/status
 #   ros2 topic echo /imu/yaw                      (turn the rover by hand: it changes)
 #   ros2 topic pub -r 10 /cmd_vel_safe geometry_msgs/Twist "{linear: {x: 0.1}}"   (Ctrl-C: stops in 0.5 s)
-set -u
 if [ "${1:-}" = stop ]; then
     tmux send-keys -t core C-c 2>/dev/null; sleep 3; tmux kill-session -t core 2>/dev/null
     echo stopped; exit 0

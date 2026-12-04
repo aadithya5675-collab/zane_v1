@@ -26,10 +26,15 @@
     # (1.5 ms at 50 Hz) held both sides still, with no creep and no sound.
     # Forward runs 7.8 to 8.2 and reverse 7.2 down to 6.8 on both channels.
     neutral_duty: 7.5
-    min_forward_duty: 7.8
-    max_forward_duty: 8.2
-    min_reverse_duty: 7.2
-    max_reverse_duty: 6.8
+    # 2026-12-04 rover, wheels raised (operator): this ESC drives FORWARD at
+    # <= 7.0 and BACKWARD at >= 8.0, stopped between. invert_direction mirrors
+    # every duty about 7.5 as it is written, so these stay in the usual
+    # forward-above-neutral sense: 8.0 here = 7.0 on the pin.
+    invert_direction: true
+    min_forward_duty: 8.0
+    max_forward_duty: 8.5
+    min_reverse_duty: 7.0
+    max_reverse_duty: 6.5
     allow_reverse: true
     slew_rate_limit: 0.1
     left_trim: 0.0
@@ -96,9 +101,9 @@
     turn_breakaway: 0.28
     breakaway_ramp: 0.15
     forward_speeds: [0.07, 0.25, 0.40, 0.55]
-    forward_duties: [7.81, 7.85, 7.90, 8.00]
+    forward_duties: [8.00, 8.10, 8.20, 8.30]   # 2026-12-04 placeholder: speeds not measured yet
     reverse_speeds: [0.29, 0.54, 0.62]
-    reverse_duties: [7.18, 7.15, 7.10]
+    reverse_duties: [7.00, 6.90, 6.80]         # 2026-12-04 placeholder
     wheel_stop_fraction: 0.5
     max_linear_accel: 0.5
     max_angular_accel: 2.0

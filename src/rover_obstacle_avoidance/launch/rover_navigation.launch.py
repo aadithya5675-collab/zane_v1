@@ -235,6 +235,7 @@ def generate_launch_description():
     excavator_node = Node(
         package='rover_obstacle_avoidance', executable='excavator_node',
         name='excavator', parameters=[config_file], output='screen',
+        prefix=['taskset -c 3'],    # with the motor driver, away from the camera's cores
         condition=IfCondition(LaunchConfiguration('excavator')))
 
     return LaunchDescription(arguments + [
