@@ -635,7 +635,7 @@ marker_node:
     # "locked" hinge at ~1 deg down at its start, ~10.8 by frame 60. These three
     # are a placeholder (the Gazebo camera is built to match them): refit on the
     # rigid bracket before a camera run (docs/MORNING_TEST.md step 3).
-    camera_height: 0.15     # 2026-12-04 guess from the view: TAPE IT (sets every distance)
+    camera_height: 0.22     # lens 22 cm up (operator tape, 2026-12-04)
     camera_pitch_deg: 0.0    # start value; depth_auto_pitch measures it every frame
     camera_roll_deg: 0.0
     # Craters passed to the navigator since 2026-12-03 (one-camera first run:
