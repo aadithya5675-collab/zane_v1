@@ -522,6 +522,11 @@ lidar_navigator:
     seek_max_backups: 0    # the camera cannot see behind
     # 2026-12-04 operator: drive forward along the start heading, no search turn
     seek_skip_search: true
+    # Real speed / commanded speed (no encoders, no LiDAR): position and sidestep
+    # legs follow the real rover. Benchmark (sim/rl, 100 layouts, camera only):
+    # reached 22% -> 70%, contact 78% -> 28% with the right factor. MEASURE IT:
+    # a timed straight drive, distance by tape. 1.0 until measured.
+    seek_speed_scale: 1.0
 
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).

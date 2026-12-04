@@ -222,12 +222,13 @@ class ZaneEnv(gym.Env):
         return self.course.observe(), reward, hit or reached, truncated and not (hit or reached), info
 
 
-def run_seeker(seed):
-    """The hand-written seek, camera-only, on layout ``seed``: (reached, collided, time)."""
+def run_seeker(seed, **config):
+    """The hand-written seek, camera-only, on layout ``seed``: (reached, collided, time).
+    ``config``: SeekConfig overrides (e.g. speed_scale=0.575)."""
     from rover_obstacle_avoidance.marker_seek import MarkerSeeker, SeekConfig
-    seeker = MarkerSeeker(seek_config=SeekConfig(
-        camera_hazards=True, camera_only_obstacles=True, lidar_bumper=0,
-        lidar_odometry=False, max_backups=0))
+    seeker = MarkerSeeker(seek_config=SeekConfig(**{
+        'camera_hazards': True, 'camera_only_obstacles': True, 'lidar_bumper': 0,
+        'lidar_odometry': False, 'max_backups': 0, **config}))
     course = Course(seed)
     empty = np.empty((0, 2))
     for _ in range(MAX_STEPS):

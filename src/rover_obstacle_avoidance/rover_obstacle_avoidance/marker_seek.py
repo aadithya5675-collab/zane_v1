@@ -238,6 +238,10 @@ class SeekConfig:
         # 0.12 on 2026-11-06): what the camera saw stays where it was once it
         # leaves the frame. Falls back to the command when a scan will not match.
         self.lidar_odometry = False
+        # Real speed / commanded speed, for dead reckoning without LiDAR (no
+        # encoders): position and sidestep legs follow what the rover really
+        # covers. Measure it: drive a timed straight run, tape the distance.
+        self.speed_scale = 1.0
         # Obstacles from the camera alone (operator 2026-11-27): the LiDAR still
         # measures position (lidar_odometry) but its returns are not planned
         # round, except inside lidar_bumper m of it (a last-resort stop the
@@ -459,8 +463,8 @@ class MarkerSeeker:
         if self._yaw is not None and self._last_linear:
             # No encoders: the last command, along the measured heading.
             mid = self._yaw + 0.5 * normalise_angle(yaw - self._yaw)
-            self._pose[0] += self._last_linear * dt * math.cos(mid)
-            self._pose[1] += self._last_linear * dt * math.sin(mid)
+            self._pose[0] += self._last_linear * self.config.speed_scale * dt * math.cos(mid)
+            self._pose[1] += self._last_linear * self.config.speed_scale * dt * math.sin(mid)
         if self._odometry is not None:
             matched = self._odometry.step(points, yaw, self._pose)
             if matched is not None:
@@ -969,7 +973,7 @@ class MarkerSeeker:
             leg.driven += (self._moved[0] * math.cos(leg.heading)
                            + self._moved[1] * math.sin(leg.heading))
         elif self._executed:
-            leg.driven += pc.forward_speed * self._dt
+            leg.driven += pc.forward_speed * cfg.speed_scale * self._dt
         if leg.driven > 0.10:
             self._backups = 0
         needs = max(cfg.stop_distance + cfg.go_margin,
