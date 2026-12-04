@@ -595,7 +595,9 @@ marker_node:
     # crater, obstacle + heap (class '3', ignored unless listed below), trained
     # and run at 640 x 384. arena_v6_416x256.onnx with hazard_size 416 is the
     # lighter fallback (62 vs 157 ms on the Pi 5 at 2 threads).
-    hazard_model: arena_v7_640x384.onnx
+    # 2026-12-04 lab tests with paver blocks: the block model (mix3, 416x256);
+    # on sand switch back to arena_v7_640x384.onnx with hazard_size 640.
+    hazard_model: hazards_yolo11n_416x256.onnx
     hazard_rate: 3.0
     # 416: the same network fed 416 px -- on raw real frames precision 0.93
     # vs 0.69 at 320 (2026-11-19), ~1.7x the work (~100 ms on the Pi 5,
@@ -603,7 +605,7 @@ marker_node:
     # 640 (2026-12-03): must match hazard_model's input width. 157 ms on the
     # Pi 5 (2 threads, measured), ~6 Hz, over the 3 Hz rate; finds 423/457
     # test obstacles vs 397 for v6 at 416 with the same false alarms.
-    hazard_size: 640
+    hazard_size: 416
     # true: the network sees 416 x 256, the frame's own shape, instead of a
     # 416 x 416 square with grey bars -- the same pixels for ~2/3 of the work
     # (laptop, OpenCV 5, 2 threads: 27.6 vs 41.9 ms; the 320 square, 57 ms
