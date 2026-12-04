@@ -59,22 +59,24 @@ def horizon_pitch(line, h, frame_h, cy, fy):
     return math.atan2(cy - v, fy)
 
 
-def boxes(mask, feet, frame_w, frame_h, min_cols=3):
-    """One box per run of neighbouring obstacle columns, in frame pixels:
-    [(u0, v0, u1, v1)] from the run's top to its nearest foot."""
+def boxes(mask, feet, frame_w, frame_h, min_cols=3, jump=0.03):
+    """One box per run of neighbouring obstacle columns whose feet are at the
+    same distance -- a run is cut where the foot row jumps by more than
+    ``jump`` of the height (a near post beside the far wall are two things).
+    [(u0, v0, u1, v1)] in frame pixels, from the run's top to its foot."""
     h, w = mask.shape
     sx, sy = frame_w / w, frame_h / h
     out, start = [], None
     for u in range(w + 1):
         hit = u < w and feet[u] >= 0
-        if hit and start is None:
-            start = u
-        elif not hit and start is not None:
+        if start is not None and (not hit or abs(feet[u] - feet[u - 1]) > jump * h):
             if u - start >= min_cols:
                 cols = slice(start, u)
-                top = np.argmax(mask[:, cols].any(1))
-                out.append((start * sx, top * sy, u * sx, (feet[cols].max() + 1) * sy))
+                top = int(np.argmax(mask[:, cols].any(1)))
+                out.append((start * sx, top * sy, u * sx, (float(np.median(feet[cols])) + 1) * sy))
             start = None
+        if hit and start is None:
+            start = u
     return out
 
 
@@ -112,6 +114,9 @@ def _self_check():
     assert mask[95:118, 105:135].all() and not mask[150:, :].any()   # the last gap rows count as floor
     assert abs(feet[120] - 130) < 1 and feet[20] == -1
     (u0, v0, u1, v1), = boxes(mask, feet, 1280, 720)
+    far = feet.copy()
+    far[100:120] = 60.0                                  # the left part much farther
+    assert len(boxes(mask, far, 1280, 720)) == 2
     assert abs(u0 - 100 * 1280 / w) < 20 and abs(v1 - 131 * 720 / h) < 8
     assert abs(math.degrees(horizon_pitch(line, h, 720, 360, 690)) - 10.1) < 0.5   # row 60 of 182 = 237 of 720
 
