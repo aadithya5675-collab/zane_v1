@@ -526,7 +526,7 @@ lidar_navigator:
     # legs follow the real rover. Benchmark (sim/rl, 100 layouts, camera only):
     # reached 22% -> 70%, contact 78% -> 28% with the right factor. MEASURE IT:
     # a timed straight drive, distance by tape. 1.0 until measured.
-    seek_speed_scale: 1.0
+    seek_speed_scale: 0.55   # 2026-12-04: 30 cm in a 5 s command at 0.12 m/s (0.50-0.62 with start lag)
 
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).
