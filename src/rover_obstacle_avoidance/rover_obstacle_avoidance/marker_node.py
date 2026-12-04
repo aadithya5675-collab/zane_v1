@@ -147,6 +147,12 @@ class MarkerNode(Node):
         # input as wide as hazard_size and only as high as the frame needs
         # (416 x 256 for 1280 x 720): the same pixels, ~60 % of the work
         self.declare_parameter('hazard_rect', True)
+        # 'depth': Depth Anything V2 (depth_obstacles.py) -- anything standing
+        # on the floor, no classes; 'yolo': the trained detector above.
+        self.declare_parameter('hazard_source', 'yolo')
+        self.declare_parameter('depth_model', 'depth_anything_v2_small_int8.onnx')
+        self.declare_parameter('depth_size', [322, 182])
+        self.declare_parameter('depth_auto_pitch', True)   # tilt from the floor line
         self.declare_parameter('camera_roll_deg', 0.0)   # camera twist, see CameraGround
         self.declare_parameter('hazard_conf', 0.4)
         self.declare_parameter('hazard_threads', 2)       # CPU threads for it
@@ -235,10 +241,21 @@ class MarkerNode(Node):
                 if height and not os.path.exists(path):
                     self.get_logger().warn(f'no {path}: square {size} input instead')
                     height, path = 0, os.path.join(models, f'hazards_yolo11n_{size}.onnx')
+        self._auto_pitch = False
         try:
-            self._hazard_net = HazardDetector(path, size=size, height=height,
-                                              conf=float(get('hazard_conf')),
-                                              threads=int(get('hazard_threads')))
+            if str(get('hazard_source')) == 'depth':
+                from rover_obstacle_avoidance.depth_obstacles import DepthDetector
+                import os
+                from ament_index_python.packages import get_package_share_directory
+                path = os.path.join(get_package_share_directory('rover_obstacle_avoidance'),
+                                    'models', str(get('depth_model')))
+                dw, dh = (int(v) for v in get('depth_size'))
+                self._hazard_net = DepthDetector(path, dw, dh, int(get('hazard_threads')))
+                self._auto_pitch = bool(get('depth_auto_pitch'))
+            else:
+                self._hazard_net = HazardDetector(path, size=size, height=height,
+                                                  conf=float(get('hazard_conf')),
+                                                  threads=int(get('hazard_threads')))
         except Exception as err:   # a missing or broken model must not stop the marker
             self.get_logger().error(f'camera hazards OFF: cannot load {path}: {err}')
             return
@@ -256,7 +273,7 @@ class MarkerNode(Node):
         self._hazard_period = 1.0 / max(0.2, float(get('hazard_rate')))
         threading.Thread(target=self._hazard_loop, daemon=True).start()
         self.get_logger().info(f'camera hazards ON ({self._hazard_net.backend}): '
-                               f'{path} ({size} x {self._hazard_net.height} input) '
+                               f'{path} ({self._hazard_net.size} x {self._hazard_net.height} input) '
                                f'at {get("hazard_rate")} Hz, '
                                f'camera {get("camera_height")} m up, pitched '
                                f'{get("camera_pitch_deg")} deg, turned '
@@ -314,6 +331,10 @@ class MarkerNode(Node):
             if frame is not None:
                 try:
                     seen = self._hazard_net.detect(frame)
+                    if self._auto_pitch and self._hazard_net.pitch is not None:
+                        # the floor line's horizon: the tilt, smoothed over frames
+                        self._ground.pitch_up += 0.3 * (self._hazard_net.pitch
+                                                        - self._ground.pitch_up)
                     found = [f for f in seen if f[0] in self._hazard_classes]
                     ids, corners = self.locator.detect(frame)
                     quad = None

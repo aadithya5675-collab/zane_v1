@@ -1,0 +1,121 @@
+"""Anything standing on the floor, from Depth Anything V2 Small (camera only).
+
+The model gives relative inverse depth d for every pixel (scale and offset
+unknown), whatever the object. On a flat floor the true inverse depth rises
+linearly with the image row below the horizon, so over the floor d is a
+straight line in the row, d = a * row + b, fitted on the bottom rows (taken
+to be floor). Read back through that line, a pixel's d names the row where
+the floor is just as near -- its foot row. Floor pixels name their own row;
+anything standing up names a row clearly below itself. Its foot row is where
+it meets the floor, so it goes on the ground like a detector box's bottom.
+The line's zero is the horizon, which gives the camera's tilt every frame.
+
+No classes: blocks, rocks, legs, boxes, walls -- anything that stands up.
+Pure numpy + OpenCV; the model runs in ONNX Runtime (the Pi's OpenCV cannot
+load the int8 export). tools/depth_probe.py draws it on saved frames.
+"""
+import math
+
+import cv2
+import numpy as np
+
+MEAN = np.array([0.485, 0.456, 0.406], np.float32)
+STD = np.array([0.229, 0.224, 0.225], np.float32)
+
+
+def depth(session, frame, w=322, h=182):
+    """Relative inverse depth (h x w; larger = nearer). w, h: multiples of 14."""
+    rgb = cv2.cvtColor(cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA),
+                       cv2.COLOR_BGR2RGB)
+    x = ((rgb.astype(np.float32) / 255.0 - MEAN) / STD).transpose(2, 0, 1)[None]
+    return session.run(None, {session.get_inputs()[0].name: x})[0][0]
+
+
+def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05):
+    """(mask, feet, line): pixels standing up; per column the nearest foot row
+    (-1 = none); the floor line (a, b). ``gap``: how far below itself a pixel's
+    foot row must be, ``far``: how far below the horizon (both fractions of
+    the height)."""
+    h, w = d.shape
+    rows = np.arange(h, dtype=np.float32)
+    lo = int(h * (1 - floor_rows))
+    a, b = np.polyfit(rows[lo:], np.median(d[lo:, :], axis=1), 1)
+    if a <= 0:                                   # no floor at the bottom: nothing to read
+        return np.zeros_like(d, bool), np.full(w, -1.0), (a, b)
+    foot = (d - b) / a
+    mask = (foot - rows[:, None] > gap * h) & (foot > -b / a + far * h)
+    mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN,
+                            np.ones((3, 3), np.uint8)) > 0
+    feet = np.where(mask.any(0), np.max(np.where(mask, foot, -1.0), axis=0), -1.0)
+    return mask, np.minimum(feet, h - 1.0), (a, b)
+
+
+def horizon_pitch(line, h, frame_h, cy, fy):
+    """Camera pitch (rad, up +) from the floor line's horizon row, or None."""
+    a, b = line
+    if a <= 0:
+        return None
+    v = (-b / a + 0.5) * frame_h / h - 0.5            # horizon row in the frame
+    return math.atan2(cy - v, fy)
+
+
+def boxes(mask, feet, frame_w, frame_h, min_cols=3):
+    """One box per run of neighbouring obstacle columns, in frame pixels:
+    [(u0, v0, u1, v1)] from the run's top to its nearest foot."""
+    h, w = mask.shape
+    sx, sy = frame_w / w, frame_h / h
+    out, start = [], None
+    for u in range(w + 1):
+        hit = u < w and feet[u] >= 0
+        if hit and start is None:
+            start = u
+        elif not hit and start is not None:
+            if u - start >= min_cols:
+                cols = slice(start, u)
+                top = np.argmax(mask[:, cols].any(1))
+                out.append((start * sx, top * sy, u * sx, (feet[cols].max() + 1) * sy))
+            start = None
+    return out
+
+
+class DepthDetector:
+    """HazardDetector's interface over Depth Anything: ``detect(frame)`` ->
+    [('obstacle', 1.0, (u0, v0, u1, v1))], one box per run of obstacle
+    columns; ``pitch`` is the camera tilt the last frame's floor line gave."""
+
+    def __init__(self, model_path, width=322, height=182, threads=2):
+        import onnxruntime as ort
+        opts = ort.SessionOptions()
+        if threads > 0:
+            opts.intra_op_num_threads = int(threads)
+        self.session = ort.InferenceSession(model_path, opts,
+                                            providers=['CPUExecutionProvider'])
+        self.size, self.height = int(width), int(height)
+        self.backend = 'onnxruntime depth'
+        self.pitch = None
+
+    def detect(self, frame, cy=None, fy=690.0):
+        fh, fw = frame.shape[:2]
+        d = depth(self.session, frame, self.size, self.height)
+        mask, feet, line = obstacles(d)
+        self.pitch = horizon_pitch(line, self.height, fh, fh / 2.0 if cy is None else cy, fy)
+        return [('obstacle', 1.0, b) for b in boxes(mask, feet, fw, fh)]
+
+
+def _self_check():
+    """A synthetic floor (d linear in the row) with a box standing on it."""
+    h, w = 182, 322
+    rows = np.arange(h, dtype=np.float32)[:, None]
+    d = np.repeat(0.05 * rows - 3.0, w, axis=1)        # floor; horizon at row 60
+    d[90:130, 100:140] = 0.05 * 130 - 3.0               # a box whose foot is row 130
+    mask, feet, line = obstacles(d)
+    assert mask[95:118, 105:135].all() and not mask[150:, :].any()   # the last gap rows count as floor
+    assert abs(feet[120] - 130) < 1 and feet[20] == -1
+    (u0, v0, u1, v1), = boxes(mask, feet, 1280, 720)
+    assert abs(u0 - 100 * 1280 / w) < 20 and abs(v1 - 131 * 720 / h) < 8
+    assert abs(math.degrees(horizon_pitch(line, h, 720, 360, 690)) - 10.1) < 0.5   # row 60 of 182 = 237 of 720
+
+
+if __name__ == '__main__':
+    _self_check()
+    print('self-check ok')
