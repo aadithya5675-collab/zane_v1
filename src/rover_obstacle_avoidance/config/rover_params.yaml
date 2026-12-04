@@ -552,7 +552,10 @@ marker_node:
     frame_width: 1280
     frame_height: 720
     fps: 30
-    detect_rate: 15.0
+    # 2026-12-04: no markers in the 2026 rules: no ArUco search, and the
+    # stream refreshed 5 times a second (each refresh is a full-frame JPEG).
+    aruco: false
+    detect_rate: 5.0
     # The printed marker: docs/markers/aruco_4x4_50_id0_180mm_A4.pdf.
     # marker_size is only reported: the camera gives direction, never
     # distance (operator, 2026-10-25).

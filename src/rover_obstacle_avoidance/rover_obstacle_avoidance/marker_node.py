@@ -121,6 +121,9 @@ class MarkerNode(Node):
         self.declare_parameter('frame_height', 720)
         self.declare_parameter('fps', 30)
         self.declare_parameter('detect_rate', 15.0)
+        # false: no ArUco search (the 2026 rules ban markers) -- it ran on every
+        # full frame and inside every hazard check; the stream still runs.
+        self.declare_parameter('aruco', True)
         self.declare_parameter('marker_id', 0)
         # Printed size; only reported, since nothing measures distance here.
         self.declare_parameter('marker_size', 0.18)
@@ -203,6 +206,7 @@ class MarkerNode(Node):
         if port > 0:
             self._start_stream(port)
 
+        self._aruco = bool(get('aruco'))
         self.create_timer(1.0 / max(1.0, float(get('detect_rate'))),
                           self._detect)
         self.create_timer(1.0, self._report)
@@ -336,7 +340,7 @@ class MarkerNode(Node):
                         self._ground.pitch_up += 0.3 * (self._hazard_net.pitch
                                                         - self._ground.pitch_up)
                     found = [f for f in seen if f[0] in self._hazard_classes]
-                    ids, corners = self.locator.detect(frame)
+                    ids, corners = self.locator.detect(frame) if self._aruco else ([], [])
                     quad = None
                     for marker_id, q in zip(ids, corners):
                         if int(marker_id) == self.locator.marker_id:
@@ -421,7 +425,7 @@ class MarkerNode(Node):
         if frame is None:
             return
         self._frames += 1
-        sighting = self.locator.locate(frame)
+        sighting = self.locator.locate(frame) if self._aruco else None
         if sighting is not None:
             self._seen_count += 1
             msg = PoseStamped()
