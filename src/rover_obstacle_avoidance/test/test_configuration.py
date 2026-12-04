@@ -60,7 +60,7 @@ def test_every_planner_setting_is_tunable():
 # Deliberate: the yaml carries the camera-only chassis measured 2026-11-27
 # (59 x 45 cm); the planner defaults keep the 51 x 46 cm rover the course
 # tests were laid out for.
-CHASSIS_2026_11_27 = {'length', 'width', 'front_extra', 'rear_extra'}
+CHASSIS_2026_11_27 = {'length', 'width', 'front_extra', 'rear_extra', 'margin'}
 
 
 def test_the_shipped_config_matches_the_planner_defaults():

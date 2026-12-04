@@ -237,7 +237,9 @@ lidar_navigator:
     # 3 cm (operator, 2026-11-05), was 0: in the simulated 2026 arena with
     # irregular rocks, zero margin touched rocks 4 times over 5 arenas, 3 cm
     # none, and the runs were faster (CHANGES.md, the scoreboard).
-    margin: 0.03
+    # 2026-12-04 camera-only run: turned away but the wheels still clipped the
+    # obstacle (operator): 12 cm clear all round.
+    margin: 0.12
 
     # Speeds. Deliberately slow for early runs -- slow enough to walk over and
     # pick the rover up. Forward is the cruise speed; manoeuvre is used while
