@@ -15,7 +15,7 @@
         <material><diffuse>0.62 0.5 0.36 1</diffuse><ambient>0.62 0.5 0.36 1</ambient></material>
       </visual>
       <visual name="marker_page">
-        <pose>-0.0008 0.00958885 0.3 0 0 0</pose>
+        <pose>-0.0008 0.0115195 0.3 0 0 0</pose>
         <geometry><mesh><uri>model://aruco_board/meshes/page.obj</uri></mesh></geometry>
         <material>
           <diffuse>1 1 1 1</diffuse><ambient>1 1 1 1</ambient><specular>0 0 0 1</specular>

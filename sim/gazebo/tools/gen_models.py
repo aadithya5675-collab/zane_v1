@@ -59,37 +59,84 @@ from zane_gazebo.esc_model import MOTOR, WHEEL_RADIUS  # noqa: E402
 # ------------------------------------------------------------------ the body
 # Model frame: x forward (camera end), y left, z up; origin on the floor
 # under the LiDAR's spin axis -- base_link, as in the rover's own TF tree.
-BACK = -0.21                    # m, the rear tyres' edge
-FRONT = 0.30                    # m, the front tyres' edge
-TRACK = 0.46 - 0.0592           # m, wheel centre to centre (46 cm outside)
-WHEEL_WIDTH = 0.0592
-WHEELBASE = 0.38                # CAD
-REAR_AXLE = BACK + WHEEL_RADIUS
-FRONT_AXLE = REAR_AXLE + WHEELBASE
+# 2026-12-04 rover (operator's ROVER(Assembly).stl, sim/assets/rover_v4): the
+# origin is on the sand under the deck's centre. Wheels 265 mm x 102 mm at
+# +-186.9 mm along, +-211.2 mm across; deck 430 x 330 mm, 183 mm up; bucket
+# on two arms at the front reaches 366 mm ahead of the centre.
+BACK = -0.319                   # m, the rear tyres' edge
+FRONT = 0.319                   # m, the front tyres' edge (bucket: 0.366)
+TRACK = 0.4224                  # m, wheel centre to centre
+WHEEL_WIDTH = 0.102
+WHEELBASE = 0.3738
+REAR_AXLE = -WHEELBASE / 2
+FRONT_AXLE = WHEELBASE / 2
 WHEELS = {'fl': (FRONT_AXLE, TRACK / 2), 'fr': (FRONT_AXLE, -TRACK / 2),
           'rl': (REAR_AXLE, TRACK / 2), 'rr': (REAR_AXLE, -TRACK / 2)}
-CAD_SHIFT = (FRONT_AXLE + REAR_AXLE) / 2 - (0.18499997 - 0.19500002) / 2
-CAD_LIDAR_X = -0.00892153       # the LiDAR's axis in the CAD meshes
+BODY_STL = os.path.join(REPO, 'sim', 'assets', 'rover_v4', 'rover_assembly.stl')
+STL_FLOOR = -0.1831             # m: the STL's z of the sand (wheel bottoms)
+DECK_Z = 0.1831                 # deck underside above the sand
+HALF_WIDTH = 0.2625             # tyre outside to the centre line
 
-LIDAR_Z = 0.153                 # scan plane: CAD lidar top 0.178 - 0.025
+LIDAR_Z = 0.25                  # the sensor mast on the deck (not used: no LiDAR)
 # Webcam (Lenovo FHD) at the front, centred. Re-mounted and fixed rigidly
 # 2026-11-06, measured from the LiDAR (paver blocks at known distances, their
 # feet and middles in a standing-still frame): lens 13.4 cm up, looking 11 deg
 # DOWN, turned 1 deg right -- rover_params camera_height / camera_pitch_deg /
 # camera_yaw_deg.
 # Tilt hinge locked after it moved (evening): 3.5 deg down, 0.5 deg left.
-CAMERA = dict(x=FRONT, y=0.0, z=0.134, pitch_up=math.radians(-3.5),
-              yaw=math.radians(0.5), fx=690.0, width=1280, height=720)
-IMU_POSE = (0.045, 0.0, 0.10)   # GY-521 on the deck; only its axes matter
-DECK_FRONT = 0.215 + CAD_SHIFT  # the deck's front edge (CAD deck +-0.215 m)
-FRAME_MESH = 'chassis_frame_base'
+# 2026-12-04: where the webcam sits on the new rover is not decided; the
+# bucket's lift arms block a lens low at the deck's front, so this places
+# it on a mast at the deck front, 30 cm up, 20 deg down. Keep it equal to
+# rover_params camera_x / camera_height / camera_pitch_deg until fitted.
+CAMERA = dict(x=0.215, y=0.0, z=0.30, pitch_up=math.radians(-20.0),
+              yaw=0.0, fx=690.0, width=1280, height=720)
+IMU_POSE = (0.0, 0.0, 0.19)     # GY-521 on the deck; only its axes matter
+DECK_FRONT = 0.215              # the deck's front edge
 
-MASS_CHASSIS = 2.96 - 0.18      # arena3d MASS: chassis, less the bucket's servo
+MASS_CHASSIS = 2.96             # estimate: not weighed yet
 MASS_WHEEL = 0.15
-COM = ((FRONT_AXLE + REAR_AXLE) / 2, 0.0, 0.085)
+COM = (0.03, 0.0, 0.17)         # estimate: the bucket and arms are at the front
 
 ROVER_FLAGS = 0x2               # rover visuals: hidden from its own sensors
 SENSOR_MASK = 0x1               # what the LiDAR and webcam render
+
+
+def body_mesh(src, dst):
+    """The rover STL without its four wheels (they are drawn on the spinning
+    wheel links): every connected part spanning more than 0.25 m in two
+    directions is a 265 mm tyre and is left out."""
+    import struct
+    data = open(src, 'rb').read()
+    count = struct.unpack('<I', data[80:84])[0]
+    tris = np.frombuffer(data[84:84 + count * 50], dtype=np.dtype(
+        [('n', '<3f4'), ('v', '<9f4'), ('a', '<u2')]))
+    corners = tris['v'].reshape(-1, 3, 3)
+    _, ids = np.unique(np.round(corners.reshape(-1, 3), 3), axis=0, return_inverse=True)
+    ids = ids.reshape(-1, 3)
+    parent = list(range(int(ids.max()) + 1))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for a, b, c in ids:
+        root = find(a)
+        parent[find(b)] = root
+        parent[find(c)] = find(root)
+    roots = np.array([find(i) for i in ids[:, 0]])
+    keep = np.ones(len(roots), bool)
+    for r in np.unique(roots):
+        part = corners[roots == r].reshape(-1, 3)
+        size = part.max(0) - part.min(0)
+        if np.sum(size > 250.0) >= 2:
+            keep &= roots != r
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(dst, 'wb') as out:
+        out.write(b'zane rover body (wheels removed)'.ljust(80, b' '))
+        out.write(struct.pack('<I', int(keep.sum())))
+        out.write(tris[keep].tobytes())
+    return int(keep.sum()), int((~keep).sum())
 
 
 def trim_frame(src, dst, deck_edge=0.2155):
@@ -179,24 +226,19 @@ def rover_sdf(tyre):
     wheel_cross = max(MASS_WHEEL * (3 * WHEEL_RADIUS ** 2 + WHEEL_WIDTH ** 2)
                       / 12, wheel_axle / 2.0 * 1.01)
 
-    def mesh_visual(name, mesh, x=0.0, y=0.0, z=0.0, roll=0.0,
-                    colour='0.7 0.7 0.7 1', folder='meshes'):
+    def mesh_visual(name, mesh, x=0.0, y=0.0, z=0.0, roll=0.0, yaw=0.0,
+                    colour='0.7 0.7 0.7 1', folder='meshes', scale=1.0):
         return f"""
       <visual name="{name}">
-        <pose>{fmt(x, y, z, roll, 0, 0)}</pose>
-        <geometry><mesh><uri>model://zane_rover/{folder}/{mesh}.stl</uri></mesh></geometry>
+        <pose>{fmt(x, y, z, roll, 0, yaw)}</pose>
+        <geometry><mesh><uri>model://zane_rover/{folder}/{mesh}.stl</uri><scale>{fmt(scale, scale, scale)}</scale></mesh></geometry>
         <material><diffuse>{colour}</diffuse><ambient>{colour}</ambient></material>
         <visibility_flags>{ROVER_FLAGS}</visibility_flags>
       </visual>"""
 
-    chassis_visuals = ''.join([
-        # the frame without the old bucket brackets (trim_frame)
-        mesh_visual('frame', FRAME_MESH, CAD_SHIFT, colour='0.15 0.15 0.17 1',
-                    folder='frame'),
-        mesh_visual('motors', 'chassis_motor', CAD_SHIFT, colour='0.85 0.55 0.15 1'),
-        mesh_visual('mounts', 'chassis_mount', CAD_SHIFT, colour='0.6 0.6 0.62 1'),
-        mesh_visual('lidar_case', 'chassis_lidar', -CAD_LIDAR_X, colour='0.12 0.12 0.12 1'),
-    ])
+    # the STL is in mm, y forward, x right: turned -90 deg about z
+    chassis_visuals = mesh_visual('body', 'rover_body', 0, 0, -STL_FLOOR, yaw=-math.pi / 2,
+                                  colour='0.25 0.45 0.3 1', folder='body', scale=0.001)
     cam_roll_free = f'{fmt(CAMERA["x"], CAMERA["y"], CAMERA["z"], 0, -CAMERA["pitch_up"], CAMERA["yaw"])}'
     hfov = 2.0 * math.atan(CAMERA['width'] / 2.0 / CAMERA['fx'])
 
@@ -216,15 +258,8 @@ def rover_sdf(tyre):
         <geometry>{tyre_geometry()}</geometry>{tyre_surface(tyre['mu_lateral'], tyre['mu_longitudinal'])}
       </collision>
       <visual name="tyre">
-        <pose>0 0 0 {math.pi / 2:.6f} 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/wheel_{name}.stl</uri></mesh></geometry>
+        <geometry><cylinder><radius>{WHEEL_RADIUS}</radius><length>{WHEEL_WIDTH}</length></cylinder></geometry>
         <material><diffuse>0.08 0.08 0.08 1</diffuse><ambient>0.08 0.08 0.08 1</ambient></material>
-        <visibility_flags>{ROVER_FLAGS}</visibility_flags>
-      </visual>
-      <visual name="hub">
-        <pose>0 0 0 {math.pi / 2:.6f} 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/hub_{name}.stl</uri></mesh></geometry>
-        <material><diffuse>0.1 0.3 0.8 1</diffuse><ambient>0.1 0.3 0.8 1</ambient></material>
         <visibility_flags>{ROVER_FLAGS}</visibility_flags>
       </visual>
     </link>
@@ -263,11 +298,11 @@ def rover_sdf(tyre):
       </inertial>
       <!-- collisions: the measured body -->
       <collision name="deck_col">
-        <pose>{fmt((REAR_AXLE + 0.005 + FRONT - 0.03) / 2, 0, 0.0675, 0, 0, 0)}</pose>
-        <geometry><box><size>{fmt(FRONT - 0.03 - REAR_AXLE - 0.005, 0.33, 0.065)}</size></box></geometry>
+        <pose>{fmt(0, 0, DECK_Z - 0.015, 0, 0, 0)}</pose>
+        <geometry><box><size>0.43 0.33 0.04</size></box></geometry>
       </collision>
       <collision name="lidar_col">
-        <pose>0 0 0.137 0 0 0</pose>
+        <pose>{fmt(0, 0, DECK_Z + 0.046, 0, 0, 0)}</pose>
         <geometry><cylinder><radius>0.0411</radius><length>0.083</length></cylinder></geometry>
       </collision>
       <collision name="webcam_col">
@@ -664,13 +699,8 @@ def main():
         out.write(_model_config('zane_rover', 'Zane, base rover (no excavator): '
                                 'four OG555 skid steer, RPLIDAR A1, GY-521, '
                                 'Lenovo webcam'))
-    for name in os.listdir(ASSETS):
-        if name.endswith('.stl'):
-            shutil.copyfile(os.path.join(ASSETS, name),
-                            os.path.join(rover_dir, 'meshes', name))
-    kept, dropped = trim_frame(os.path.join(ASSETS, 'chassis_frame.stl'),
-                               os.path.join(rover_dir, 'frame', FRAME_MESH + '.stl'))
-    print(f'frame: kept {kept} triangles, dropped {dropped} (the old bucket brackets)')
+    kept, dropped = body_mesh(BODY_STL, os.path.join(rover_dir, 'body', 'rover_body.stl'))
+    print(f'body: kept {kept} triangles, dropped {dropped} (the four wheels)')
 
     board_pose, offset, blocks = course()
     board_dir = os.path.join(PKG, 'models', 'aruco_board')
@@ -694,7 +724,7 @@ def main():
         with open(os.path.join(worlds, world + '.json'), 'w') as out:
             json.dump({'source': os.path.relpath(source, REPO).replace(os.sep, '/'),
                        'board': None,
-                       'body': {'back': BACK, 'front': FRONT, 'half_width': 0.23},
+                       'body': {'back': BACK, 'front': FRONT, 'half_width': HALF_WIDTH},
                        'camera': CAMERA, 'blocks': lab}, out, indent=1)
         print(f'{world}: {len(lab)} boxes from '
               f'{len(set(b["surface"] for b in lab))} surfaces')
@@ -706,10 +736,10 @@ def main():
                              'height': BOARD['height'],
                              'marker_offset_along': offset,
                              'marker_z': BOARD['marker_centre_z']},
-                   'body': {'back': BACK, 'front': FRONT, 'half_width': 0.23},
+                   'body': {'back': BACK, 'front': FRONT, 'half_width': HALF_WIDTH},
                    'camera': CAMERA,
                    'blocks': blocks}, out, indent=1)
-    print(f'rover: wheels {WHEELS}, CAD shift {CAD_SHIFT:+.4f} m')
+    print(f'rover: wheels {WHEELS}')
     print(f'board: middle ({board_pose["x"]:.3f}, {board_pose["y"]:.3f}) '
           f'yaw {math.degrees(board_pose["yaw"]):+.1f} deg; marker at '
           f'{board_pose["marker"]} ({offset:+.3f} m along the board)')

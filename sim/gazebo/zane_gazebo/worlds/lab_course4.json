@@ -2,30 +2,40 @@
  "source": "src/rover_obstacle_avoidance/test/data/lab4_start.json",
  "board": null,
  "body": {
-  "back": -0.21,
-  "front": 0.3,
-  "half_width": 0.23
+  "back": -0.319,
+  "front": 0.319,
+  "half_width": 0.2625
  },
  "camera": {
-  "x": 0.3,
+  "x": 0.215,
   "y": 0.0,
-  "z": 0.134,
-  "pitch_up": -0.19198621771937624,
-  "yaw": -0.017453292519943295,
+  "z": 0.3,
+  "pitch_up": -0.3490658503988659,
+  "yaw": 0.0,
   "fx": 690.0,
   "width": 1280,
   "height": 720
  },
  "blocks": [
   {
+   "kind": "block",
+   "x": -0.3771838494185822,
+   "y": -0.05011950676403292,
+   "yaw": -1.3239056201090211,
+   "length": 0.08610781825804757,
+   "depth": 0.1,
+   "height": 0.2,
+   "surface": 0
+  },
+  {
    "kind": "wall",
-   "x": -0.29150032067624193,
-   "y": -0.3796462726910007,
-   "yaw": -1.3171601489423292,
-   "length": 0.7663999471179251,
+   "x": -0.2614072244558121,
+   "y": -0.49516960943818245,
+   "yaw": -1.317710999645291,
+   "length": 0.5275880311599178,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 0
+   "surface": 1
   },
   {
    "kind": "block",
@@ -35,7 +45,7 @@
    "length": 0.07208099548170918,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 1
+   "surface": 2
   },
   {
    "kind": "block",
@@ -45,7 +55,7 @@
    "length": 0.04472477501726967,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 1
+   "surface": 2
   },
   {
    "kind": "block",
@@ -55,7 +65,7 @@
    "length": 0.11362301867828402,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 1
+   "surface": 2
   },
   {
    "kind": "block",
@@ -65,7 +75,7 @@
    "length": 0.02690266251216062,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 2
+   "surface": 3
   },
   {
    "kind": "block",
@@ -75,7 +85,7 @@
    "length": 0.041065253902068805,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 3
+   "surface": 4
   },
   {
    "kind": "block",
@@ -85,7 +95,7 @@
    "length": 0.05496776623315863,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 4
+   "surface": 5
   },
   {
    "kind": "block",
@@ -95,7 +105,7 @@
    "length": 0.027710166571774518,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 5
+   "surface": 6
   },
   {
    "kind": "block",
@@ -105,7 +115,7 @@
    "length": 0.05873048327279339,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 6
+   "surface": 7
   },
   {
    "kind": "block",
@@ -115,7 +125,7 @@
    "length": 0.024654009690183804,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 7
+   "surface": 8
   },
   {
    "kind": "wall",
@@ -125,7 +135,7 @@
    "length": 0.4846244410057283,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -135,7 +145,7 @@
    "length": 0.13313155566303853,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -145,7 +155,7 @@
    "length": 0.32154288629336425,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -155,7 +165,7 @@
    "length": 0.09240097086806687,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -165,7 +175,7 @@
    "length": 0.09049900620504578,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -175,7 +185,7 @@
    "length": 0.06286482762669333,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -185,7 +195,7 @@
    "length": 0.0965300525829034,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -195,7 +205,7 @@
    "length": 0.21005564225984696,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -205,7 +215,7 @@
    "length": 0.06355987303943166,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -215,7 +225,7 @@
    "length": 0.12600349132676966,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -225,7 +235,7 @@
    "length": 0.06717656862736708,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -235,7 +245,7 @@
    "length": 0.08961036364695232,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -245,7 +255,7 @@
    "length": 0.027132717239247157,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -255,7 +265,7 @@
    "length": 0.09250696940259036,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -265,7 +275,7 @@
    "length": 0.027513708916160673,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -275,7 +285,7 @@
    "length": 0.08663758868858022,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -285,7 +295,7 @@
    "length": 0.027949373248111038,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 8
+   "surface": 9
   },
   {
    "kind": "wall",
@@ -295,7 +305,7 @@
    "length": 0.028300273222004166,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 9
+   "surface": 10
   },
   {
    "kind": "wall",
@@ -305,7 +315,7 @@
    "length": 0.05040445519989101,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 9
+   "surface": 10
   },
   {
    "kind": "wall",
@@ -315,7 +325,7 @@
    "length": 0.028471870506259024,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 9
+   "surface": 10
   },
   {
    "kind": "wall",
@@ -325,7 +335,7 @@
    "length": 0.09110154129238207,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 9
+   "surface": 10
   },
   {
    "kind": "wall",
@@ -335,7 +345,7 @@
    "length": 0.028917187951701694,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 9
+   "surface": 10
   },
   {
    "kind": "wall",
@@ -345,7 +355,7 @@
    "length": 0.05785530273647851,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 9
+   "surface": 10
   },
   {
    "kind": "wall",
@@ -355,7 +365,7 @@
    "length": 0.029141577782408716,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 9
+   "surface": 10
   },
   {
    "kind": "wall",
@@ -365,7 +375,7 @@
    "length": 0.0691804866488944,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 9
+   "surface": 10
   },
   {
    "kind": "wall",
@@ -375,7 +385,7 @@
    "length": 0.02945893111144591,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 9
+   "surface": 10
   },
   {
    "kind": "wall",
@@ -385,7 +395,7 @@
    "length": 0.05461120935370389,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 9
+   "surface": 10
   },
   {
    "kind": "block",
@@ -395,7 +405,7 @@
    "length": 0.09428902656929902,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 10
+   "surface": 11
   },
   {
    "kind": "block",
@@ -405,7 +415,7 @@
    "length": 0.05816274493838576,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 11
+   "surface": 12
   },
   {
    "kind": "block",
@@ -415,7 +425,7 @@
    "length": 0.03448264691572343,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 12
+   "surface": 13
   },
   {
    "kind": "block",
@@ -425,7 +435,7 @@
    "length": 0.054588002870727334,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 13
+   "surface": 14
   },
   {
    "kind": "block",
@@ -435,7 +445,7 @@
    "length": 0.0647110592110955,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 14
+   "surface": 15
   },
   {
    "kind": "block",
@@ -445,7 +455,7 @@
    "length": 0.053934496696787265,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 14
+   "surface": 15
   },
   {
    "kind": "block",
@@ -455,7 +465,7 @@
    "length": 0.028432851108822002,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 14
+   "surface": 15
   },
   {
    "kind": "block",
@@ -465,7 +475,7 @@
    "length": 0.08802339392771884,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 15
+   "surface": 16
   },
   {
    "kind": "block",
@@ -475,7 +485,7 @@
    "length": 0.05554086077359538,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 15
+   "surface": 16
   },
   {
    "kind": "block",
@@ -485,7 +495,7 @@
    "length": 0.06347345135672465,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 16
+   "surface": 17
   },
   {
    "kind": "block",
@@ -495,7 +505,7 @@
    "length": 0.14571175335983247,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 17
+   "surface": 18
   },
   {
    "kind": "block",
@@ -505,7 +515,7 @@
    "length": 0.06224576537864101,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 18
+   "surface": 19
   },
   {
    "kind": "block",
@@ -515,7 +525,7 @@
    "length": 0.06238950276534422,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 19
+   "surface": 20
   },
   {
    "kind": "block",
@@ -525,7 +535,7 @@
    "length": 0.06087917059072402,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 20
+   "surface": 21
   },
   {
    "kind": "block",
@@ -535,7 +545,7 @@
    "length": 0.12454977084219777,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 21
+   "surface": 22
   },
   {
    "kind": "block",
@@ -545,7 +555,7 @@
    "length": 0.1460559443758339,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 22
+   "surface": 23
   },
   {
    "kind": "block",
@@ -555,7 +565,7 @@
    "length": 0.11926271093103986,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 23
+   "surface": 24
   },
   {
    "kind": "block",
@@ -565,7 +575,7 @@
    "length": 0.053734311472801694,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 23
+   "surface": 24
   },
   {
    "kind": "block",
@@ -575,7 +585,7 @@
    "length": 0.029553260597659857,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 24
+   "surface": 25
   },
   {
    "kind": "block",
@@ -585,7 +595,7 @@
    "length": 0.054146347527287024,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 25
+   "surface": 26
   },
   {
    "kind": "block",
@@ -595,7 +605,7 @@
    "length": 0.06941346648698417,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 26
+   "surface": 27
   },
   {
    "kind": "block",
@@ -605,7 +615,7 @@
    "length": 0.17460844449784466,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 27
+   "surface": 28
   },
   {
    "kind": "block",
@@ -615,7 +625,7 @@
    "length": 0.051434285320251356,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 28
+   "surface": 29
   },
   {
    "kind": "block",
@@ -625,7 +635,7 @@
    "length": 0.03935523803344132,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 29
+   "surface": 30
   },
   {
    "kind": "wall",
@@ -635,7 +645,7 @@
    "length": 0.0621046063222821,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 30
+   "surface": 31
   },
   {
    "kind": "wall",
@@ -645,7 +655,7 @@
    "length": 0.08512882269808307,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 30
+   "surface": 31
   },
   {
    "kind": "wall",
@@ -655,7 +665,7 @@
    "length": 0.07403124237432845,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 30
+   "surface": 31
   },
   {
    "kind": "wall",
@@ -665,7 +675,7 @@
    "length": 0.036121638539724096,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 30
+   "surface": 31
   },
   {
    "kind": "wall",
@@ -675,7 +685,7 @@
    "length": 0.15165034415771816,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 30
+   "surface": 31
   },
   {
    "kind": "wall",
@@ -685,7 +695,7 @@
    "length": 0.04061388573833774,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 30
+   "surface": 31
   },
   {
    "kind": "wall",
@@ -695,7 +705,7 @@
    "length": 0.05407323450803213,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 30
+   "surface": 31
   },
   {
    "kind": "wall",
@@ -705,7 +715,7 @@
    "length": 0.16829144007178654,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 30
+   "surface": 31
   },
   {
    "kind": "wall",
@@ -715,7 +725,7 @@
    "length": 0.3197439749212243,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 31
+   "surface": 32
   },
   {
    "kind": "block",
@@ -725,7 +735,7 @@
    "length": 0.0478113739501754,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 32
+   "surface": 33
   },
   {
    "kind": "block",
@@ -735,7 +745,7 @@
    "length": 0.02139912277326647,
    "depth": 0.1,
    "height": 0.2,
-   "surface": 33
+   "surface": 34
   },
   {
    "kind": "wall",
@@ -745,7 +755,7 @@
    "length": 0.04658155272811695,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 34
+   "surface": 35
   },
   {
    "kind": "wall",
@@ -755,7 +765,7 @@
    "length": 0.050674562075085645,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 34
+   "surface": 35
   },
   {
    "kind": "wall",
@@ -765,7 +775,7 @@
    "length": 0.6388132075584927,
    "depth": 0.1,
    "height": 0.6,
-   "surface": 34
+   "surface": 35
   }
  ]
 }

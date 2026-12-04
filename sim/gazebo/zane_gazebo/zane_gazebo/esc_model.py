@@ -28,7 +28,7 @@ import math
 
 import yaml
 
-WHEEL_RADIUS = 0.0655           # m, the 125 mm (131 mm over the tread) tyre
+WHEEL_RADIUS = 0.1325           # m, the 265 mm tyre (2026-12-04 rover); was 0.0655
 NEUTRAL = 7.5                   # % at 50 Hz: 1.5 ms
 PERIOD_50HZ = 0.020             # s, the pulse period every duty here refers to
 BATTERY = 22.2                  # V, 6S nominal: the most the ESC can put out

@@ -120,6 +120,13 @@ def generate_launch_description():
             'start_lidar', default_value='true',
             description='Start sllidar_node. False when something else '
                         'publishes /scan (the Gazebo simulation).'),
+        DeclareLaunchArgument(
+            'scan_clock', default_value='false',
+            description='Camera-only rover (no LiDAR): publish empty /scan at '
+                        '10 Hz so the navigator loop runs (empty_scan).'),
+        DeclareLaunchArgument(
+            'excavator', default_value='true',
+            description='Start the bucket servos node (excavator_node, GPIO 18/19).'),
     ]
 
     # The LiDAR sits at the centre of the deck, so the only transform between
@@ -220,10 +227,20 @@ def generate_launch_description():
         prefix=['taskset -c 0,1,2'],
         condition=IfCondition(seek))
 
+    scan_clock_node = Node(
+        package='rover_obstacle_avoidance', executable='empty_scan',
+        name='empty_scan', output='screen',
+        condition=IfCondition(LaunchConfiguration('scan_clock')))
+
+    excavator_node = Node(
+        package='rover_obstacle_avoidance', executable='excavator_node',
+        name='excavator', parameters=[config_file], output='screen',
+        condition=IfCondition(LaunchConfiguration('excavator')))
+
     return LaunchDescription(arguments + [
         SetParameter(name='use_sim_time',
                      value=LaunchConfiguration('use_sim_time')),
         tf_laser_node, lidar_node, motor_driver_node, motor_driver_node_plain,
         imu_node, navigator_node, avoidance_node, teleop_node, image_node,
-        marker_node,
+        marker_node, scan_clock_node, excavator_node,
     ])

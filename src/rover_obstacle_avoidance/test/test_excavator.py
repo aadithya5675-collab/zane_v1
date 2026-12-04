@@ -1,0 +1,73 @@
+"""The bucket's servo logic (excavator.py): pulses, limits, ramps, sequences."""
+from rover_obstacle_avoidance.excavator import POSES, Excavator, Servo
+
+
+def run(ex, seconds, dt=0.02):
+    for _ in range(int(seconds / dt)):
+        ex.step(dt)
+
+
+def test_a_270_degree_servo_maps_to_500_to_2500_us_and_is_clamped():
+    s = Servo(270, 500, 2500, low=60, high=250)
+    assert s.pulse(135) == 1500
+    assert s.pulse(0) == s.pulse(60) and s.pulse(300) == s.pulse(250)
+
+
+def test_nothing_is_sent_before_the_first_command():
+    ex = Excavator()
+    run(ex, 1.0)
+    assert ex.pulses() is None and not ex.busy
+
+
+def test_moves_are_ramped_at_the_set_speed():
+    ex = Excavator(speed=60.0)
+    ex.handle('STOW')
+    ex.step(0.02)                                   # first command: jumps to stow
+    assert ex.angles == POSES['stow']
+    ex.handle('SET LIFT 140')                       # 60 deg away: 1 s at 60 deg/s
+    run(ex, 0.5)
+    assert abs(ex.angles[0] - (POSES['stow'][0] - 30)) < 1.5
+    run(ex, 0.6)
+    assert ex.angles[0] == 140 and not ex.busy
+
+
+def test_dig_runs_its_poses_in_order_and_ends_carrying():
+    ex = Excavator(speed=1000.0)
+    ex.handle('STOW')
+    ex.step(0.02)
+    assert ex.handle('DIG 3') == 'OK DIG'
+    seen = []
+    for _ in range(300):
+        ex.step(0.02)
+        if not seen or seen[-1] != ex.angles:
+            seen.append(ex.angles)
+    assert POSES['dig3'] in seen and POSES['curl'] in seen
+    assert seen.index(POSES['dig3']) < seen.index(POSES['curl'])
+    assert ex.angles == POSES['carry'] and not ex.busy
+
+
+def test_bad_commands_change_nothing():
+    ex = Excavator()
+    for bad in ('DIG 7', 'SET ARM 10', 'SET LIFT x', 'FLY', '', 'POSE moon 1 2'):
+        assert ex.handle(bad).startswith('ERR')
+    assert ex.pulses() is None
+
+
+def test_a_tuned_pose_is_used_next_time_and_stays_inside_the_limits():
+    ex = Excavator(lift=Servo(low=60, high=250), speed=1000.0)
+    assert ex.handle('POSE dump 300 70') == 'OK POSE dump 250 70'
+    ex.handle('DUMP')
+    run(ex, 0.1)
+    assert ex.angles == (250.0, 70.0)
+
+
+def test_stop_holds_where_it_is():
+    ex = Excavator(speed=10.0)
+    ex.handle('STOW')
+    ex.step(0.02)
+    ex.handle('SET TILT 60')
+    run(ex, 1.0)
+    held = ex.angles
+    ex.handle('STOP')
+    run(ex, 1.0)
+    assert ex.angles == held and not ex.busy

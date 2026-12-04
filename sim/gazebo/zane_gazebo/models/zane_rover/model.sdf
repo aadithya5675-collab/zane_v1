@@ -4,71 +4,53 @@
   <model name="zane_rover">
     <link name="base_link">
       <inertial>
-        <pose>0.0455 0 0.085 0 0 0</pose>
-        <mass>2.780</mass>
-        <inertia><ixx>0.0394</ixx><iyy>0.0432</iyy><izz>0.0779</izz>
+        <pose>0.03 0 0.17 0 0 0</pose>
+        <mass>2.960</mass>
+        <inertia><ixx>0.0419</ixx><iyy>0.0460</iyy><izz>0.0830</izz>
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
       <!-- collisions: the measured body -->
       <collision name="deck_col">
-        <pose>0.06525 0 0.0675 0 0 0</pose>
-        <geometry><box><size>0.4095 0.33 0.065</size></box></geometry>
+        <pose>0 0 0.1681 0 0 0</pose>
+        <geometry><box><size>0.43 0.33 0.04</size></box></geometry>
       </collision>
       <collision name="lidar_col">
-        <pose>0 0 0.137 0 0 0</pose>
+        <pose>0 0 0.2291 0 0 0</pose>
         <geometry><cylinder><radius>0.0411</radius><length>0.083</length></cylinder></geometry>
       </collision>
       <collision name="webcam_col">
-        <pose>0.285 0 0.134 0 0 0</pose>
+        <pose>0.2 0 0.3 0 0 0</pose>
         <geometry><box><size>0.03 0.09 0.03</size></box></geometry>
       </collision>
       
-      <visual name="frame">
-        <pose>0.0505 0 0 0 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/frame/chassis_frame_base.stl</uri></mesh></geometry>
-        <material><diffuse>0.15 0.15 0.17 1</diffuse><ambient>0.15 0.15 0.17 1</ambient></material>
-        <visibility_flags>2</visibility_flags>
-      </visual>
-      <visual name="motors">
-        <pose>0.0505 0 0 0 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/chassis_motor.stl</uri></mesh></geometry>
-        <material><diffuse>0.85 0.55 0.15 1</diffuse><ambient>0.85 0.55 0.15 1</ambient></material>
-        <visibility_flags>2</visibility_flags>
-      </visual>
-      <visual name="mounts">
-        <pose>0.0505 0 0 0 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/chassis_mount.stl</uri></mesh></geometry>
-        <material><diffuse>0.6 0.6 0.62 1</diffuse><ambient>0.6 0.6 0.62 1</ambient></material>
-        <visibility_flags>2</visibility_flags>
-      </visual>
-      <visual name="lidar_case">
-        <pose>0.00892153 0 0 0 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/chassis_lidar.stl</uri></mesh></geometry>
-        <material><diffuse>0.12 0.12 0.12 1</diffuse><ambient>0.12 0.12 0.12 1</ambient></material>
+      <visual name="body">
+        <pose>0 0 0.1831 0 0 -1.5708</pose>
+        <geometry><mesh><uri>model://zane_rover/body/rover_body.stl</uri><scale>0.001 0.001 0.001</scale></mesh></geometry>
+        <material><diffuse>0.25 0.45 0.3 1</diffuse><ambient>0.25 0.45 0.3 1</ambient></material>
         <visibility_flags>2</visibility_flags>
       </visual>
       <visual name="webcam_case">
-        <pose>0.284 0 0.134 0 0.191986 -0.0174533</pose>
+        <pose>0.199 0 0.3 0 0.349066 0</pose>
         <geometry><box><size>0.028 0.09 0.03</size></box></geometry>
         <material><diffuse>0.05 0.05 0.05 1</diffuse><ambient>0.05 0.05 0.05 1</ambient></material>
         <visibility_flags>2</visibility_flags>
       </visual>
       <visual name="webcam_bracket">
-        <pose>0.27025 0 0.1 0 0 0</pose>
-        <geometry><box><size>0.0295 0.03 0.006</size></box></geometry>
+        <pose>0.2025 0 0.1 0 0 0</pose>
+        <geometry><box><size>-0.005 0.03 0.006</size></box></geometry>
         <material><diffuse>0.6 0.6 0.62 1</diffuse><ambient>0.6 0.6 0.62 1</ambient></material>
         <visibility_flags>2</visibility_flags>
       </visual>
       <visual name="webcam_mast">
-        <pose>0.28 0 0.112 0 0 0</pose>
-        <geometry><cylinder><radius>0.005</radius><length>0.029</length></cylinder></geometry>
+        <pose>0.195 0 0.195 0 0 0</pose>
+        <geometry><cylinder><radius>0.005</radius><length>0.195</length></cylinder></geometry>
         <material><diffuse>0.6 0.6 0.62 1</diffuse><ambient>0.6 0.6 0.62 1</ambient></material>
         <visibility_flags>2</visibility_flags>
       </visual>
 
       <!-- RPLIDAR A1, mounted turned 180 deg: this frame is the 'laser' frame -->
       <sensor name="rplidar" type="gpu_lidar">
-        <pose>0 0 0.153 0 0 3.14159</pose>
+        <pose>0 0 0.25 0 0 3.14159</pose>
         <topic>/zane/lidar/scan</topic>
         <update_rate>40</update_rate>
         <always_on>true</always_on>
@@ -86,7 +68,7 @@
 
       <!-- Lenovo FHD webcam: fx 690 px at 1280 wide (measured), so ~86 deg -->
       <sensor name="webcam" type="camera">
-        <pose>0.3 0 0.134 0 0.191986 -0.0174533</pose>
+        <pose>0.215 0 0.3 0 0.349066 0</pose>
         <topic>/zane/camera/image</topic>
         <update_rate>15</update_rate>
         <always_on>true</always_on>
@@ -101,7 +83,7 @@
 
       <!-- GY-521: the true body rate; zane_gazebo/mpu6050_sim makes it the chip's -->
       <sensor name="mpu6050" type="imu">
-        <pose>0.045 0 0.1 0 0 0</pose>
+        <pose>0 0 0.19 0 0 0</pose>
         <topic>/zane/imu</topic>
         <update_rate>200</update_rate>
         <always_on>true</always_on>
@@ -110,18 +92,18 @@
 
     <link name="wheel_fl">
       <!-- z along the axle (+y of the rover) -->
-      <pose>0.2355 0.2004 0.0655 -1.5708 0 0</pose>
+      <pose>0.1869 0.2112 0.1325 -1.5708 0 0</pose>
       <inertial>
         <mass>0.15</mass>
-        <inertia><ixx>5.6649e-04</ixx><iyy>5.6649e-04</iyy><izz>1.1218e-03</izz>
+        <inertia><ixx>1.0689e-03</ixx><iyy>1.0689e-03</iyy><izz>2.1167e-03</izz>
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
       <collision name="tyre_col">
-        <geometry><sphere><radius>0.0655</radius></sphere></geometry>
+        <geometry><sphere><radius>0.1325</radius></sphere></geometry>
         <surface>
           <friction>
             <ode>
-              <mu>0.5</mu>
+              <mu>0.545</mu>
               <mu2>0.9</mu2>
               <fdir1>0 0 1</fdir1>
             </ode>
@@ -129,15 +111,8 @@
         </surface>
       </collision>
       <visual name="tyre">
-        <pose>0 0 0 1.570796 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/wheel_fl.stl</uri></mesh></geometry>
+        <geometry><cylinder><radius>0.1325</radius><length>0.102</length></cylinder></geometry>
         <material><diffuse>0.08 0.08 0.08 1</diffuse><ambient>0.08 0.08 0.08 1</ambient></material>
-        <visibility_flags>2</visibility_flags>
-      </visual>
-      <visual name="hub">
-        <pose>0 0 0 1.570796 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/hub_fl.stl</uri></mesh></geometry>
-        <material><diffuse>0.1 0.3 0.8 1</diffuse><ambient>0.1 0.3 0.8 1</ambient></material>
         <visibility_flags>2</visibility_flags>
       </visual>
     </link>
@@ -164,18 +139,18 @@
     </plugin>
     <link name="wheel_fr">
       <!-- z along the axle (+y of the rover) -->
-      <pose>0.2355 -0.2004 0.0655 -1.5708 0 0</pose>
+      <pose>0.1869 -0.2112 0.1325 -1.5708 0 0</pose>
       <inertial>
         <mass>0.15</mass>
-        <inertia><ixx>5.6649e-04</ixx><iyy>5.6649e-04</iyy><izz>1.1218e-03</izz>
+        <inertia><ixx>1.0689e-03</ixx><iyy>1.0689e-03</iyy><izz>2.1167e-03</izz>
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
       <collision name="tyre_col">
-        <geometry><sphere><radius>0.0655</radius></sphere></geometry>
+        <geometry><sphere><radius>0.1325</radius></sphere></geometry>
         <surface>
           <friction>
             <ode>
-              <mu>0.5</mu>
+              <mu>0.545</mu>
               <mu2>0.9</mu2>
               <fdir1>0 0 1</fdir1>
             </ode>
@@ -183,15 +158,8 @@
         </surface>
       </collision>
       <visual name="tyre">
-        <pose>0 0 0 1.570796 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/wheel_fr.stl</uri></mesh></geometry>
+        <geometry><cylinder><radius>0.1325</radius><length>0.102</length></cylinder></geometry>
         <material><diffuse>0.08 0.08 0.08 1</diffuse><ambient>0.08 0.08 0.08 1</ambient></material>
-        <visibility_flags>2</visibility_flags>
-      </visual>
-      <visual name="hub">
-        <pose>0 0 0 1.570796 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/hub_fr.stl</uri></mesh></geometry>
-        <material><diffuse>0.1 0.3 0.8 1</diffuse><ambient>0.1 0.3 0.8 1</ambient></material>
         <visibility_flags>2</visibility_flags>
       </visual>
     </link>
@@ -218,18 +186,18 @@
     </plugin>
     <link name="wheel_rl">
       <!-- z along the axle (+y of the rover) -->
-      <pose>-0.1445 0.2004 0.0655 -1.5708 0 0</pose>
+      <pose>-0.1869 0.2112 0.1325 -1.5708 0 0</pose>
       <inertial>
         <mass>0.15</mass>
-        <inertia><ixx>5.6649e-04</ixx><iyy>5.6649e-04</iyy><izz>1.1218e-03</izz>
+        <inertia><ixx>1.0689e-03</ixx><iyy>1.0689e-03</iyy><izz>2.1167e-03</izz>
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
       <collision name="tyre_col">
-        <geometry><sphere><radius>0.0655</radius></sphere></geometry>
+        <geometry><sphere><radius>0.1325</radius></sphere></geometry>
         <surface>
           <friction>
             <ode>
-              <mu>0.5</mu>
+              <mu>0.545</mu>
               <mu2>0.9</mu2>
               <fdir1>0 0 1</fdir1>
             </ode>
@@ -237,15 +205,8 @@
         </surface>
       </collision>
       <visual name="tyre">
-        <pose>0 0 0 1.570796 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/wheel_rl.stl</uri></mesh></geometry>
+        <geometry><cylinder><radius>0.1325</radius><length>0.102</length></cylinder></geometry>
         <material><diffuse>0.08 0.08 0.08 1</diffuse><ambient>0.08 0.08 0.08 1</ambient></material>
-        <visibility_flags>2</visibility_flags>
-      </visual>
-      <visual name="hub">
-        <pose>0 0 0 1.570796 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/hub_rl.stl</uri></mesh></geometry>
-        <material><diffuse>0.1 0.3 0.8 1</diffuse><ambient>0.1 0.3 0.8 1</ambient></material>
         <visibility_flags>2</visibility_flags>
       </visual>
     </link>
@@ -272,18 +233,18 @@
     </plugin>
     <link name="wheel_rr">
       <!-- z along the axle (+y of the rover) -->
-      <pose>-0.1445 -0.2004 0.0655 -1.5708 0 0</pose>
+      <pose>-0.1869 -0.2112 0.1325 -1.5708 0 0</pose>
       <inertial>
         <mass>0.15</mass>
-        <inertia><ixx>5.6649e-04</ixx><iyy>5.6649e-04</iyy><izz>1.1218e-03</izz>
+        <inertia><ixx>1.0689e-03</ixx><iyy>1.0689e-03</iyy><izz>2.1167e-03</izz>
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
       <collision name="tyre_col">
-        <geometry><sphere><radius>0.0655</radius></sphere></geometry>
+        <geometry><sphere><radius>0.1325</radius></sphere></geometry>
         <surface>
           <friction>
             <ode>
-              <mu>0.5</mu>
+              <mu>0.545</mu>
               <mu2>0.9</mu2>
               <fdir1>0 0 1</fdir1>
             </ode>
@@ -291,15 +252,8 @@
         </surface>
       </collision>
       <visual name="tyre">
-        <pose>0 0 0 1.570796 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/wheel_rr.stl</uri></mesh></geometry>
+        <geometry><cylinder><radius>0.1325</radius><length>0.102</length></cylinder></geometry>
         <material><diffuse>0.08 0.08 0.08 1</diffuse><ambient>0.08 0.08 0.08 1</ambient></material>
-        <visibility_flags>2</visibility_flags>
-      </visual>
-      <visual name="hub">
-        <pose>0 0 0 1.570796 0 0</pose>
-        <geometry><mesh><uri>model://zane_rover/meshes/hub_rr.stl</uri></mesh></geometry>
-        <material><diffuse>0.1 0.3 0.8 1</diffuse><ambient>0.1 0.3 0.8 1</ambient></material>
         <visibility_flags>2</visibility_flags>
       </visual>
     </link>
@@ -331,27 +285,27 @@
     <plugin filename="gz-sim-wheel-slip-system" name="gz::sim::systems::WheelSlip">
       <wheel link_name="wheel_fl">
         <slip_compliance_lateral>0</slip_compliance_lateral>
-        <slip_compliance_longitudinal>1.2</slip_compliance_longitudinal>
-        <wheel_normal_force>8.289</wheel_normal_force>
-        <wheel_radius>0.0655</wheel_radius>
+        <slip_compliance_longitudinal>1</slip_compliance_longitudinal>
+        <wheel_normal_force>8.731</wheel_normal_force>
+        <wheel_radius>0.1325</wheel_radius>
       </wheel>
       <wheel link_name="wheel_fr">
         <slip_compliance_lateral>0</slip_compliance_lateral>
-        <slip_compliance_longitudinal>1.2</slip_compliance_longitudinal>
-        <wheel_normal_force>8.289</wheel_normal_force>
-        <wheel_radius>0.0655</wheel_radius>
+        <slip_compliance_longitudinal>1</slip_compliance_longitudinal>
+        <wheel_normal_force>8.731</wheel_normal_force>
+        <wheel_radius>0.1325</wheel_radius>
       </wheel>
       <wheel link_name="wheel_rl">
         <slip_compliance_lateral>0</slip_compliance_lateral>
-        <slip_compliance_longitudinal>1.2</slip_compliance_longitudinal>
-        <wheel_normal_force>8.289</wheel_normal_force>
-        <wheel_radius>0.0655</wheel_radius>
+        <slip_compliance_longitudinal>1</slip_compliance_longitudinal>
+        <wheel_normal_force>8.731</wheel_normal_force>
+        <wheel_radius>0.1325</wheel_radius>
       </wheel>
       <wheel link_name="wheel_rr">
         <slip_compliance_lateral>0</slip_compliance_lateral>
-        <slip_compliance_longitudinal>1.2</slip_compliance_longitudinal>
-        <wheel_normal_force>8.289</wheel_normal_force>
-        <wheel_radius>0.0655</wheel_radius>
+        <slip_compliance_longitudinal>1</slip_compliance_longitudinal>
+        <wheel_normal_force>8.731</wheel_normal_force>
+        <wheel_radius>0.1325</wheel_radius>
       </wheel>
     </plugin>
     <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
