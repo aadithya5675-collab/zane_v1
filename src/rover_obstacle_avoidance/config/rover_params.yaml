@@ -522,6 +522,13 @@ lidar_navigator:
     seek_max_backups: 0    # the camera cannot see behind
     # 2026-12-04 operator: drive forward along the start heading, no search turn
     seek_skip_search: true
+    # 2026-12-04 benchmark (100 layouts, camera only, margin 0.12): a sidestep
+    # stops and replans when anything is within 30 cm ahead (was 5 cm): reached
+    # 66% -> 81%, contact 30% -> 17%. A 45 deg cap on sidesteps made it worse.
+    seek_leg_clearance: 0.30
+    # 15 deg drift allowed on a sidestep before correcting: the real rover
+    # wobbled and stopped every few cm at 5 deg (no change in the sim).
+    seek_sidestep_tolerance: 0.26
     # Real speed / commanded speed (no encoders, no LiDAR): position and sidestep
     # legs follow the real rover. Benchmark (sim/rl, 100 layouts, camera only):
     # reached 22% -> 70%, contact 78% -> 28% with the right factor. MEASURE IT:

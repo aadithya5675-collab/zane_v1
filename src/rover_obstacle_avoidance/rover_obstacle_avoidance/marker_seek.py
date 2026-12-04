@@ -184,6 +184,9 @@ class SeekConfig:
         self.sidestep_snug_cost = 0.3      # m of leg
         self.min_leg = 0.05            # m driven before turning back counts
         self.leg_clearance = 0.05      # m, bucket to obstacle on a sidestep
+        # Drift off a sidestep's heading before stopping to correct it (drive
+        # uses drive_tolerance): a wobbling rover otherwise stops every few cm.
+        self.sidestep_tolerance = 0.09 # rad
         self.leg_overrun = 0.30        # m past the plan before re-planning
         self.fallback_reach = 0.5      # m wanted when no sidestep fits
         self.mount_min_width = 0.22    # m: a surface this wide is the board
@@ -940,7 +943,7 @@ class MarkerSeeker:
         pc = self.planner_config
         leg = self._leg
         off = normalise_angle(leg.heading - self._yaw)
-        if abs(off) > cfg.drive_tolerance:
+        if abs(off) > cfg.sidestep_tolerance:
             return self._start_turn(leg.heading, 'back onto the sidestep '
                                                  'heading', SIDESTEP, points)
         bearing = self._target_bearing()
