@@ -6,7 +6,7 @@ started (seek.launch.py start_lidar:=false), this publishes scans with no
 returns (every range +inf), so the loop runs and plans on the camera's
 hazards alone. It is only a clock: nothing in it is an obstacle.
 
-    python3 tools/empty_scan.py
+    ros2 run rover_obstacle_avoidance empty_scan   (or launch scan_clock:=true)
 """
 import math
 
