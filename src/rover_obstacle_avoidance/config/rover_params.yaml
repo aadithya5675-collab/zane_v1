@@ -518,6 +518,8 @@ lidar_navigator:
     # no reversing: the camera cannot see behind (backing up checked the rear
     # with the LiDAR); boxed in, it waits instead
     seek_max_backups: 0    # the camera cannot see behind
+    # 2026-12-04 operator: drive forward along the start heading, no search turn
+    seek_skip_search: true
 
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).

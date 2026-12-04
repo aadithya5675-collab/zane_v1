@@ -205,6 +205,9 @@ class SeekConfig:
         # until the marker is seen, never driving).
         self.search_then_heading = True
         self.fallback_heading = 0.0    # rad, gyro frame
+        # No search turn at all: straight off along fallback_heading (with
+        # search_then_heading), e.g. "drive forward, avoid obstacles".
+        self.skip_search = False
         # Wedged: no turn to the target fits either way and no sidestep or
         # open heading does (the arena sim, seed 57039: a 237 deg search
         # drifted the rover parallel to the start-zone wall, 5 cm off, where
@@ -1100,6 +1103,8 @@ class MarkerSeeker:
             return self._stop(SEARCH, f'search: full turn, no marker; again '
                                       f'in {max(0.0, self._search_rest):.1f}s')
         if self._search_goal is None:
+            if cfg.skip_search and cfg.search_then_heading:
+                return self._head_for_fallback('no search (skip_search)')
             if self._search_dwell > 0.0:
                 self._search_dwell -= self._dt
                 turned = math.degrees(self._search_turned)
