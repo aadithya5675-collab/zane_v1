@@ -235,6 +235,8 @@ class SeekConfig:
         # s boxed in (no way forward, backups used up) before the remembered
         # hazards are dropped and the camera's fresh view decides. 0 = wait.
         self.boxed_forget = 0.0
+        # m of safety skin for turning on the spot; < 0 = the driving margin
+        self.turn_margin = -1.0
         # Camera frames a hazard must be seen in before it is planned around
         # (hazard_memory.py): a one-off false detection never is. 1 = at once.
         self.hazard_confirm = 2
@@ -381,6 +383,12 @@ class MarkerSeeker:
                                    front_extra=pc.front_extra,
                                    rear_extra=pc.rear_extra)
         self.config = seek_config or SeekConfig()
+        # Turning on the spot gets its own skin (turn_margin): a four-wheel
+        # pivot is precise and slow, and the full driving margin made every
+        # turn near an obstacle 'a corner would hit' (cal1, sun runs).
+        tm = self.config.turn_margin
+        self.turn_footprint = self.footprint if tm < 0 else Footprint(
+            pc.length, pc.width, tm, front_extra=pc.front_extra, rear_extra=pc.rear_extra)
         #: Marker heading in the gyro frame (rad); None until first seen --
         #: or the fallback heading while ``heading_only``.
         self.target = None
@@ -699,7 +707,7 @@ class MarkerSeeker:
                                 clearance=self.config.lane_clearance)
 
     def _can_turn(self, points, bearing):
-        return (pivot_clearance(points, self.footprint, bearing)
+        return (pivot_clearance(points, self.turn_footprint, bearing)
                 >= abs(normalise_angle(bearing))
                 - self.planner_config.turn_tolerance)
 
@@ -1247,7 +1255,7 @@ class MarkerSeeker:
                         0.0, 1.0 - room / cfg.sidestep_comfort)
                     if best is not None and cost >= best.cost:
                         continue
-                    if (pivot_clearance(local, self.footprint, back)
+                    if (pivot_clearance(local, self.turn_footprint, back)
                             < abs(back) - tolerance):
                         continue
                     best = _Leg(normalise_angle(self._yaw + heading), length,
@@ -1340,7 +1348,7 @@ class MarkerSeeker:
             return None
         first = 1.0 if bearing >= 0.0 else -1.0
         for side in (first, -first):
-            room = pivot_clearance(points, self.footprint,
+            room = pivot_clearance(points, self.turn_footprint,
                                    side * cfg.wiggle_max_angle)
             angle = room - self.planner_config.turn_tolerance
             if angle < cfg.wiggle_min_angle:

@@ -29,7 +29,7 @@ class DutyProfile:
                  max_linear=0.25, max_reverse_linear=0.10, max_angular=1.0,
                  turn_mix=0.5, wheel_model=False, track_effective=1.54,
                  forward_curve=None, reverse_curve=None, stop_fraction=0.5,
-                 turn_breakaway=0.28, breakaway_ramp=0.15):
+                 turn_breakaway=0.28, breakaway_ramp=0.15, pivot_duty=None):
         if not max_forward >= min_forward > neutral:
             raise ValueError('forward duties must rise above neutral')
         if not max_reverse <= min_reverse < neutral:
@@ -86,6 +86,12 @@ class DutyProfile:
                                     [(0.29, 7.18), (0.54, 7.15),
                                      (0.62, 7.10)])
         self.stop_fraction = float(stop_fraction)
+        # Turning on the spot (no forward speed): both pairs the SAME distance
+        # from neutral, opposite ways -- left pair -k, right pair +k for a left
+        # turn (operator, 2026-12-08: "turning effortless"). The speed curves
+        # gave the forward side 0.83 and the reverse side 0.67 for one rate.
+        # (k at a slow turn, k at max_angular); None = the curves as before.
+        self.pivot_duty = None if pivot_duty is None else tuple(float(k) for k in pivot_duty)
 
     def wheel_speeds(self, linear, angular):
         """Real (left, right) side speeds in m/s for a Twist."""
@@ -165,6 +171,11 @@ class DutyProfile:
 
     def duties(self, linear, angular):
         """Map a Twist to ``(left_duty, right_duty)``."""
+        if self.pivot_duty is not None and abs(linear) < 1e-3 and angular != 0.0:
+            low, high = self.pivot_duty
+            k = low + (high - low) * min(abs(angular) / max(self.max_angular, 1e-6), 1.0)
+            k = math.copysign(k, angular)
+            return self.neutral - k + self.left_trim, self.neutral + k + self.right_trim
         if self.wheel_model:
             left, right = self.wheel_speeds(linear, angular)
             return (self.duty_for_speed(left, self.left_trim),

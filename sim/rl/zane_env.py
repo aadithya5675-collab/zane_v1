@@ -39,13 +39,19 @@ from rover_obstacle_avoidance.marker_seek import Sighting  # noqa: E402
 from rover_obstacle_avoidance.rover_geometry import normalise_angle  # noqa: E402
 from course_sim import turn_response  # noqa: E402
 
-_CFG = PlannerConfig()
+# The 2026-12-04 rover as rover_params.yaml has it (the defaults were the old
+# 42 x 46 cm body with a 3 cm skin): 63.8 x 52.5 cm, bucket 4.7 cm past the
+# front, 12 cm margin.
+_CFG = PlannerConfig(length=0.638, width=0.525, margin=0.12, front_extra=0.047,
+                     rear_extra=0.0)
 FRONT = _CFG.length / 2.0 + _CFG.front_extra    # as sim_world.body_collides
 REAR = _CFG.length / 2.0
 HALF_W = _CFG.width / 2.0
 CAMERA_X = FRONT - 0.01
-HALF_FOV = math.radians(66.0) / 2.0
-CAM_NEAR, CAM_FAR = 0.7, 1.5
+# The webcam as calibrated on 2026-12-08 (fx 712 on 1280 px: 84 deg; the
+# frame's bottom edge 0.31 m from the lens; distances good to ~1.5 m)
+HALF_FOV = math.atan(640 / 712.0)
+CAM_NEAR, CAM_FAR = 0.31, 1.5
 MARKER_RANGE = 5.0
 DT = 0.1
 MAX_STEPS = 2400                                 # 240 s
@@ -226,7 +232,7 @@ def run_seeker(seed, **config):
     """The hand-written seek, camera-only, on layout ``seed``: (reached, collided, time).
     ``config``: SeekConfig overrides (e.g. speed_scale=0.575)."""
     from rover_obstacle_avoidance.marker_seek import MarkerSeeker, SeekConfig
-    seeker = MarkerSeeker(seek_config=SeekConfig(**{
+    seeker = MarkerSeeker(planner_config=_CFG, seek_config=SeekConfig(**{
         'camera_hazards': True, 'camera_only_obstacles': True, 'lidar_bumper': 0,
         'lidar_odometry': False, 'max_backups': 0, **config}))
     course = Course(seed)

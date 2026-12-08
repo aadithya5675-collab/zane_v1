@@ -47,6 +47,9 @@ class MotorDriverNode(Node):
         self.declare_parameter('track_effective', 1.54)
         self.declare_parameter('turn_breakaway', 0.28)
         self.declare_parameter('breakaway_ramp', 0.15)
+        # [k slow, k fast]: on-the-spot turns drive both pairs k from neutral,
+        # opposite ways (motor_duty.DutyProfile.pivot_duty). [] = off.
+        self.declare_parameter('pivot_duty', [0.0, 0.0])
         self.declare_parameter('forward_speeds', [0.07, 0.25, 0.40, 0.55])
         self.declare_parameter('forward_duties', [7.81, 7.85, 7.90, 8.00])
         self.declare_parameter('reverse_speeds', [0.29, 0.54, 0.62])
@@ -125,7 +128,9 @@ class MotorDriverNode(Node):
                 self.get_parameter('wheel_stop_fraction').value),
             turn_breakaway=float(self.get_parameter('turn_breakaway').value),
             breakaway_ramp=float(
-                self.get_parameter('breakaway_ramp').value))
+                self.get_parameter('breakaway_ramp').value),
+            pivot_duty=(tuple(self.get_parameter('pivot_duty').value)
+                        if max(self.get_parameter('pivot_duty').value) > 0 else None))
         if self.profile.allow_reverse:
             self.get_logger().warn(
                 'REVERSE ENABLED: '

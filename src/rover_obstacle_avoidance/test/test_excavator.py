@@ -87,3 +87,15 @@ def test_excavate_drives_backward_then_rests_at_idle():
     assert ex.handle('DUMP').startswith('OK DUMP') and not ex.rest
     ex.handle('STOP')
     assert ex.drive == 0.0
+
+
+def test_a_turn_on_the_spot_drives_both_pairs_equally_and_opposite():
+    from rover_obstacle_avoidance.motor_duty import DutyProfile
+    p = DutyProfile(neutral=7.5, min_forward=8.0, max_forward=8.5, min_reverse=7.0,
+                    max_reverse=6.5, allow_reverse=True, wheel_model=True,
+                    pivot_duty=(0.6, 0.9))
+    left, right = p.duties(0.0, 0.5)                  # turn left
+    assert left < 7.5 < right and abs((7.5 - left) - (right - 7.5)) < 1e-9
+    assert 0.6 <= right - 7.5 <= 0.9
+    assert p.duties(0.0, -0.5) == (right, left)       # right: mirrored
+    assert p.duties(0.12, 0.0)[0] == p.duties(0.12, 0.0)[1]   # driving: unchanged path

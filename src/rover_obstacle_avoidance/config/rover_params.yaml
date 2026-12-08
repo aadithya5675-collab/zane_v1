@@ -105,6 +105,10 @@
     reverse_speeds: [0.29, 0.54, 0.62]
     reverse_duties: [7.00, 6.90, 6.80]         # 2026-12-04 placeholder
     wheel_stop_fraction: 0.5
+    # 2026-12-08 operator: turning on the spot = left pair -k, right pair +k
+    # (left turn), equal distance from neutral. k from 0.6 (slow turn: 0.1
+    # past the ESC's 7.0 / 8.0 thresholds) to 0.9 at max_angular.
+    pivot_duty: [0.6, 0.9]
     max_linear_accel: 0.5
     max_angular_accel: 2.0
     command_timeout: 0.30
