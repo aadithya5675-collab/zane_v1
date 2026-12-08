@@ -249,7 +249,7 @@ class BoxSmoother:
     frames running before it is given out, and is kept ``keep`` frames after
     it was last seen (one missed frame does not drop a brick)."""
 
-    def __init__(self, alpha=0.4, iou_min=0.3, confirm=2, keep=1):
+    def __init__(self, alpha=0.3, iou_min=0.3, confirm=2, keep=2):
         self.alpha, self.iou_min, self.confirm, self.keep = alpha, iou_min, confirm, keep
         self.tracks = []          # [box, seen in a row, missed in a row]
 
