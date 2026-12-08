@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Module docstring."""
 import math
+import time
 import os
 
 from geometry_msgs.msg import Twist
@@ -53,6 +54,12 @@ class MotorDriverNode(Node):
         self.declare_parameter('reverse_duties', [7.18, 7.15, 7.10])
         self.declare_parameter('wheel_stop_fraction', 0.5)
         self.declare_parameter('slew_rate_limit', 0.1)
+        # Car-style ESC: the first reverse pulse after forward or neutral only
+        # BRAKES; reverse runs after reverse -> neutral -> reverse. 2026-12-08
+        # sun7/sun9: "backing off" left the camera's obstacles exactly where
+        # they were, and pivots drove one side while the other only braked
+        # (two wheels slipping). Seconds for each step of that double tap.
+        self.declare_parameter('reverse_double_tap', 0.0)
         self.declare_parameter('left_trim', 0.0)
         self.declare_parameter('right_trim', 0.0)
         self.declare_parameter('motor_cmd_timeout', 0.3)
@@ -271,6 +278,31 @@ class MotorDriverNode(Node):
             return
         self._written[pin] = duty
 
+    def _arm_reverse(self, sides):
+        """Double-tap reverse on the sides about to start reversing (pins
+        whose last written duty was not reverse), all at once."""
+        tap = float(self.get_parameter('reverse_double_tap').value)
+        if tap <= 0.0:
+            return
+        starting = [(pin, duty) for pin, duty in sides
+                    if duty < self.neutral and not self._reversing(pin)]
+        if not starting:
+            return
+        for pin, duty in starting:
+            self._write_duty(pin, duty)
+        time.sleep(tap)
+        for pin, _ in starting:
+            self._write_duty(pin, self.neutral)
+        time.sleep(tap)
+
+    def _reversing(self, pin):
+        written = self._written.get(pin)
+        if written is None or written == 0.0:
+            return False
+        if self.invert:
+            written = 2.0 * self.neutral - written
+        return written < self.neutral
+
     @property
     def idle_duty(self):
         """Return the duty that means "stopped".
@@ -331,6 +363,7 @@ class MotorDriverNode(Node):
                 # the ESC sees neutral rather than a step out of signal loss.
                 self._write_duty(13, self.neutral)
                 self._write_duty(12, self.neutral)
+            self._arm_reverse(((13, left_duty), (12, right_duty)))
             self._write_duty(13, left_duty)
             self._write_duty(12, right_duty)
         except Exception as e:

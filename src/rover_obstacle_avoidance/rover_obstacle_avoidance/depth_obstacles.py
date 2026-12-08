@@ -32,7 +32,7 @@ def depth(session, frame, w=322, h=182):
 
 
 def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04, horizon=None,
-              min_height=0.2):
+              min_height=0.2, steep=None):
     """(mask, feet, line): pixels standing up; per column the nearest foot row
     (-1 = none); the floor (a, b) at the middle column. ``gap``: how far below
     itself a pixel's foot row must be, ``far``: how far below the horizon (both
@@ -45,6 +45,11 @@ def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04, horizon=Non
     every distance -- a fixed row gap is ~2 cm near the bottom of the frame,
     where bumps, grass and a slab's edge then counted (sun6-8, 2026-12-08),
     and ~10 cm far away. ``gap`` is then only a floor of 2 % of the height.
+
+    ``steep`` (a fraction, e.g. 0.4): a pixel counts only where the depth
+    climbs up the image at most that fraction as fast as the floor's does --
+    a face that stands up, not ground rising toward the camera (sun9: a
+    mound's near side, low and gentle, as a 'wall' the rover could not pass).
 
     The floor is a tilted plane in the image, d = a*row + c*col + b: outdoor
     ground slopes sideways and the camera may be rolled, and one line for the
@@ -74,6 +79,10 @@ def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04, horizon=Non
     else:
         below = np.maximum(foot - horizon, 1e-3)
         mask = (up > np.maximum(0.02 * h, min_height * below)) & (foot > horizon + far * h)
+    if steep is not None:
+        slope = cv2.Sobel(cv2.GaussianBlur(d.astype(np.float32), (5, 5), 0),
+                          cv2.CV_32F, 0, 1, ksize=5) / 128.0     # d per row
+        mask &= slope < steep * a
     mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN,
                             np.ones((3, 3), np.uint8))
     # Things stand up: at least min_rows tall. A thin band along the far
@@ -121,7 +130,8 @@ class DepthDetector:
     [('obstacle', 1.0, (u0, v0, u1, v1))], one box per run of obstacle
     columns; ``pitch`` is the camera tilt the last frame's floor line gave."""
 
-    def __init__(self, model_path, width=322, height=182, threads=2, min_height=0.2):
+    def __init__(self, model_path, width=322, height=182, threads=2, min_height=0.2,
+                 steep=0.5):
         import onnxruntime as ort
         opts = ort.SessionOptions()
         if threads > 0:
@@ -132,6 +142,7 @@ class DepthDetector:
         self.backend = 'onnxruntime depth'
         self.pitch = None
         self.min_height = float(min_height)   # fraction of the camera's height
+        self.steep = steep                    # see obstacles(); None = off
 
     def detect(self, frame, cy=None, fy=690.0, pitch=None):
         """``pitch`` (rad, up +): the camera's tilt, for the height test
@@ -143,7 +154,8 @@ class DepthDetector:
         if pitch is not None:
             v = cy + fy * math.tan(pitch)                 # level horizon, frame rows
             horizon = (v + 0.5) * self.height / fh - 0.5
-        mask, feet, line = obstacles(d, horizon=horizon, min_height=self.min_height)
+        mask, feet, line = obstacles(d, horizon=horizon, min_height=self.min_height,
+                                     steep=self.steep if horizon is not None else None)
         self.pitch = horizon_pitch(line, self.height, fh, cy, fy)
         return [('obstacle', 1.0, b) for b in boxes(mask, feet, fw, fh)]
 

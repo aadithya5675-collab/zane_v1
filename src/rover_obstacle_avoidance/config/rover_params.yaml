@@ -37,6 +37,10 @@
     max_reverse_duty: 6.5
     allow_reverse: true
     slew_rate_limit: 0.1
+    # 2026-12-08: this ESC brakes on the first reverse pulse (backing off did
+    # not move the rover; pivots ran one side). Reverse -> neutral -> reverse,
+    # 80 ms each, whenever a side starts reversing. 0 = off.
+    reverse_double_tap: 0.08
     left_trim: 0.0
     right_trim: 0.0
 
