@@ -28,6 +28,7 @@ class CameraGround:
         self.x, self.y, self.yaw = float(x), float(y), float(yaw)
         self.max_range = float(max_range)
         self.roll = float(roll)
+        self.min_x = 0.45          # m, just ahead of the bucket (front 0.413)
 
     def ray(self, u, v):
         """Unit direction of pixel (u, v) in the body frame."""
@@ -92,7 +93,10 @@ class CameraGround:
                 # 2026-12-08: a post read 0.52 m aside was hit). Copies along
                 # the rays toward the camera.
                 cam = np.array([self.x, self.y])
-                foot = np.vstack([cam + k * (foot - cam) for k in (1.0, 0.8, 0.6)])
+                near = np.vstack([cam + k * (foot - cam) for k in (0.8, 0.6)])
+                # never on or behind the bucket (sun6: copies at x 0.34 read
+                # as "0.00 m ahead" and blocked every move)
+                foot = np.vstack([foot, near[near[:, 0] >= self.min_x]])
             return foot
         far = self.ground((u0 + u1) / 2, v0)
         near_mid = foot[len(foot) // 2]
