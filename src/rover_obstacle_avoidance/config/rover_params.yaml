@@ -592,7 +592,7 @@ marker_node:
     # to marker): the 66 deg guess was 1.4x out. 690 px is about 85 deg.
     # It sets how far off-centre a pixel is in degrees, so the bearing.
     # Re-measure with tools/marker_calibrate.py --distance 2.0 for accuracy.
-    camera_fx: 690.0
+    camera_fx: 708.0   # 2026-12-08 fit: 17/10.5/20 cm brick at 50 cm from the lens
     # Camera at the bucket tip, centred, facing forward: 0.30 m ahead of the
     # LiDAR. The line of sight on /target/ray starts here.
     camera_x: 0.215      # 2026-12-04 placeholder: deck front edge; mount not decided
@@ -666,10 +666,11 @@ marker_node:
     # "locked" hinge at ~1 deg down at its start, ~10.8 by frame 60. These three
     # are a placeholder (the Gazebo camera is built to match them): refit on the
     # rigid bracket before a camera run (docs/MORNING_TEST.md step 3).
-    camera_height: 0.22     # lens 22 cm up (operator tape, 2026-12-04)
-    # 2026-12-08 sun1/sun2: the horizon sits 2-15 deg above the centre (looking
-    # down). depth_auto_pitch adjusts it within depth_pitch_window of this.
-    camera_pitch_deg: -10.0
+    camera_height: 0.21     # lens 21 cm up (operator tape, 2026-12-08)
+    # 2026-12-08 measured: a brick 50 cm from the lens, foot at row 551, top
+    # 281, 17/10.5 cm wide = 226/151 px: tilt 7.6 deg DOWN with fx 708 (all
+    # four within 5 px). depth_auto_pitch adjusts within depth_pitch_window.
+    camera_pitch_deg: -7.6
     depth_pitch_window: 8.0
     # 2026-12-08 sun6-8: obstacles must stand 4.5 cm up at any distance (was a
     # fixed row gap: ~2 cm near the frame bottom -- bumps, grass, a slab edge)
