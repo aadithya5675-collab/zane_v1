@@ -85,7 +85,15 @@ class CameraGround:
             return np.empty((0, 2))
         foot = np.array(foot)
         if kind != 'crater':
-            return _resample(foot, spacing)
+            foot = _resample(foot, spacing)
+            if v1 >= 2 * self.cy - 2:
+                # Cut by the frame's bottom: the real foot is nearer, on the
+                # same rays, so nearer AND closer to the centre line (sun1,
+                # 2026-12-08: a post read 0.52 m aside was hit). Copies along
+                # the rays toward the camera.
+                cam = np.array([self.x, self.y])
+                foot = np.vstack([cam + k * (foot - cam) for k in (1.0, 0.8, 0.6)])
+            return foot
         far = self.ground((u0 + u1) / 2, v0)
         near_mid = foot[len(foot) // 2]
         if far is None:
