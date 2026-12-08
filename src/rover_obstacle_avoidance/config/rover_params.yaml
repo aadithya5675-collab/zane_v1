@@ -105,9 +105,13 @@
     turn_breakaway: 0.28
     breakaway_ramp: 0.15
     forward_speeds: [0.07, 0.25, 0.40, 0.55]
-    forward_duties: [8.00, 8.10, 8.20, 8.30]   # 2026-12-04 placeholder: speeds not measured yet
+    # 2026-12-08 operator: too slow -- the slowest entries sat on the ESC's
+    # thresholds (forward <= 7.0 / reverse >= 8.0 on the pin), so backups and
+    # pivots' reverse side barely moved. Each entry 0.1-0.15 deeper. Still
+    # not measured.
+    forward_duties: [8.10, 8.20, 8.30, 8.40]
     reverse_speeds: [0.29, 0.54, 0.62]
-    reverse_duties: [7.00, 6.90, 6.80]         # 2026-12-04 placeholder
+    reverse_duties: [6.85, 6.75, 6.65]
     wheel_stop_fraction: 0.5
     max_linear_accel: 0.5
     max_angular_accel: 2.0
