@@ -517,9 +517,13 @@ lidar_navigator:
     seek_camera_only_obstacles: true    # 2026-12-04: no LiDAR on the rover (operator)
     # 0: no LiDAR bumper either -- the scan only paces the navigator's loop
     seek_lidar_bumper: 0.0
-    # no reversing: the camera cannot see behind (backing up checked the rear
-    # with the LiDAR); boxed in, it waits instead
-    seek_max_backups: 0    # the camera cannot see behind
+    # 2026-12-08 sun4/sun5: stopped 9 cm from a brick, too close to pivot (a
+    # corner would hit) and with no reversing it sat "boxed in". Up to two
+    # 15 cm reverses along the way it came (the camera cannot see behind, but
+    # it just drove there). Benchmark with seek_stop_distance 0.45: 75 -> 84 %.
+    seek_max_backups: 2
+    # stop 45 cm from an obstacle (was 30): room to pivot with ~1 s camera lag
+    seek_stop_distance: 0.45
     # 2026-12-04 operator: drive forward along the start heading, no search turn
     seek_skip_search: true
     # 2026-12-04 benchmark (100 layouts, camera only, margin 0.12): a sidestep
@@ -537,7 +541,7 @@ lidar_navigator:
     # 2026-12-08 sun3: a person stood in front, walked off; the rover waited
     # "boxed in" for 40 s on the memory. Hazards in this view [half deg, near m,
     # far m] that 3 frames in a row do not show again are dropped.
-    seek_hazard_clear_view: [25.0, 0.6, 1.5]
+    seek_hazard_clear_view: [25.0, 0.75, 1.4]   # inside the frame's bottom edge (~0.6 m)
 
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).

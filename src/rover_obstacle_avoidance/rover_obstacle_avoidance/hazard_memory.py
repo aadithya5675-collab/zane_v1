@@ -88,28 +88,28 @@ class HazardMemory:
             for key, _ in oldest[:len(self._cells) - self.max_cells]:
                 del self._cells[key]
 
-    def _clear_view(self, points, pose, view):
+    def _clear_view(self, points, pose, view, near_enough=0.15):
         half, near, far = view
         x, y, yaw = pose
         c, s = math.cos(yaw), math.sin(yaw)
-        seen = {(int(math.floor((x + c * px - s * py) / self.cell)),
-                 int(math.floor((y + s * px + c * py) / self.cell))) for px, py in points}
+        seen = np.column_stack((x + c * points[:, 0] - s * points[:, 1],
+                                y + s * points[:, 0] + c * points[:, 1]))
         for key, v in list(self._cells.items()):
+            # within near_enough of a point of this frame: seen again (detections
+            # jitter by several cm from frame to frame)
+            if len(seen) and np.min(np.hypot(seen[:, 0] - v[0], seen[:, 1] - v[1])) <= near_enough:
+                if len(v) > 5:
+                    v[5] = 0
+                continue
             dx, dy = v[0] - x, v[1] - y
             bx, by = c * dx + s * dy, -s * dx + c * dy
-            inside = near <= bx <= far and abs(math.atan2(by, bx)) <= half
-            if not inside or any((key[0] + i, key[1] + j) in seen
-                                 for i in (-1, 0, 1) for j in (-1, 0, 1)):
+            if not (near <= bx <= far and abs(math.atan2(by, bx)) <= half):
                 continue
             if len(v) == 5:
                 v.append(0)                        # misses in a row
             v[5] += 1
             if v[5] >= 3:
                 del self._cells[key]
-        for key in seen:                           # seen again: misses reset
-            v = self._cells.get(key)
-            if v is not None and len(v) > 5:
-                v[5] = 0
 
     def forget_old(self, now):
         stale = [k for k, v in self._cells.items() if now - v[2] > self.max_age]
