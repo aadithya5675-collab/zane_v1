@@ -546,6 +546,9 @@ lidar_navigator:
     # fresh view decide (real things are back within ~2 frames), and allow
     # backing off again. Benchmark: 84 -> 83 % (the sim never gets stuck so).
     seek_boxed_forget: 4.0
+    # 2026-12-08: the depth detector confirms each box over 2 frames itself
+    # (BoxSmoother), so the memory takes them at once (default 2 doubled it)
+    seek_hazard_confirm: 1
     seek_hazard_clear_view: [25.0, 0.75, 1.4]   # inside the frame's bottom edge (~0.6 m)
 
 # ---------------------------------------------------------------------------

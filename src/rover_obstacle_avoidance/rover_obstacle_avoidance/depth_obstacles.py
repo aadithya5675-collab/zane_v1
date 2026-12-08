@@ -210,6 +210,44 @@ def own_box(d, mask, u0, u1, low=3, spread=12):
     return a, top, z, bottom
 
 
+def _iou(a, b):
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    inter = w * h
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+
+
+class BoxSmoother:
+    """Steadies boxes from frame to frame (2026-12-08: still scene, boxes
+    jumping). Each box is matched to last frame's by overlap and moved only
+    ``alpha`` of the way to the new one; a box must be seen ``confirm``
+    frames running before it is given out, and is kept ``keep`` frames after
+    it was last seen (one missed frame does not drop a brick)."""
+
+    def __init__(self, alpha=0.4, iou_min=0.3, confirm=2, keep=1):
+        self.alpha, self.iou_min, self.confirm, self.keep = alpha, iou_min, confirm, keep
+        self.tracks = []          # [box, seen in a row, missed in a row]
+
+    def update(self, found):
+        used = set()
+        for t in self.tracks:
+            best, k = 0.0, None
+            for i, b in enumerate(found):
+                if i not in used and _iou(t[0], b) > best:
+                    best, k = _iou(t[0], b), i
+            if k is not None and best >= self.iou_min:
+                used.add(k)
+                t[0] = tuple(o + self.alpha * (n - o) for o, n in zip(t[0], found[k]))
+                t[1], t[2] = t[1] + 1, 0
+            else:
+                t[2] += 1
+        self.tracks = [t for t in self.tracks if t[2] <= self.keep]
+        self.tracks += [[tuple(b), 1, 0] for i, b in enumerate(found) if i not in used]
+        return [t[0] for t in self.tracks if t[1] >= self.confirm]
+
+
 class DepthDetector:
     """HazardDetector's interface over Depth Anything: ``detect(frame)`` ->
     [('obstacle', 1.0, (u0, v0, u1, v1))], one box per run of obstacle
@@ -228,6 +266,11 @@ class DepthDetector:
         self.pitch = None
         self.min_height = float(min_height)   # fraction of the camera's height
         self.steep = steep                    # see obstacles(); None = off
+        # Temporal steadiness: depth maps averaged (``depth_blend`` of the new
+        # one), boxes smoothed and confirmed (BoxSmoother).
+        self.depth_blend = 0.6
+        self._d = None
+        self.smoother = BoxSmoother()
 
     def detect(self, frame, cy=None, fy=690.0, pitch=None):
         """``pitch`` (rad, up +): the camera's tilt, for the height test
@@ -235,6 +278,11 @@ class DepthDetector:
         fh, fw = frame.shape[:2]
         cy = fh / 2.0 if cy is None else cy
         d = depth(self.session, frame, self.size, self.height)
+        if self._d is not None and self.depth_blend < 1.0:
+            # the model's scale drifts a little per frame: match it first
+            d_prev = self._d * (np.median(d) / max(np.median(self._d), 1e-6))
+            d = self.depth_blend * d + (1 - self.depth_blend) * d_prev
+        self._d = d
         horizon = None
         if pitch is not None:
             v = cy + fy * math.tan(pitch)                 # level horizon, frame rows
@@ -252,6 +300,8 @@ class DepthDetector:
                     u0, v0, u1 = own[0] * sx, own[1] * sy, own[2] * sx
                 sized.append((u0, v0, u1, v1))      # foot: the floor fit's (refine_feet)
             found = sized
+        if self.smoother is not None:
+            found = self.smoother.update(found)
         return [('obstacle', 1.0, b) for b in found]
 
 
@@ -290,6 +340,16 @@ def _self_check():
     assert not obstacles(bump, horizon=hz)[0].any() and obstacles(bump)[0].any()
 
 
+def _smoother_check():
+    sm = BoxSmoother(alpha=0.5, confirm=2, keep=1)
+    assert sm.update([(0, 0, 10, 10)]) == []                 # one frame: not yet
+    assert sm.update([(2, 0, 12, 10)]) == [(1.0, 0.0, 11.0, 10.0)]   # half way
+    assert sm.update([]) == [(1.0, 0.0, 11.0, 10.0)]         # one miss: kept
+    assert sm.update([]) == []                               # two: gone
+    assert sm.update([(50, 50, 60, 60)]) == []               # a one-off never shows
+
+
 if __name__ == '__main__':
+    _smoother_check()
     _self_check()
     print('self-check ok')
