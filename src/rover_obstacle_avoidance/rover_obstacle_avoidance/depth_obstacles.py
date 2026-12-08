@@ -166,6 +166,50 @@ def boxes(mask, feet, frame_w, frame_h, min_cols=3, jump=0.03):
     return out
 
 
+def own_box(d, mask, u0, u1, low=3, spread=12):
+    """(u0, v0, u1, v1) in depth pixels for the obstacle standing in columns
+    u0..u1-1, its own size: per column only the run of mask rows touching its
+    lowest one (higher up may be something behind it -- a chair, a cabinet;
+    3-brick frame, 2026-12-08: 'heights' of 31-55 cm for 20 cm bricks), and
+    the sides widened while the depth half-way up is still the obstacle's,
+    nearer than the floor behind it (the mask's edges are trimmed: 10-15 cm
+    widths for 17 cm). None if nothing is there."""
+    h, w = d.shape
+    tops, bottoms, depths = [], [], []
+    for u in range(u0, u1):
+        rows = np.nonzero(mask[:, u])[0]
+        if not len(rows):
+            continue
+        b = rows.max()
+        t = b
+        while t - 1 >= 0 and mask[t - 1, u]:
+            t -= 1
+        tops.append(t)
+        bottoms.append(b)
+        depths.append(float(np.median(d[max(t, b - low):b + 1, u])))
+    if not tops:
+        return None
+    top, bottom = int(np.median(tops)), int(np.median(bottoms))
+    objd = float(np.median(depths))
+    # widest of mid-height and just under the top (an I-shaped paver is
+    # 10.5 cm at the waist, 17 at the flanges; at the foot the floor beside
+    # it is as near as it is, so the bottom flange cannot be told apart)
+    a, z = u0, u1
+    for row in sorted({(top + bottom) // 2, min(bottom, top + 2)}):
+        lo, hi = max(0, row - 1), row + 2
+        sides = [d[lo:hi, max(0, u0 - spread):max(1, u0 - spread + 3)],
+                 d[lo:hi, min(w - 3, u1 + spread - 3):min(w, u1 + spread)]]
+        behind = min(float(np.median(x)) for x in sides if x.size)
+        cut = objd - 0.5 * max(objd - behind, 0.0)        # half way to what is behind
+        l, r = u0, u1
+        while l - 1 >= 0 and u0 - l < spread and d[row, l - 1] >= cut:
+            l -= 1
+        while r < w and r - u1 < spread and d[row, r] >= cut:
+            r += 1
+        a, z = min(a, l), max(z, r)
+    return a, top, z, bottom
+
+
 class DepthDetector:
     """HazardDetector's interface over Depth Anything: ``detect(frame)`` ->
     [('obstacle', 1.0, (u0, v0, u1, v1))], one box per run of obstacle
@@ -198,7 +242,17 @@ class DepthDetector:
         mask, feet, line = obstacles(d, horizon=horizon, min_height=self.min_height,
                                      steep=self.steep if horizon is not None else None)
         self.pitch = horizon_pitch(line, self.height, fh, cy, fy)
-        return [('obstacle', 1.0, b) for b in boxes(mask, feet, fw, fh)]
+        found = boxes(mask, feet, fw, fh)
+        if horizon is not None:                     # each one's own size (own_box)
+            sx, sy = fw / self.size, fh / self.height
+            sized = []
+            for u0, v0, u1, v1 in found:
+                own = own_box(d, mask, int(round(u0 / sx)), int(round(u1 / sx)))
+                if own is not None:
+                    u0, v0, u1 = own[0] * sx, own[1] * sy, own[2] * sx
+                sized.append((u0, v0, u1, v1))      # foot: the floor fit's (refine_feet)
+            found = sized
+        return [('obstacle', 1.0, b) for b in found]
 
 
 def _self_check():

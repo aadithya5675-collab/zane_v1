@@ -12,3 +12,13 @@ def test_box_cut_by_the_frame_bottom_reaches_toward_the_rover():
     assert len(whole) == len(seen) and len(cut) == 3 * len(g.box_points((900, 500, 1200, 720.0), 'obstacle')) // 3
     assert np.abs(cut[:, 1]).min() < 0.8 * np.abs(seen[:, 1]).min()   # nearer the centre line
     assert cut[:, 0].min() > 0.4                                       # still ahead of the bucket
+
+
+def test_measure_reads_a_brick_at_its_size_and_distance():
+    import math
+    # the 2026-12-08 calibration: a 17 x 20 cm brick 1.0 m ahead, foot at row
+    # 406, top at 268, 121 px wide (17 cm at ~1 m with fx 712)
+    g = CameraGround(712, 712, 640, 360, 0.22, pitch_up=math.radians(-8.7))
+    ahead, side, width, height = g.measure((580, 268, 701, 406))
+    assert abs(ahead - 1.0) < 0.02 and abs(side) < 0.02
+    assert abs(width - 0.17) < 0.02 and abs(height - 0.20) < 0.02

@@ -483,7 +483,14 @@ class MarkerNode(Node):
                 colour = colours.get(name, (0, 255, 255))
                 cv2.rectangle(annotated, (int(u0), int(v0)), (int(u1), int(v1)),
                               colour, 3)
-                cv2.putText(annotated, f'{name} {score:.2f}', (int(u0), int(v0) - 8),
+                label = f'{name} {score:.2f}'
+                size = (self._ground.measure((u0, v0, u1, v1))
+                        if getattr(self, '_ground', None) is not None else None)
+                if size is not None:                 # ahead, size (CameraGround.measure)
+                    ahead, side, width, height = size
+                    label = (f'{ahead:.2f}m {side * 100:+.0f}cm  '
+                             f'{width * 100:.0f}x{height * 100:.0f}cm')
+                cv2.putText(annotated, label, (int(u0), max(20, int(v0) - 8)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.9, colour, 2)
             small = cv2.resize(annotated, (640, 360))
             ok, buf = cv2.imencode('.jpg', small,

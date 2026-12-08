@@ -71,6 +71,26 @@ class CameraGround:
             du, dv = cr * du - sr * dv, sr * du + cr * dv
         return self.cx + du, self.cy + dv
 
+    def measure(self, box):
+        """(ahead, lateral, width, height) in m for an obstacle box
+        (u0, v0, u1, v1) whose bottom is where it stands on the floor:
+        the foot's middle from the lens, straight ahead and to the left (+),
+        its width across the foot, its height from the top edge's ray at
+        the foot's distance. None if the foot is above the horizon.
+        Checked on 17 x 20 cm bricks at 0.5 / 1.0 m (2026-12-08)."""
+        u0, v0, u1, v1 = box
+        mid = self.ground((u0 + u1) / 2.0, v1)
+        left, right = self.ground(u0, v1), self.ground(u1, v1)
+        if mid is None or left is None or right is None:
+            return None
+        dx, dy = mid[0] - self.x, mid[1] - self.y
+        dist = math.hypot(dx, dy)
+        top = self.ray((u0 + u1) / 2.0, v0)
+        flat = math.hypot(top[0], top[1])
+        height = self.height + top[2] * dist / flat if flat > 1e-6 else float('nan')
+        width = math.hypot(left[0] - right[0], left[1] - right[1])
+        return dx, dy, width, max(0.0, height)
+
     def box_points(self, box, kind, spacing=0.05):
         """Ground points for a detection box (u0, v0, u1, v1) in pixels.
 
