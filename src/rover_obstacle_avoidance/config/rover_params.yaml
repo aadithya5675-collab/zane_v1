@@ -624,6 +624,12 @@ marker_node:
     depth_model: depth_anything_v2_small_int8.onnx
     depth_size: [322, 182]
     depth_auto_pitch: true
+    # 2026-12-08 sunlit runs: the webcam's auto exposure metered the sky and
+    # washed out or darkened the ground. 'ground' meters the bottom 40 %
+    # (exposure.py); 'auto' = the webcam's own.
+    exposure_control: ground
+    exposure_target: 110.0
+    exposure_max: 300.0
     # true: the network sees 416 x 256, the frame's own shape, instead of a
     # 416 x 416 square with grey bars -- the same pixels for ~2/3 of the work
     # (laptop, OpenCV 5, 2 threads: 27.6 vs 41.9 ms; the 320 square, 57 ms

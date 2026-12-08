@@ -171,6 +171,12 @@ class MarkerNode(Node):
         self.declare_parameter('frame_dump_dir', '')
         self.declare_parameter('frame_dump_rate', 2.0)
         self.declare_parameter('laser_yaw_offset_deg', 180.0)
+        # 'ground': manual exposure metered on the bottom of the frame
+        # (exposure.py); 'auto': the webcam's own.
+        self.declare_parameter('exposure_control', 'auto')
+        self.declare_parameter('exposure_target', 110.0)   # ground mean, 0-255
+        self.declare_parameter('exposure_max', 300.0)      # 100 us units: 30 ms, motion blur
+        self.declare_parameter('exposure_band', 0.4)       # bottom fraction metered
 
         get = lambda name: self.get_parameter(name).value  # noqa: E731
         self.locator = MarkerLocator(
@@ -385,6 +391,14 @@ class MarkerNode(Node):
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(get('frame_height')))
         cap.set(cv2.CAP_PROP_FPS, int(get('fps')))
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        self._exposure = None
+        if str(get('exposure_control')) == 'ground':
+            cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)          # V4L2: 1 manual, 3 auto
+            self._exposure = min(150.0, float(get('exposure_max')))
+            cap.set(cv2.CAP_PROP_EXPOSURE, self._exposure)
+            self.get_logger().info('exposure: metered on the ground band')
+        else:
+            cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)
         self._cap = cap
         self.get_logger().info(
             f'camera {device} at {int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x'
@@ -406,12 +420,28 @@ class MarkerNode(Node):
                 continue
             if self.rotate:
                 frame = cv2.rotate(frame, cv2.ROTATE_180)
+            self._frames_read = getattr(self, '_frames_read', 0) + 1
+            if getattr(self, '_exposure', None) is not None and self._frames_read % 10 == 0:
+                self._meter(frame)
             with self._lock:
                 self._frame = frame
                 self._frame_time = self.get_clock().now()
                 self._hazard_frame = frame
                 self._hazard_frame_time = self._frame_time
                 self._latest_frame = frame
+
+    def _meter(self, frame):
+        from rover_obstacle_avoidance.exposure import next_exposure
+        get = lambda name: self.get_parameter(name).value  # noqa: E731
+        h = frame.shape[0]
+        band = frame[int(h * (1 - float(get('exposure_band')))):, ::4]   # every 4th column
+        gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
+        e = next_exposure(gray, self._exposure, float(get('exposure_target')),
+                          hi=float(get('exposure_max')))
+        if abs(e - self._exposure) >= 1.0:
+            self._exposure = e
+            self._cap.set(cv2.CAP_PROP_EXPOSURE, e)
+        self._ground_mean = float(gray.mean())
 
     # --------------------------------------------------------- detection
     def _detect(self):
@@ -454,7 +484,9 @@ class MarkerNode(Node):
         text = (f'frames={self._frames}/s seen={self._seen_count}/s '
                 + (f'last={last}' if last else 'last=none')
                 + (f' hazards={len(self._hazards)} ({self._hazard_ms:.0f} ms)'
-                   if getattr(self, '_hazard_net', None) is not None else ''))
+                   if getattr(self, '_hazard_net', None) is not None else '')
+                + (f' exposure={self._exposure:.0f} ground={getattr(self, "_ground_mean", 0):.0f}'
+                   if getattr(self, '_exposure', None) is not None else ''))
         self._status_pub.publish(String(data=text))
         self._frames = 0
         self._seen_count = 0
