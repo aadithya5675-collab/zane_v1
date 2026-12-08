@@ -72,7 +72,8 @@ def horizon_pitch(line, h, frame_h, cy, fy):
     if a <= 0:
         return None
     v = (-b / a + 0.5) * frame_h / h - 0.5            # horizon row in the frame
-    return math.atan2(cy - v, fy)
+    # a horizon above the centre (v < cy) is a camera looking down
+    return math.atan2(v - cy, fy)
 
 
 def boxes(mask, feet, frame_w, frame_h, min_cols=3, jump=0.03):
@@ -134,7 +135,7 @@ def _self_check():
     far[100:120] = 60.0                                  # the left part much farther
     assert len(boxes(mask, far, 1280, 720)) == 2
     assert abs(u0 - 100 * 1280 / w) < 20 and abs(v1 - 131 * 720 / h) < 8
-    assert abs(math.degrees(horizon_pitch(line, h, 720, 360, 690)) - 10.1) < 0.5   # row 60 of 182 = 237 of 720
+    assert abs(math.degrees(horizon_pitch(line, h, 720, 360, 690)) + 10.1) < 0.5   # row 60 of 182 = 237 of 720: looking down
     # a floor sloping sideways (left side nearer) is still floor, not an obstacle
     cols = np.arange(w, dtype=np.float32)[None, :]
     tilted = 0.05 * rows - 3.0 + 0.004 * (w / 2 - cols)

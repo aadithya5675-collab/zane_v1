@@ -153,6 +153,7 @@ class MarkerNode(Node):
         self.declare_parameter('depth_model', 'depth_anything_v2_small_int8.onnx')
         self.declare_parameter('depth_size', [322, 182])
         self.declare_parameter('depth_auto_pitch', True)   # tilt from the floor line
+        self.declare_parameter('depth_pitch_window', 10.0)  # deg either side of camera_pitch_deg
         self.declare_parameter('camera_roll_deg', 0.0)   # camera twist, see CameraGround
         self.declare_parameter('hazard_conf', 0.4)
         self.declare_parameter('hazard_threads', 2)       # CPU threads for it
@@ -339,8 +340,12 @@ class MarkerNode(Node):
                     seen = self._hazard_net.detect(frame)
                     if self._auto_pitch and self._hazard_net.pitch is not None:
                         # the floor line's horizon: the tilt, smoothed over frames
-                        self._ground.pitch_up += 0.3 * (self._hazard_net.pitch
-                                                        - self._ground.pitch_up)
+                        # within depth_pitch_window of camera_pitch_deg: outdoors
+                        # single frames read up to 80 deg off (sun1/sun2)
+                        base = math.radians(float(self.get_parameter('camera_pitch_deg').value))
+                        win = math.radians(float(self.get_parameter('depth_pitch_window').value))
+                        p = min(max(self._hazard_net.pitch, base - win), base + win)
+                        self._ground.pitch_up += 0.3 * (p - self._ground.pitch_up)
                     found = [f for f in seen if f[0] in self._hazard_classes]
                     ids, corners = self.locator.detect(frame)
                     quad = None

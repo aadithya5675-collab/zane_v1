@@ -654,7 +654,10 @@ marker_node:
     # are a placeholder (the Gazebo camera is built to match them): refit on the
     # rigid bracket before a camera run (docs/MORNING_TEST.md step 3).
     camera_height: 0.22     # lens 22 cm up (operator tape, 2026-12-04)
-    camera_pitch_deg: 0.0    # start value; depth_auto_pitch measures it every frame
+    # 2026-12-08 sun1/sun2: the horizon sits 2-15 deg above the centre (looking
+    # down). depth_auto_pitch adjusts it within depth_pitch_window of this.
+    camera_pitch_deg: -10.0
+    depth_pitch_window: 8.0
     camera_roll_deg: 0.0
     # Craters passed to the navigator since 2026-12-03 (one-camera first run:
     # avoid obstacles and craters); 2026-11-06 to then it was obstacles only.
