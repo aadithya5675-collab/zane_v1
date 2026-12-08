@@ -754,7 +754,8 @@ excavator:
     # /excavator/cmd: EXCAVATE, DUMP, IDLE.
     drive_output: true          # the routines drive: Twist on drive_topic
     drive_topic: /cmd_vel_safe
-    relax_lift_at_idle: true    # the DC-motor lift holds; pulses jittered it
+    relax_lift_at_idle: true    # the DC-motor lift holds; pulses jittered it:
+    relax_lift_after: 0.3       # pulses only while it moves, off after 0.3 s still
     idle: [270.0, 30.0]
     dig_start: [210.0, 160.0]   # tilt to 160 first, then lift down to 210
     dig_end_tilt: 140.0         # tilt 160 -> 140 while driving

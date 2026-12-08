@@ -45,6 +45,7 @@ class ExcavatorNode(Node):
         p('drive_output', False)
         p('drive_topic', '/cmd_vel_safe')
         p('relax_lift_at_idle', True)      # DC-motor lift holds without pulses
+        p('relax_lift_after', 0.3)         # s still before its pulses stop
         p('idle', [270.0, 30.0])
         p('dig_start', [210.0, 160.0])
         p('dig_end_tilt', 140.0)
@@ -68,6 +69,8 @@ class ExcavatorNode(Node):
         b.servo_speed = float(get('speed_deg_s'))
         self.drive_output = bool(get('drive_output'))
         self.relax_lift = bool(get('relax_lift_at_idle'))
+        self.relax_after = float(get('relax_lift_after'))
+        self._lift_was, self._lift_still = None, 0.0
         self._driving = False
         if self.drive_output:
             from geometry_msgs.msg import Twist
@@ -119,8 +122,16 @@ class ExcavatorNode(Node):
     def tick(self):
         self.ex.step(self.dt)
         pulses = self.ex.pulses()
-        if pulses and self.ex.rest and self.relax_lift:
-            pulses = (0, pulses[1])                     # lift holds by itself: no jitter
+        # The DC-motor lift holds by itself and software pulses make it hunt
+        # (2026-12-08): pulses only while its angle is changing, off after
+        # relax_lift_after s still.
+        lift = self.ex.angles[0] if self.ex.angles else None
+        if lift != self._lift_was:
+            self._lift_was, self._lift_still = lift, 0.0
+        else:
+            self._lift_still += self.dt
+        if pulses and self.relax_lift and self._lift_still >= self.relax_after:
+            pulses = (0, pulses[1])
         self._write(pulses)
         if self.drive_output and (self.ex.drive != 0.0 or self._driving):
             msg = self._Twist()
