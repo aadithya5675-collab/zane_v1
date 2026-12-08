@@ -636,7 +636,9 @@ marker_node:
     hazard_source: depth
     depth_model: depth_anything_v2_small_int8.onnx
     depth_size: [322, 182]
-    depth_auto_pitch: true
+    # off 2026-12-08: the tilt is measured (8.7 deg down); the floor horizon
+    # read 12-14 deg and pulled 1 m bricks in to 0.71 m in the live view
+    depth_auto_pitch: false
     # 2026-12-08 sunlit runs: the webcam's auto exposure metered the sky and
     # washed out or darkened the ground. 'ground' meters the bottom 40 %
     # (exposure.py); 'auto' = the webcam's own.
