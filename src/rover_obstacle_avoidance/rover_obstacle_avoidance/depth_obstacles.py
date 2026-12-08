@@ -91,7 +91,48 @@ def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04, horizon=Non
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN,
                             np.ones((max(3, int(min_rows * h)), 1), np.uint8)) > 0
     feet = np.where(mask.any(0), np.max(np.where(mask, foot, -1.0), axis=0), -1.0)
+    if horizon is not None and mask.any():
+        feet = refine_feet(d, mask, horizon, feet)
     return mask, np.minimum(feet, h - 1.0), line
+
+
+def refine_feet(d, mask, horizon, feet, low=3):
+    """Feet from the WHOLE visible floor, not the bottom band alone.
+
+    The band's straight line, carried up to far rows, put bricks at 1 m about
+    25 rows too high (1.15-1.29 m; 2026-12-08 calibration frames). Here the
+    floor is every pixel below the horizon away from an obstacle, fitted with
+    a slight curve in the row (d = q*row^2 + a*row + c*col + b, refitted
+    without outliers twice); an obstacle's depth is that of its lowest
+    ``low`` mask rows in the column (higher up a column may be something
+    farther behind it), and its foot is the first floor row that near.
+    Measured: 1 m bricks 404-411 for 404-406, 0.5 m 570 for 548-551 (3 cm
+    near: the safe side)."""
+    h, w = d.shape
+    rows, cols = np.mgrid[0:h, 0:w].astype(np.float64)
+    floor = (~cv2.dilate(mask.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+             & (rows > horizon + 0.05 * h))
+    if floor.sum() < 200:
+        return feet
+    r, c, z = rows[floor][::3], cols[floor][::3], d[floor][::3].astype(np.float64)
+    A = np.column_stack((r * r, r, c, np.ones_like(r)))
+    coef = np.linalg.lstsq(A, z, rcond=None)[0]
+    for _ in range(2):
+        res = np.abs(A @ coef - z)
+        keep = res < 2.5 * max(np.median(res), 1e-6)
+        coef = np.linalg.lstsq(A[keep], z[keep], rcond=None)[0]
+    q, a, cc, b = coef
+    rr = np.arange(h, dtype=np.float64)[:, None]
+    fl = q * rr * rr + a * rr + cc * np.arange(w)[None, :] + b          # floor d, h x w
+    lowest = np.where(mask.any(0), h - 1 - np.argmax(mask[::-1], axis=0), -1)
+    out = feet.copy()
+    for u in np.nonzero(lowest >= 0)[0]:
+        band = np.arange(max(0, lowest[u] - low), lowest[u] + 1)
+        band = band[mask[band, u]]
+        objd = float(np.median(d[band, u]))
+        ok = np.nonzero((fl[:, u] >= objd) & (rr[:, 0] > horizon))[0]
+        out[u] = ok[0] if len(ok) else h - 1.0
+    return out
 
 
 def horizon_pitch(line, h, frame_h, cy, fy):
