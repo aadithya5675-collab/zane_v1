@@ -143,3 +143,25 @@ def _resample(polyline, spacing):
         for k in range(1, steps + 1):
             out.append(a + (b - a) * k / steps)
     return np.array(out)
+
+
+def gaps(measures, body=0.525, margin=0.12, depth_tol=0.35):
+    """Free gaps between neighbouring obstacles at about the same distance.
+
+    ``measures``: CameraGround.measure results (ahead, side, width, height).
+    Returns [(i, j, gap m, verdict)] for obstacles i (left) and j (right)
+    whose distances differ by less than ``depth_tol``: 'fits' when the body
+    plus a margin each side goes through (what the planner will take),
+    'tight' when only the body does, 'no' otherwise. Only what the camera
+    sees: a gap to the edge of the view is not judged."""
+    seen = sorted(((m[1], i, m) for i, m in enumerate(measures) if m is not None),
+                  reverse=True)                                  # left (+y) first
+    out = []
+    for (_, i, a), (_, j, b) in zip(seen, seen[1:]):
+        if abs(a[0] - b[0]) > depth_tol:
+            continue
+        gap = (a[1] - a[2] / 2) - (b[1] + b[2] / 2)
+        verdict = 'fits' if gap >= body + 2 * margin else 'tight' if gap >= body else 'no'
+        out.append((i, j, gap, verdict))
+    return out
+

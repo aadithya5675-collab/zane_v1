@@ -492,6 +492,19 @@ class MarkerNode(Node):
                              f'{width * 100:.0f}x{height * 100:.0f}cm')
                 cv2.putText(annotated, label, (int(u0), max(20, int(v0) - 8)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.9, colour, 2)
+            if getattr(self, '_ground', None) is not None and len(self._hazards) > 1:
+                # the gaps between them: does the rover fit? (camera_ground.gaps)
+                from rover_obstacle_avoidance.camera_ground import gaps
+                boxes_ = [b for _, _, b in self._hazards]
+                sizes = [self._ground.measure(b) for b in boxes_]
+                for i, j, gap, verdict in gaps(sizes):
+                    a, b = boxes_[i], boxes_[j]
+                    y = int(max(a[3], b[3]))
+                    hue = {'fits': (0, 255, 0), 'tight': (0, 200, 255)}.get(verdict, (0, 0, 255))
+                    cv2.line(annotated, (int(a[2]), y), (int(b[0]), y), hue, 3)
+                    cv2.putText(annotated, f'{gap * 100:.0f}cm {verdict}',
+                                (int((a[2] + b[0]) / 2) - 60, y + 30),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.9, hue, 2)
             small = cv2.resize(annotated, (640, 360))
             ok, buf = cv2.imencode('.jpg', small,
                                    [cv2.IMWRITE_JPEG_QUALITY, 70])
