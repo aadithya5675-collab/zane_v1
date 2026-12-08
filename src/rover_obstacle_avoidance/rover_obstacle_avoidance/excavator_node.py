@@ -49,7 +49,7 @@ class ExcavatorNode(Node):
         p('idle', [270.0, 30.0])
         p('dig_start', [210.0, 160.0])
         p('dig_end_tilt', 140.0)
-        p('dig_speed', 0.6)
+        p('dig_speed', -0.6)               # + forward: scoops driving backward
         p('dig_time', 6.0)
         p('dump_tilt', 270.0)
         p('dump_speed', 0.5)

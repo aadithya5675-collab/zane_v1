@@ -3,10 +3,10 @@
 Operator's sequences (2026-12-08):
 
   idle      lift 270, tilt 30
-  excavate  tilt to 160, lift down to 210, drive forward ``dig_speed`` for
+  excavate  tilt to 160, lift down to 210, drive BACKWARD ``dig_speed`` for
             ``dig_time`` s while the tilt goes 160 -> 140, then back to idle
             without spilling
-  dump      as idle, tilt to 270, drive back ``dump_speed`` for ``dump_time``
+  dump      as idle, tilt to 270, drive FORWARD ``dump_speed`` for ``dump_time``
             s, back to idle
 
 Without spilling ("inverse kinematics"): the tilt servo rides on the arms,
@@ -31,10 +31,12 @@ class BucketConfig:
     idle: tuple = IDLE
     dig_start: tuple = (210.0, 160.0)     # lift, tilt at the start of the scoop
     dig_end_tilt: float = 140.0           # tilt when the drive ends
-    dig_speed: float = 0.6                # m/s forward while scooping
+    # m/s, signed (+ forward): the bucket scoops driving backward and the rover
+    # dumps driving forward (operator, 2026-12-08)
+    dig_speed: float = -0.6               # while scooping
     dig_time: float = 6.0                 # s
     dump_tilt: float = 270.0
-    dump_speed: float = 0.5               # m/s backward
+    dump_speed: float = 0.5               # while dumping
     dump_time: float = 4.0                # s
     dump_hold: float = 1.0                # s tipped before backing off
     servo_speed: float = 60.0             # deg/s for repositioning moves
@@ -113,7 +115,7 @@ def dump(cfg, start=None):
     segs = [_move(start, cfg.idle, cfg),
             _move(cfg.idle, tipped, cfg),
             Segment(cfg.dump_hold, tipped, tipped),
-            Segment(cfg.dump_time, tipped, tipped, -abs(cfg.dump_speed)),
+            Segment(cfg.dump_time, tipped, tipped, cfg.dump_speed),
             _move(tipped, cfg.idle, cfg)]
     return Routine('DUMP', segs)
 
@@ -144,7 +146,7 @@ def _self_check():
     tips = [d.sample(t) for t in (0.5 * d.duration,)]
     assert d.sample(d.duration + 1) == (270.0, 30.0, 0.0)
     backing = [d.sample(t)[2] for t in [x * 0.1 for x in range(int(d.duration * 10))]]
-    assert min(backing) == -0.5 and abs(sum(1 for v in backing if v < 0) * 0.1 - 4.0) < 0.2
+    assert max(backing) == 0.5 and abs(sum(1 for v in backing if v > 0) * 0.1 - 4.0) < 0.2
     assert tips
 
 

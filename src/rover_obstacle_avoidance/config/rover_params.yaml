@@ -759,10 +759,10 @@ excavator:
     idle: [270.0, 30.0]
     dig_start: [210.0, 160.0]   # tilt to 160 first, then lift down to 210
     dig_end_tilt: 140.0         # tilt 160 -> 140 while driving
-    dig_speed: 0.6              # m/s forward (operator: 0.5-0.8)
+    dig_speed: -0.6             # m/s, + forward: scoops driving BACKWARD (operator)
     dig_time: 6.0
     dump_tilt: 270.0
-    dump_speed: 0.5             # m/s backward
+    dump_speed: 0.5             # m/s, + forward: dumps driving FORWARD (operator)
     dump_time: 4.0
     dump_hold: 1.0
     # tilt change per degree of lift that keeps the bucket's angle to the
