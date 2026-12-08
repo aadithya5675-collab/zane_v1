@@ -750,3 +750,21 @@ excavator:
     lift_limits_deg: [0.0, 270.0]
     tilt_limits_deg: [0.0, 270.0]   # 2026-12-08 operator: no limit (the whole pulse range)
     speed_deg_s: 60.0
+    # 2026-12-08 operator's routines (bucket_routines.py). Commands on
+    # /excavator/cmd: EXCAVATE, DUMP, IDLE.
+    drive_output: true          # the routines drive: Twist on drive_topic
+    drive_topic: /cmd_vel_safe
+    relax_lift_at_idle: true    # the DC-motor lift holds; pulses jittered it
+    idle: [270.0, 30.0]
+    dig_start: [210.0, 160.0]   # tilt to 160 first, then lift down to 210
+    dig_end_tilt: 140.0         # tilt 160 -> 140 while driving
+    dig_speed: 0.6              # m/s forward (operator: 0.5-0.8)
+    dig_time: 6.0
+    dump_tilt: 270.0
+    dump_speed: 0.5             # m/s backward
+    dump_time: 4.0
+    dump_hold: 1.0
+    # tilt change per degree of lift that keeps the bucket's angle to the
+    # ground (no spill on the way up). PLACEHOLDER +1: raise the arms 30 deg
+    # and see which way the tilt must go to keep the bucket level.
+    tilt_per_lift: 1.0

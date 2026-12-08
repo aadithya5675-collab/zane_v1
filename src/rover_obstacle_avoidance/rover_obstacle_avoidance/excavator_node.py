@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The bucket's two servos, straight from the Pi (excavator.py has the logic).
 
-  /excavator/cmd    (String)  STOW | CARRY | DIG [1-3] | DUMP | STOP
+  /excavator/cmd    (String)  EXCAVATE | DUMP | IDLE   (bucket_routines.py;
+                              drive as a Twist when drive_output)
+                              STOW | CARRY | STOP
                               SET LIFT|TILT deg   (tuning: one servo)
                               POSE name lift tilt (tuning: change a pose)
                               RELAX               (stop pulses: servos go limp)
@@ -38,11 +40,39 @@ class ExcavatorNode(Node):
         p('lift_limits_deg', [60.0, 250.0])
         p('tilt_limits_deg', [30.0, 200.0])
         p('speed_deg_s', 60.0)
+        # Routines (bucket_routines.py): EXCAVATE / DUMP / IDLE. The drive they
+        # need goes out as a Twist on drive_topic, only when drive_output.
+        p('drive_output', False)
+        p('drive_topic', '/cmd_vel_safe')
+        p('relax_lift_at_idle', True)      # DC-motor lift holds without pulses
+        p('idle', [270.0, 30.0])
+        p('dig_start', [210.0, 160.0])
+        p('dig_end_tilt', 140.0)
+        p('dig_speed', 0.6)
+        p('dig_time', 6.0)
+        p('dump_tilt', 270.0)
+        p('dump_speed', 0.5)
+        p('dump_time', 4.0)
+        p('dump_hold', 1.0)
+        p('tilt_per_lift', 1.0)
         get = lambda n: self.get_parameter(n).value  # noqa: E731
         servo = lambda lim: Servo(get('servo_range_deg'), get('servo_min_us'),  # noqa: E731
                                   get('servo_max_us'), *lim)
         self.ex = Excavator(servo(get('lift_limits_deg')), servo(get('tilt_limits_deg')),
                             speed=get('speed_deg_s'))
+        b = self.ex.bucket
+        b.idle, b.dig_start = tuple(get('idle')), tuple(get('dig_start'))
+        for name in ('dig_end_tilt', 'dig_speed', 'dig_time', 'dump_tilt', 'dump_speed',
+                     'dump_time', 'dump_hold', 'tilt_per_lift'):
+            setattr(b, name, float(get(name)))
+        b.servo_speed = float(get('speed_deg_s'))
+        self.drive_output = bool(get('drive_output'))
+        self.relax_lift = bool(get('relax_lift_at_idle'))
+        self._driving = False
+        if self.drive_output:
+            from geometry_msgs.msg import Twist
+            self._Twist = Twist
+            self.drive_pub = self.create_publisher(Twist, str(get('drive_topic')), 10)
         self.pins = (int(get('gpio_lift')), int(get('gpio_tilt')))
         self.h = None
         # lgpio times every servo pulse in a thread of this process: real-time
@@ -88,13 +118,24 @@ class ExcavatorNode(Node):
 
     def tick(self):
         self.ex.step(self.dt)
-        self._write(self.ex.pulses())
+        pulses = self.ex.pulses()
+        if pulses and self.ex.rest and self.relax_lift:
+            pulses = (0, pulses[1])                     # lift holds by itself: no jitter
+        self._write(pulses)
+        if self.drive_output and (self.ex.drive != 0.0 or self._driving):
+            msg = self._Twist()
+            msg.linear.x = float(self.ex.drive)
+            self.drive_pub.publish(msg)                 # ends with one 0: stop
+            self._driving = self.ex.drive != 0.0
 
     def _write(self, pulses):
         if pulses == self._sent or self.h is None:
             self._sent = pulses
             return
-        for pin, us in zip(self.pins, pulses or (0, 0)):
+        sent = self._sent or (None, None)
+        for pin, us, was in zip(self.pins, pulses or (0, 0), sent):
+            if us == was:
+                continue
             if us:
                 lgpio.tx_servo(self.h, pin, int(us), 50)
             else:                                          # lgpio refuses 0 us

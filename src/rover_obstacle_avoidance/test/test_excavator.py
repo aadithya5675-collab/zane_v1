@@ -55,8 +55,8 @@ def test_bad_commands_change_nothing():
 
 def test_a_tuned_pose_is_used_next_time_and_stays_inside_the_limits():
     ex = Excavator(lift=Servo(low=60, high=250), speed=1000.0)
-    assert ex.handle('POSE dump 300 70') == 'OK POSE dump 250 70'
-    ex.handle('DUMP')
+    assert ex.handle('POSE carry 300 70') == 'OK POSE carry 250 70'
+    ex.handle('CARRY')
     run(ex, 0.1)
     assert ex.angles == (250.0, 70.0)
 
@@ -71,3 +71,19 @@ def test_stop_holds_where_it_is():
     ex.handle('STOP')
     run(ex, 1.0)
     assert ex.angles == held and not ex.busy
+
+
+def test_excavate_drives_forward_then_rests_at_idle():
+    from rover_obstacle_avoidance.bucket_routines import _self_check
+    _self_check()
+    ex = Excavator()
+    assert ex.handle('EXCAVATE').startswith('OK EXCAVATE')
+    drives = []
+    for _ in range(int(20 / 0.02)):
+        ex.step(0.02)
+        drives.append(ex.drive)
+    assert max(drives) == 0.6 and ex.drive == 0.0 and ex.rest
+    assert ex.angles == (270.0, 30.0)
+    assert ex.handle('DUMP').startswith('OK DUMP') and not ex.rest
+    ex.handle('STOP')
+    assert ex.drive == 0.0

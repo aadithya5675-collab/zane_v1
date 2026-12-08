@@ -60,8 +60,16 @@ class Excavator:
         self._queue = []                          # [(lift, tilt, hold s)]
         self._target = None
         self._hold = 0.0
-        self.state = 'IDLE'                       # IDLE, MOVING, HOLDING
+        self.state = 'IDLE'                       # IDLE, MOVING, HOLDING, ROUTINE
         self.command = ''
+        # bucket_routines: EXCAVATE / DUMP / IDLE; ``drive`` is the forward
+        # speed the routine wants now (m/s), ``rest`` is True once a routine
+        # has put the bucket at idle (the lift may then go without pulses).
+        from rover_obstacle_avoidance.bucket_routines import BucketConfig
+        self.bucket = BucketConfig()
+        self._routine, self._t = None, 0.0
+        self.drive = 0.0
+        self.rest = False
 
     # ----------------------------------------------------------- commands
     def handle(self, text):
@@ -70,7 +78,16 @@ class Excavator:
         if not words:
             return 'ERR empty'
         cmd = words[0].upper()
+        self.rest = False
         try:
+            if cmd in ('EXCAVATE', 'DUMP', 'IDLE'):
+                from rover_obstacle_avoidance import bucket_routines as br
+                start = self.angles or self.bucket.idle
+                build = {'EXCAVATE': br.excavate, 'DUMP': br.dump}.get(cmd)
+                self._routine = build(self.bucket, start) if build else br.go_idle(self.bucket, start)
+                self._t, self._queue, self._target = 0.0, [], None
+                self.state, self.command = 'ROUTINE', cmd
+                return f'OK {cmd} {self._routine.duration:.1f}s'
             if cmd in SEQUENCES:
                 depth = int(words[1]) if len(words) > 1 else 2
                 if not 1 <= depth <= 3:
@@ -96,6 +113,7 @@ class Excavator:
                 return f'OK POSE {name} {self.poses[name][0]:.0f} {self.poses[name][1]:.0f}'
             elif cmd == 'STOP':
                 self._queue, self._target, self.state = [], None, 'IDLE'
+                self._routine, self.drive = None, 0.0
             else:
                 return f'ERR unknown {cmd}'
         except (IndexError, ValueError):
@@ -103,6 +121,7 @@ class Excavator:
         return f'OK {cmd}'
 
     def _start(self, name, steps):
+        self._routine, self.drive = None, 0.0
         self.command = name
         self._queue = [(self.lift.clamp(a), self.tilt.clamp(b), h) for a, b, h in steps]
         self._next()
@@ -117,6 +136,14 @@ class Excavator:
     # --------------------------------------------------------------- tick
     def step(self, dt):
         """Advance by ``dt`` s; returns (lift deg, tilt deg) or None (no pulses yet)."""
+        if self._routine is not None:
+            self._t += dt
+            lift, tilt, self.drive = self._routine.sample(self._t)
+            self.angles = (self.lift.clamp(lift), self.tilt.clamp(tilt))
+            if self._t >= self._routine.duration:
+                self._routine, self.drive, self.state = None, 0.0, 'IDLE'
+                self.rest = True
+            return self.angles
         if self._target is None and self.state != 'HOLDING':
             return self.angles
         if self.angles is None:                   # first move: the servo jumps there
