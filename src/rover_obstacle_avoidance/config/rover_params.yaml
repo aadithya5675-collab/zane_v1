@@ -37,10 +37,6 @@
     max_reverse_duty: 6.5
     allow_reverse: true
     slew_rate_limit: 0.1
-    # 2026-12-08: this ESC brakes on the first reverse pulse (backing off did
-    # not move the rover; pivots ran one side). Reverse -> neutral -> reverse,
-    # 80 ms each, whenever a side starts reversing. 0 = off.
-    reverse_double_tap: 0.08
     left_trim: 0.0
     right_trim: 0.0
 
@@ -105,13 +101,9 @@
     turn_breakaway: 0.28
     breakaway_ramp: 0.15
     forward_speeds: [0.07, 0.25, 0.40, 0.55]
-    # 2026-12-08 operator: too slow -- the slowest entries sat on the ESC's
-    # thresholds (forward <= 7.0 / reverse >= 8.0 on the pin), so backups and
-    # pivots' reverse side barely moved. Each entry 0.1-0.15 deeper. Still
-    # not measured.
-    forward_duties: [8.10, 8.20, 8.30, 8.40]
+    forward_duties: [8.00, 8.10, 8.20, 8.30]   # 2026-12-04 placeholder: speeds not measured yet
     reverse_speeds: [0.29, 0.54, 0.62]
-    reverse_duties: [6.85, 6.75, 6.65]
+    reverse_duties: [7.00, 6.90, 6.80]         # 2026-12-04 placeholder
     wheel_stop_fraction: 0.5
     max_linear_accel: 0.5
     max_angular_accel: 2.0
