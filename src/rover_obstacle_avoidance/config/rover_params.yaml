@@ -748,5 +748,5 @@ excavator:
     # 2026-12-08 operator: the lift is a DC motor + potentiometer servo, takes
     # any value: the whole 500-2500 us pulse range
     lift_limits_deg: [0.0, 270.0]
-    tilt_limits_deg: [30.0, 200.0]
+    tilt_limits_deg: [0.0, 270.0]   # 2026-12-08 operator: no limit (the whole pulse range)
     speed_deg_s: 60.0
