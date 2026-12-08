@@ -61,13 +61,20 @@ def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04, horizon=Non
     rows = np.arange(h, dtype=np.float32)
     cols = np.arange(w, dtype=np.float32)
     lo = int(h * (1 - floor_rows))
+    if horizon is not None:
+        # Everything from just under the horizon down, refitted without what
+        # misses: a brick lying flat right in front fills the bottom band and
+        # the band's fit took it for floor (cal3, 2026-12-08: driven into).
+        lo = int(min(max(horizon + 0.08 * h, 0), h * (1 - floor_rows)))
     rr, cc = np.mgrid[lo:h:2, 0:w:2]
     z = d[lo:h:2, 0:w:2].ravel()
     A = np.column_stack((rr.ravel(), cc.ravel(), np.ones(z.size))).astype(np.float64)
     coef = np.linalg.lstsq(A, z, rcond=None)[0]
-    res = np.abs(A @ coef - z)
-    keep = res < 2.5 * max(np.median(res), 1e-6)
-    a, c, b = np.linalg.lstsq(A[keep], z[keep], rcond=None)[0]
+    for _ in range(1 if horizon is None else 3):
+        res = np.abs(A @ coef - z)
+        keep = res < 2.5 * max(np.median(res), 1e-6)
+        coef = np.linalg.lstsq(A[keep], z[keep], rcond=None)[0]
+    a, c, b = coef
     line = (a, b + c * (w - 1) / 2.0)
     if a <= 0:                                   # no floor at the bottom: nothing to read
         return np.zeros_like(d, bool), np.full(w, -1.0), line
