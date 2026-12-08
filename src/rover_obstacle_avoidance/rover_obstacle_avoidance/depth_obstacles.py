@@ -33,21 +33,37 @@ def depth(session, frame, w=322, h=182):
 
 def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05):
     """(mask, feet, line): pixels standing up; per column the nearest foot row
-    (-1 = none); the floor line (a, b). ``gap``: how far below itself a pixel's
-    foot row must be, ``far``: how far below the horizon (both fractions of
-    the height)."""
+    (-1 = none); the floor (a, b) at the middle column. ``gap``: how far below
+    itself a pixel's foot row must be, ``far``: how far below the horizon (both
+    fractions of the height).
+
+    The floor is a tilted plane in the image, d = a*row + c*col + b: outdoor
+    ground slopes sideways and the camera may be rolled, and one line for the
+    whole width then calls the high side "nearer than the floor" (2026-12-08
+    sunlit runs: soil patches as obstacles). Fitted on the bottom band, twice:
+    the second time without the pixels the first fit missed by much (a stone,
+    a shadow edge), so they cannot tilt it."""
     h, w = d.shape
     rows = np.arange(h, dtype=np.float32)
+    cols = np.arange(w, dtype=np.float32)
     lo = int(h * (1 - floor_rows))
-    a, b = np.polyfit(rows[lo:], np.median(d[lo:, :], axis=1), 1)
+    rr, cc = np.mgrid[lo:h:2, 0:w:2]
+    z = d[lo:h:2, 0:w:2].ravel()
+    A = np.column_stack((rr.ravel(), cc.ravel(), np.ones(z.size))).astype(np.float64)
+    coef = np.linalg.lstsq(A, z, rcond=None)[0]
+    res = np.abs(A @ coef - z)
+    keep = res < 2.5 * max(np.median(res), 1e-6)
+    a, c, b = np.linalg.lstsq(A[keep], z[keep], rcond=None)[0]
+    line = (a, b + c * (w - 1) / 2.0)
     if a <= 0:                                   # no floor at the bottom: nothing to read
-        return np.zeros_like(d, bool), np.full(w, -1.0), (a, b)
-    foot = (d - b) / a
-    mask = (foot - rows[:, None] > gap * h) & (foot > -b / a + far * h)
+        return np.zeros_like(d, bool), np.full(w, -1.0), line
+    base = b + c * cols                          # the plane's offset in each column
+    foot = (d - base) / a
+    mask = (foot - rows[:, None] > gap * h) & (foot > -base / a + far * h)
     mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN,
                             np.ones((3, 3), np.uint8)) > 0
     feet = np.where(mask.any(0), np.max(np.where(mask, foot, -1.0), axis=0), -1.0)
-    return mask, np.minimum(feet, h - 1.0), (a, b)
+    return mask, np.minimum(feet, h - 1.0), line
 
 
 def horizon_pitch(line, h, frame_h, cy, fy):
@@ -119,6 +135,11 @@ def _self_check():
     assert len(boxes(mask, far, 1280, 720)) == 2
     assert abs(u0 - 100 * 1280 / w) < 20 and abs(v1 - 131 * 720 / h) < 8
     assert abs(math.degrees(horizon_pitch(line, h, 720, 360, 690)) - 10.1) < 0.5   # row 60 of 182 = 237 of 720
+    # a floor sloping sideways (left side nearer) is still floor, not an obstacle
+    cols = np.arange(w, dtype=np.float32)[None, :]
+    tilted = 0.05 * rows - 3.0 + 0.004 * (w / 2 - cols)
+    mask2, feet2, _ = obstacles(tilted)
+    assert not mask2.any() and (feet2 == -1).all()
 
 
 if __name__ == '__main__':
