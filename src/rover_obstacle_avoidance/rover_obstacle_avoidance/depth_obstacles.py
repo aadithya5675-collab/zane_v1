@@ -31,7 +31,7 @@ def depth(session, frame, w=322, h=182):
     return session.run(None, {session.get_inputs()[0].name: x})[0][0]
 
 
-def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05):
+def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04):
     """(mask, feet, line): pixels standing up; per column the nearest foot row
     (-1 = none); the floor (a, b) at the middle column. ``gap``: how far below
     itself a pixel's foot row must be, ``far``: how far below the horizon (both
@@ -61,7 +61,12 @@ def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05):
     foot = (d - base) / a
     mask = (foot - rows[:, None] > gap * h) & (foot > -base / a + far * h)
     mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN,
-                            np.ones((3, 3), np.uint8)) > 0
+                            np.ones((3, 3), np.uint8))
+    # Things stand up: at least min_rows tall. A thin band along the far
+    # ground's edge (sun4, 2026-12-08: a mound's crest read as a wall across
+    # the whole width at 1.1 m) is not; a brick at 1 m is ~30 rows.
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN,
+                            np.ones((max(3, int(min_rows * h)), 1), np.uint8)) > 0
     feet = np.where(mask.any(0), np.max(np.where(mask, foot, -1.0), axis=0), -1.0)
     return mask, np.minimum(feet, h - 1.0), line
 
@@ -141,6 +146,10 @@ def _self_check():
     tilted = 0.05 * rows - 3.0 + 0.004 * (w / 2 - cols)
     mask2, feet2, _ = obstacles(tilted)
     assert not mask2.any() and (feet2 == -1).all()
+    # a thin band across the width (a far crest) is not an obstacle
+    band = 0.05 * rows - 3.0 + np.zeros((1, w))
+    band[70:74, :] = 0.05 * 140 - 3.0
+    assert not obstacles(band)[0].any()
 
 
 if __name__ == '__main__':

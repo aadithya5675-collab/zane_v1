@@ -4,3 +4,23 @@ from rover_obstacle_avoidance.exposure import _self_check
 
 def test_exposure_settles_on_the_target_and_backs_off_clipping():
     _self_check()
+
+
+def test_hazard_memory_forgets_what_the_camera_now_sees_clear():
+    import math
+    from rover_obstacle_avoidance.hazard_memory import HazardMemory
+    m = HazardMemory(confirm=1)
+    view = (math.radians(25), 0.6, 1.5)
+    m.add([(1.0, 0.0)], (0, 0, 0), 0.0, view)
+    m.add([(2.5, 0.0)], (0, 0, 0), 0.1, view)        # out of view: kept
+    m.add([], (0, 0, 0), 1, view)
+    assert len(m.near((0, 0, 0))) == 2               # two misses (t 0.1, 1): still there
+    m.add([], (0, 0, 0), 2, view)
+    left = m.near((0, 0, 0))
+    assert len(left) == 1 and left[0][0] > 2        # the in-view one is gone
+    m.add([(1.0, 0.0)], (0, 0, 0), 4, view)
+    m.add([], (0, 0, 0), 5, view)
+    m.add([(1.0, 0.0)], (0, 0, 0), 6, view)          # seen again: misses reset
+    m.add([], (0, 0, 0), 7, view)
+    m.add([], (0, 0, 0), 8, view)
+    assert len(m.near((0, 0, 0))) == 2

@@ -256,7 +256,7 @@ class LidarNavigatorNode(Node):
 
     def _hazards_cb(self, msg):
         """Hazard points in the body frame of the frame they came from."""
-        if self.seeker is None or not msg.poses:
+        if self.seeker is None:            # an empty frame still clears (hazard_clear_view)
             return
         age = (self.get_clock().now()
                - Time.from_msg(msg.header.stamp)).nanoseconds / 1e9

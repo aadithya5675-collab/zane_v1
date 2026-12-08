@@ -227,6 +227,11 @@ class SeekConfig:
         self.camera_hazards = False
         self.hazard_radius = 2.5       # m: remembered hazards handed back
         self.hazard_max_age = 90.0     # s unseen before one is dropped
+        # [half angle deg, near m, far m] where the camera sees the ground
+        # reliably: a remembered hazard there missing from 3 frames running
+        # is dropped (sun3: a person walked off, the rover waited "boxed in").
+        # half angle 0 = off (a ROS list parameter cannot default to []).
+        self.hazard_clear_view = [0.0, 0.0, 0.0]
         # Camera frames a hazard must be seen in before it is planned around
         # (hazard_memory.py): a one-off false detection never is. 1 = at once.
         self.hazard_confirm = 2
@@ -506,6 +511,8 @@ class MarkerSeeker:
         if not self.config.camera_hazards or self._yaw is None:
             return
         points = np.asarray(points, dtype=float).reshape(-1, 2)
+        view = self.config.hazard_clear_view
+        view = (math.radians(view[0]), view[1], view[2]) if view[0] > 0 else None
         if groups is not None and kinds is not None and len(points):
             groups = np.asarray(groups)
             kinds = np.asarray(kinds)
@@ -523,11 +530,9 @@ class MarkerSeeker:
                 if np.any(near < gate):
                     keep[member] = False
             points = points[keep]
-            if not len(points):
-                return
         then = self._yaw_at(self._clock - max(0.0, float(age)))
         yaw = self._yaw if then is None else then
-        self.hazards.add(points, (self._pose[0], self._pose[1], yaw), self._clock)
+        self.hazards.add(points, (self._pose[0], self._pose[1], yaw), self._clock, view)
 
     def resume(self):
         """Start afresh from a stop (navigation re-enabled), keeping target."""

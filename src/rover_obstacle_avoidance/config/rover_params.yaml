@@ -534,6 +534,10 @@ lidar_navigator:
     # reached 22% -> 70%, contact 78% -> 28% with the right factor. MEASURE IT:
     # a timed straight drive, distance by tape. 1.0 until measured.
     seek_speed_scale: 0.55   # 2026-12-04: 30 cm in a 5 s command at 0.12 m/s (0.50-0.62 with start lag)
+    # 2026-12-08 sun3: a person stood in front, walked off; the rover waited
+    # "boxed in" for 40 s on the memory. Hazards in this view [half deg, near m,
+    # far m] that 3 frames in a row do not show again are dropped.
+    seek_hazard_clear_view: [25.0, 0.6, 1.5]
 
 # ---------------------------------------------------------------------------
 # Heading from the GY-521 (MPU6050) on I2C-1 (imu_node).

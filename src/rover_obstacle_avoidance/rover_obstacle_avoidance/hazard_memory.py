@@ -45,13 +45,18 @@ class HazardMemory:
     def clear(self):
         self._cells.clear()
 
-    def add(self, points, pose, now):
+    def add(self, points, pose, now, view=None):
         """Store ``points`` (N x 2, body frame of ``pose``) seen at ``now``.
 
         ``pose`` is (x, y, yaw): where the rover was, in the gyro frame,
-        when the frame was taken.
+        when the frame was taken. ``view`` (half angle rad, near m, far m,
+        body frame): where the camera reliably sees the ground -- a cell
+        there that this frame does not show again for 3 frames in a row is
+        gone (moved, or a false detection), not kept for max_age.
         """
         points = np.asarray(points, dtype=float).reshape(-1, 2)
+        if view is not None:
+            self._clear_view(points, pose, view)
         if points.size == 0:
             return
         x, y, yaw = pose
@@ -82,6 +87,29 @@ class HazardMemory:
             oldest = sorted(self._cells.items(), key=lambda kv: kv[1][2])
             for key, _ in oldest[:len(self._cells) - self.max_cells]:
                 del self._cells[key]
+
+    def _clear_view(self, points, pose, view):
+        half, near, far = view
+        x, y, yaw = pose
+        c, s = math.cos(yaw), math.sin(yaw)
+        seen = {(int(math.floor((x + c * px - s * py) / self.cell)),
+                 int(math.floor((y + s * px + c * py) / self.cell))) for px, py in points}
+        for key, v in list(self._cells.items()):
+            dx, dy = v[0] - x, v[1] - y
+            bx, by = c * dx + s * dy, -s * dx + c * dy
+            inside = near <= bx <= far and abs(math.atan2(by, bx)) <= half
+            if not inside or any((key[0] + i, key[1] + j) in seen
+                                 for i in (-1, 0, 1) for j in (-1, 0, 1)):
+                continue
+            if len(v) == 5:
+                v.append(0)                        # misses in a row
+            v[5] += 1
+            if v[5] >= 3:
+                del self._cells[key]
+        for key in seen:                           # seen again: misses reset
+            v = self._cells.get(key)
+            if v is not None and len(v) > 5:
+                v[5] = 0
 
     def forget_old(self, now):
         stale = [k for k, v in self._cells.items() if now - v[2] > self.max_age]
