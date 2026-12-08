@@ -40,14 +40,14 @@ from rover_obstacle_avoidance.rover_geometry import normalise_angle  # noqa: E40
 from course_sim import turn_response  # noqa: E402
 
 # The 2026-12-04 rover as rover_params.yaml has it (the defaults were the old
-# 42 x 46 cm body with a 3 cm skin): 63.8 x 52.5 cm, bucket 4.7 cm past the
-# front, 12 cm margin.
-_CFG = PlannerConfig(length=0.638, width=0.525, margin=0.12, front_extra=0.047,
-                     rear_extra=0.0)
+# 42 x 46 cm body with a 3 cm skin): 63.8 x 52.5 cm tyre to tyre, the bucket
+# at the BACK 22.2 cm past the rear tyres (86 cm overall), 12 cm margin.
+_CFG = PlannerConfig(length=0.638, width=0.525, margin=0.12, front_extra=0.0,
+                     rear_extra=0.222)
 FRONT = _CFG.length / 2.0 + _CFG.front_extra    # as sim_world.body_collides
-REAR = _CFG.length / 2.0
+REAR = _CFG.length / 2.0 + _CFG.rear_extra
 HALF_W = _CFG.width / 2.0
-CAMERA_X = FRONT - 0.01
+CAMERA_X = FRONT - 0.05                          # lens 5 cm behind the front edge
 # The webcam as calibrated on 2026-12-08 (fx 712 on 1280 px: 84 deg; the
 # frame's bottom edge 0.31 m from the lens; distances good to ~1.5 m)
 HALF_FOV = math.atan(640 / 712.0)
