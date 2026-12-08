@@ -219,6 +219,29 @@ def _iou(a, b):
     return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
 
 
+def merge_boxes(found, foot_tol):
+    """One box for pieces of one obstacle: boxes overlapping side to side
+    whose feet are within ``foot_tol`` rows (the same distance) are joined --
+    own_box's widening let a brick's piece overlap the brick, and the two
+    flickered in and out. A brick and the cabinet behind it (other feet)
+    stay apart."""
+    out = [list(b) for b in sorted(found)]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(out)):
+            for j in range(i + 1, len(out)):
+                a, b = out[i], out[j]
+                if min(a[2], b[2]) > max(a[0], b[0]) and abs(a[3] - b[3]) <= foot_tol:
+                    out[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                    del out[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return [tuple(b) for b in out]
+
+
 class BoxSmoother:
     """Steadies boxes from frame to frame (2026-12-08: still scene, boxes
     jumping). Each box is matched to last frame's by overlap and moved only
@@ -300,6 +323,7 @@ class DepthDetector:
                     u0, v0, u1 = own[0] * sx, own[1] * sy, own[2] * sx
                 sized.append((u0, v0, u1, v1))      # foot: the floor fit's (refine_feet)
             found = sized
+        found = merge_boxes(found, 0.04 * fh)
         if self.smoother is not None:
             found = self.smoother.update(found)
         return [('obstacle', 1.0, b) for b in found]
@@ -341,6 +365,7 @@ def _self_check():
 
 
 def _smoother_check():
+    assert merge_boxes([(0, 0, 10, 100), (8, 0, 20, 102), (5, 0, 15, 60)], 5) ==         [(0, 0, 20, 102), (5, 0, 15, 60)]                    # same feet joined, the far one not
     sm = BoxSmoother(alpha=0.5, confirm=2, keep=1)
     assert sm.update([(0, 0, 10, 10)]) == []                 # one frame: not yet
     assert sm.update([(2, 0, 12, 10)]) == [(1.0, 0.0, 11.0, 10.0)]   # half way
