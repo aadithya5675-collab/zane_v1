@@ -154,6 +154,7 @@ class MarkerNode(Node):
         self.declare_parameter('depth_size', [322, 182])
         self.declare_parameter('depth_auto_pitch', True)   # tilt from the floor line
         self.declare_parameter('depth_pitch_window', 10.0)  # deg either side of camera_pitch_deg
+        self.declare_parameter('depth_min_height', 0.045)  # m: shorter is ground (bumps, grass)
         self.declare_parameter('camera_roll_deg', 0.0)   # camera twist, see CameraGround
         self.declare_parameter('hazard_conf', 0.4)
         self.declare_parameter('hazard_threads', 2)       # CPU threads for it
@@ -257,7 +258,9 @@ class MarkerNode(Node):
                 path = os.path.join(get_package_share_directory('rover_obstacle_avoidance'),
                                     'models', str(get('depth_model')))
                 dw, dh = (int(v) for v in get('depth_size'))
-                self._hazard_net = DepthDetector(path, dw, dh, int(get('hazard_threads')))
+                self._hazard_net = DepthDetector(
+                    path, dw, dh, int(get('hazard_threads')),
+                    min_height=float(get('depth_min_height')) / float(get('camera_height')))
                 self._auto_pitch = bool(get('depth_auto_pitch'))
             else:
                 self._hazard_net = HazardDetector(path, size=size, height=height,
@@ -337,7 +340,11 @@ class MarkerNode(Node):
                 self._hazard_frame = None
             if frame is not None:
                 try:
-                    seen = self._hazard_net.detect(frame)
+                    if hasattr(self._hazard_net, 'min_height'):    # depth: the height test
+                        seen = self._hazard_net.detect(frame, fy=self._ground.fy,
+                                                       pitch=self._ground.pitch_up)
+                    else:
+                        seen = self._hazard_net.detect(frame)
                     if self._auto_pitch and self._hazard_net.pitch is not None:
                         # the floor line's horizon: the tilt, smoothed over frames
                         # within depth_pitch_window of camera_pitch_deg: outdoors

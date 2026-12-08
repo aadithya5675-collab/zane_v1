@@ -31,11 +31,20 @@ def depth(session, frame, w=322, h=182):
     return session.run(None, {session.get_inputs()[0].name: x})[0][0]
 
 
-def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04):
+def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04, horizon=None,
+              min_height=0.2):
     """(mask, feet, line): pixels standing up; per column the nearest foot row
     (-1 = none); the floor (a, b) at the middle column. ``gap``: how far below
     itself a pixel's foot row must be, ``far``: how far below the horizon (both
     fractions of the height).
+
+    With ``horizon`` (the level horizon's row, from the camera's known tilt)
+    the test is a height instead: on a flat floor a pixel at ``row`` whose
+    foot is at row f stands (f - row) / (f - horizon) of the camera's height
+    up. ``min_height`` is that fraction (0.2 x 22 cm = 4.5 cm), the same at
+    every distance -- a fixed row gap is ~2 cm near the bottom of the frame,
+    where bumps, grass and a slab's edge then counted (sun6-8, 2026-12-08),
+    and ~10 cm far away. ``gap`` is then only a floor of 2 % of the height.
 
     The floor is a tilted plane in the image, d = a*row + c*col + b: outdoor
     ground slopes sideways and the camera may be rolled, and one line for the
@@ -59,7 +68,12 @@ def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04):
         return np.zeros_like(d, bool), np.full(w, -1.0), line
     base = b + c * cols                          # the plane's offset in each column
     foot = (d - base) / a
-    mask = (foot - rows[:, None] > gap * h) & (foot > -base / a + far * h)
+    up = foot - rows[:, None]
+    if horizon is None:
+        mask = (up > gap * h) & (foot > -base / a + far * h)
+    else:
+        below = np.maximum(foot - horizon, 1e-3)
+        mask = (up > np.maximum(0.02 * h, min_height * below)) & (foot > horizon + far * h)
     mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN,
                             np.ones((3, 3), np.uint8))
     # Things stand up: at least min_rows tall. A thin band along the far
@@ -107,7 +121,7 @@ class DepthDetector:
     [('obstacle', 1.0, (u0, v0, u1, v1))], one box per run of obstacle
     columns; ``pitch`` is the camera tilt the last frame's floor line gave."""
 
-    def __init__(self, model_path, width=322, height=182, threads=2):
+    def __init__(self, model_path, width=322, height=182, threads=2, min_height=0.2):
         import onnxruntime as ort
         opts = ort.SessionOptions()
         if threads > 0:
@@ -117,12 +131,20 @@ class DepthDetector:
         self.size, self.height = int(width), int(height)
         self.backend = 'onnxruntime depth'
         self.pitch = None
+        self.min_height = float(min_height)   # fraction of the camera's height
 
-    def detect(self, frame, cy=None, fy=690.0):
+    def detect(self, frame, cy=None, fy=690.0, pitch=None):
+        """``pitch`` (rad, up +): the camera's tilt, for the height test
+        (obstacles' ``horizon``); None = the row-gap test."""
         fh, fw = frame.shape[:2]
+        cy = fh / 2.0 if cy is None else cy
         d = depth(self.session, frame, self.size, self.height)
-        mask, feet, line = obstacles(d)
-        self.pitch = horizon_pitch(line, self.height, fh, fh / 2.0 if cy is None else cy, fy)
+        horizon = None
+        if pitch is not None:
+            v = cy + fy * math.tan(pitch)                 # level horizon, frame rows
+            horizon = (v + 0.5) * self.height / fh - 0.5
+        mask, feet, line = obstacles(d, horizon=horizon, min_height=self.min_height)
+        self.pitch = horizon_pitch(line, self.height, fh, cy, fy)
         return [('obstacle', 1.0, b) for b in boxes(mask, feet, fw, fh)]
 
 
@@ -150,6 +172,15 @@ def _self_check():
     band = 0.05 * rows - 3.0 + np.zeros((1, w))
     band[70:74, :] = 0.05 * 140 - 3.0
     assert not obstacles(band)[0].any()
+    # the height test: a box 30 % of the camera height up is found, a 10 % bump
+    # near the bottom is not (the row-gap test takes it: 16 rows > 9)
+    hz = 60.0
+    tall = 0.05 * rows - 3.0 + np.zeros((1, w))
+    tall[110:150, 100:140] = 0.05 * 150 - 3.0            # foot 150: 30 % = 27 rows up
+    bump = 0.05 * rows - 3.0 + np.zeros((1, w))
+    bump[160:178, 100:140] = 0.05 * 178 - 3.0            # foot 178: up to 18 rows = 15 %
+    assert obstacles(tall, horizon=hz)[0][125:145, 105:135].any()
+    assert not obstacles(bump, horizon=hz)[0].any() and obstacles(bump)[0].any()
 
 
 if __name__ == '__main__':

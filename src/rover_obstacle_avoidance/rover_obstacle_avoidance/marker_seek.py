@@ -232,6 +232,9 @@ class SeekConfig:
         # is dropped (sun3: a person walked off, the rover waited "boxed in").
         # half angle 0 = off (a ROS list parameter cannot default to []).
         self.hazard_clear_view = [0.0, 0.0, 0.0]
+        # s boxed in (no way forward, backups used up) before the remembered
+        # hazards are dropped and the camera's fresh view decides. 0 = wait.
+        self.boxed_forget = 0.0
         # Camera frames a hazard must be seen in before it is planned around
         # (hazard_memory.py): a one-off false detection never is. 1 = at once.
         self.hazard_confirm = 2
@@ -1305,6 +1308,21 @@ class MarkerSeeker:
             self._backup_left = cfg.backup_distance
             self.state = BACKUP
             return self._backup(points)
+        cfg_forget = cfg.boxed_forget
+        if cfg_forget > 0:
+            since = getattr(self, '_boxed_since', None)
+            if since is None or self._clock - since > 2 * cfg_forget:
+                self._boxed_since = since = self._clock   # a new spell of waiting
+            elif self._clock - since >= cfg_forget:
+                # Waited long enough: what is remembered may be stale or false
+                # (sun3, sun5-8: boxed in for good). Start the memory afresh --
+                # what is really there is seen again within ~2 frames -- and
+                # allow backing off again.
+                self.hazards.clear()
+                self._backups = 0
+                self._boxed_since = None
+                return self._start_settle(None, 'boxed in: forgetting the remembered '
+                                                'hazards, looking again')
         return self._start_settle(None, 'boxed in: waiting for room')
 
     def _wiggle(self, points, bearing, lane0):
