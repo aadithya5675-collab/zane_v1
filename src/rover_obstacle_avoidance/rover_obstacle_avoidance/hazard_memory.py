@@ -45,6 +45,27 @@ class HazardMemory:
     def clear(self):
         self._cells.clear()
 
+    def replace_behind(self, groups, pose, depth=0.6, pad=0.12):
+        """Drop remembered cells just BEHIND each new detection: farther ahead
+        (body frame of ``pose``) and at the same side-to-side place -- the
+        same thing seen before from farther, placed farther (grid2: a low rock
+        read at 1.01 m, then 0.67 m, both 0.2-0.5 m to the left; the copy kept
+        hemmed the rover in). ``groups``: point arrays (body frame) per
+        detection; up to ``depth`` m behind, ``pad`` m wider each side."""
+        x, y, yaw = pose
+        c, s = math.cos(yaw), math.sin(yaw)
+        for pts in groups:
+            pts = np.asarray(pts, dtype=float).reshape(-1, 2)
+            if not len(pts):
+                continue
+            y0, y1 = pts[:, 1].min() - pad, pts[:, 1].max() + pad
+            x0 = pts[:, 0].max() + pad
+            for key, v in list(self._cells.items()):
+                dx, dy = v[0] - x, v[1] - y
+                bx, by = c * dx + s * dy, -s * dx + c * dy
+                if y0 <= by <= y1 and x0 < bx <= x0 + depth:
+                    del self._cells[key]
+
     def add(self, points, pose, now, view=None):
         """Store ``points`` (N x 2, body frame of ``pose``) seen at ``now``.
 

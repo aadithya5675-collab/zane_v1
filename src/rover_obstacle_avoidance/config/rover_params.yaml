@@ -565,6 +565,10 @@ lidar_navigator:
     # 85.5 -> 92 % through, 0 contacts. Off for camera-only (the camera sees
     # no sides: more turn contacts there).
     seek_grid_path: false
+    # 2026-12-09 grid2: a low rock read at 1.01 m, then 0.67 m -- both kept,
+    # the copy hemmed the rover in. A camera detection replaces what is
+    # remembered up to 0.6 m behind it at the same side-to-side place.
+    seek_hazard_replace_behind: 0.6
     # 2026-12-08: the depth detector confirms each box over 2 frames itself
     # (BoxSmoother), so the memory takes them at once (default 2 doubled it)
     seek_hazard_confirm: 1

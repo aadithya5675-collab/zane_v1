@@ -240,6 +240,10 @@ class SeekConfig:
         # where one sidestep cannot get past -- driving its first leg, at most
         # grid_leg_max, then planning again; grid_goal m along the heading.
         self.grid_path = False
+        # m: a camera detection replaces what is remembered up to this far
+        # behind it on its bearings (the same thing, placed farther before);
+        # 0 = keep all.
+        self.hazard_replace_behind = 0.0
         self.grid_goal = 2.5
         self.grid_leg_max = 1.0
         # m of safety skin for turning on the spot; < 0 = the driving margin
@@ -548,8 +552,16 @@ class MarkerSeeker:
                 if np.any(near < gate):
                     keep[member] = False
             points = points[keep]
+            groups = groups[keep]
         then = self._yaw_at(self._clock - max(0.0, float(age)))
         yaw = self._yaw if then is None else then
+        if groups is not None and len(points) and self.config.hazard_replace_behind > 0:
+            gid = np.asarray(groups)
+            if len(gid) == len(points):
+                self.hazards.replace_behind(
+                    [points[gid == g] for g in np.unique(gid)],
+                    (self._pose[0], self._pose[1], yaw),
+                    depth=self.config.hazard_replace_behind)
         self.hazards.add(points, (self._pose[0], self._pose[1], yaw), self._clock, view)
 
     def resume(self):
