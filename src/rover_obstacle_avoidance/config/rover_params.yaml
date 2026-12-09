@@ -150,7 +150,7 @@
     # 2026-12-09 rover (operator tape + photo): at the wheelbase centre along,
     # 4 cm LEFT of the centre line; beam zero points FORWARD (to the camera)
     laser_offset_y: 0.04
-    laser_offset_z: 0.15 # Approx 15cm height, please verify physically
+    laser_offset_z: 0.30 # 2026-12-09 operator: scan plane exactly 30 cm up
     laser_yaw: 0.0
 
     # Rolling safety map (map frame, robot-centred window)
