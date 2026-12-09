@@ -825,7 +825,7 @@ excavator:
     dig_end_tilt: 140.0         # tilt 160 -> 140 while driving
     dig_entry_speed: -0.12      # m/s first, easing the bucket in (operator 2026-12-09)
     dig_entry_time: 3.0
-    dig_speed: -0.6             # m/s, + forward: scoops driving BACKWARD (0.8 too fast)
+    dig_speed: -1.2             # m/s, + forward: scoops driving BACKWARD (sand tests 2026-12-09)
     dig_time: 9.0               # s scooping (was 6, operator 2026-12-09)
     dig_shake: [5.0, 8.0, 2.5]  # +- lift deg, +- tilt deg, Hz: loosens the sand
     dump_tilt: 270.0
