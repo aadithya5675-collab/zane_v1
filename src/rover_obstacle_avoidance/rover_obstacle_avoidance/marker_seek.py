@@ -235,6 +235,7 @@ class SeekConfig:
         # s boxed in (no way forward, backups used up) before the remembered
         # hazards are dropped and the camera's fresh view decides. 0 = wait.
         self.boxed_forget = 0.0
+        self.boxed_relook = 2.5        # s still after forgetting, for fresh camera frames
         # m of safety skin for turning on the spot; < 0 = the driving margin
         self.turn_margin = -1.0
         # Camera frames a hazard must be seen in before it is planned around
@@ -1329,8 +1330,12 @@ class MarkerSeeker:
                 self.hazards.clear()
                 self._backups = 0
                 self._boxed_since = None
+                # ...and hold still while the camera looks again: what only it
+                # sees (a low rock under the LiDAR's plane) comes back after
+                # ~2 confirmed frames; deciding at once drove into it (fuse1)
                 return self._start_settle(None, 'boxed in: forgetting the remembered '
-                                                'hazards, looking again')
+                                                'hazards, looking again',
+                                          wait=cfg.boxed_relook)
         return self._start_settle(None, 'boxed in: waiting for room')
 
     def _wiggle(self, points, bearing, lane0):
