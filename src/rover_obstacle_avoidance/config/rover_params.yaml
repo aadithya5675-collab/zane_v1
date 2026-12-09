@@ -112,7 +112,9 @@
     # past the ESC's 7.0 / 8.0 thresholds) to 0.9 at max_angular.
     # 2026-12-09 arena1 (loose soil): turns gave up short / did not turn at
     # 0.6-0.9 -- the floor's numbers; 0.85-1.0 for soil
-    pivot_duty: [0.85, 1.0]
+    # 2026-12-09 later: still not turning on soil at 0.85-1.0 -> 1.3-1.8
+    # (pins ~6.2-5.7 / 8.8-9.3 %; an RC ESC takes about 5-10 %)
+    pivot_duty: [1.3, 1.8]
     max_linear_accel: 0.5
     max_angular_accel: 2.0
     command_timeout: 0.30
