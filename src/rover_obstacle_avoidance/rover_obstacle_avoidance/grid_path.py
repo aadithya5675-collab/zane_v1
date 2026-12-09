@@ -148,13 +148,20 @@ def _self_check():
 
 def plan_oriented(points, bearing, front, rear, half_width, margin=0.12, turn_margin=0.06,
                   goal=2.5, cell=0.05, step=0.10, headings=32, back=1.2, side=1.8,
-                  turn_cost=0.04, min_progress=0.3, start_clear=0.0):
+                  turn_cost=0.04, min_progress=0.3, start_clear=0.0, hard=0.04,
+                  near_cost=0.4):
     """A path for the rover's real shape: states (x, y, heading), moves 'drive
     ``step`` straight' or 'turn on the spot by one heading step'. Free space
     per heading = the obstacles grown by the footprint at that heading (+
     ``margin`` to drive, ``turn_margin`` while turning on the spot, checked at
     every heading passed). The circle in ``plan`` fitted where the 86 cm body
     did not, its legs were refused and the old fallbacks flailed (map1/map2).
+
+    ``margin`` is soft: closer than it costs ``near_cost`` per step, only
+    ``hard`` (around the real outline) is never crossed -- with a thing 11 cm
+    off the side every move broke a hard 12 cm margin and no path came back
+    (ori1/ori2; the old fallbacks drove at a low rock). Turning on the spot
+    keeps ``turn_margin`` hard.
 
     Returns [(turn rad, length m), ...] in the body frame -- turn to the
     heading, drive that far -- to ``goal`` m along ``bearing``, or to the
@@ -186,15 +193,16 @@ def plan_oriented(points, bearing, front, rear, half_width, margin=0.12, turn_ma
         cv2.fillConvexPoly(k, poly[:, ::-1].copy(), 1)       # (row=u, col=v)
         return k
 
-    drive_free = [cv2.dilate(occ, kernel(a, margin)) == 0 for a in angles]
-    turn_free = [cv2.dilate(occ, kernel(a, turn_margin)) == 0 for a in angles]
+    drive_free = [cv2.dilate(occ, kernel(a, hard)) == 0 for a in angles]
+    roomy = [cv2.dilate(occ, kernel(a, margin)) == 0 for a in angles]
+    turn_free = [cv2.dilate(occ, kernel(a, max(turn_margin, hard))) == 0 for a in angles]
     su, sv = int(round(back / cell)), int(round(side / cell))
     k = max(1, int(round(step / cell)))
     goal_u = int(round((goal + back) / cell))
     start_h = int(round((-bearing) % (2 * math.pi) / (2 * math.pi / headings))) % headings
     # where it stands is taken as free (it is there) -- the scan's own body
     # returns and a near miss must not block every first move
-    for grid in drive_free + turn_free:
+    for grid in drive_free + turn_free + roomy:
         grid[max(0, su - 1):su + 2, max(0, sv - 1):sv + 2] = True
     start = (su, sv, start_h)
     best = {start: 0.0}
@@ -214,7 +222,7 @@ def plan_oriented(points, bearing, front, rear, half_width, margin=0.12, turn_ma
         th = angles[h]
         na, nb = a + int(round(k * math.cos(th))), b + int(round(k * math.sin(th)))
         if 0 <= na < nu and 0 <= nb < nv and drive_free[h][na, nb]:
-            moves.append(((na, nb, h), step))
+            moves.append(((na, nb, h), step + (0.0 if roomy[h][na, nb] else near_cost)))
         for dh in (1, -1):
             nh = (h + dh) % headings
             if turn_free[nh][a, b]:
@@ -259,6 +267,10 @@ def _oriented_check():
     wall = [(x, 0.75) for x in np.arange(-0.5, 2.5, 0.05)]
     p = plan_oriented(np.array(rock + tall + wall), 0.0, fr, re_, hw)
     assert p is not None and p[0][0] < -0.1, p                       # turns right first
+    # ori1: a thing 11 cm off the left of the bucket end -- still a way out
+    beside = [(-0.40, 0.38), (-0.42, 0.37), (-0.45, 0.38)]
+    p = plan_oriented(np.array(rock + tall + beside), 0.0, fr, re_, hw)
+    assert p is not None, p
 
 
 if __name__ == '__main__':

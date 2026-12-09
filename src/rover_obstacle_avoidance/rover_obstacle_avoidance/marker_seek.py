@@ -404,6 +404,10 @@ class MarkerSeeker:
         # Turning on the spot gets its own skin (turn_margin): a four-wheel
         # pivot is precise and slow, and the full driving margin made every
         # turn near an obstacle 'a corner would hit' (cal1, sun runs).
+        # the oriented planner's hard limit round the real outline (its legs
+        # are driven against it; the full margin is its soft preference)
+        self.tight_footprint = Footprint(pc.length, pc.width, 0.04, front_extra=pc.front_extra,
+                                         rear_extra=pc.rear_extra)
         tm = self.config.turn_margin
         self.turn_footprint = self.footprint if tm < 0 else Footprint(
             pc.length, pc.width, tm, front_extra=pc.front_extra, rear_extra=pc.rear_extra)
@@ -1017,7 +1021,11 @@ class MarkerSeeker:
             return self._start_turn(
                 self.target, f'past it after {leg.driven:.2f}m: back to the '
                              f'marker heading', None, points)
-        ahead, hit = self._lane(points)
+        if getattr(leg, 'tight', False):
+            ahead = free_distance(points, self.tight_footprint, limit=3.0)
+            hit = None
+        else:
+            ahead, hit = self._lane(points)
         if ahead < cfg.leg_clearance:
             if leg.driven < 0.10 and hit is not None and cfg.grid_path:
                 # refused at once: the path's circle fits where the body does
@@ -1315,12 +1323,14 @@ class MarkerSeeker:
             self.path_world.append((x, y))
         if not self._can_turn(points, turn):
             return None
-        reach, _ = self._lane(points, turn)
+        reach = free_distance(points, self.tight_footprint, heading=turn, limit=3.0)
         length = min(length, cfg.grid_leg_max, reach - cfg.leg_clearance)
         if length < 0.05:
             return None
-        return _Leg(normalise_angle(self._yaw + turn), length,
-                    abs(normalise_angle(turn - bearing)), lane0, 0.0)
+        leg = _Leg(normalise_angle(self._yaw + turn), length,
+                   abs(normalise_angle(turn - bearing)), lane0, 0.0)
+        leg.tight = True                   # driven against the planner's hard limit
+        return leg
 
     def _plan_sidestep(self, points, bearing, lane0):
         """Cheapest "turn alpha, drive L, turn back" past what blocks.
