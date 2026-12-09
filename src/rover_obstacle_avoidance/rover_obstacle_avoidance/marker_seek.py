@@ -430,6 +430,7 @@ class MarkerSeeker:
         self._yaw = None
         self._rate = 0.0
         self._yaws = deque()
+        self._poses = deque()          # (clock, x, y): where it was, for late camera frames
         # Position (gyro frame, m) -- dead-reckoned, or scan-matched with
         # lidar_odometry -- and the board's, if found.
         self._pose = [0.0, 0.0]
@@ -513,6 +514,9 @@ class MarkerSeeker:
                 self._pose[0], self._pose[1] = matched
         self._moved = (self._pose[0] - before[0], self._pose[1] - before[1])
         self._note_yaw(yaw)
+        self._poses.append((self._clock, self._pose[0], self._pose[1]))
+        while self._poses and self._clock - self._poses[0][0] > 2.0:
+            self._poses.popleft()
         if self.config.camera_only_obstacles:
             points = points[np.hypot(points[:, 0], points[:, 1]) < self.config.lidar_bumper]
         self._n_lidar = points.shape[0]
@@ -565,16 +569,20 @@ class MarkerSeeker:
                     keep[member] = False
             points = points[keep]
             groups = groups[keep]
-        then = self._yaw_at(self._clock - max(0.0, float(age)))
+        when = self._clock - max(0.0, float(age))
+        then = self._yaw_at(when)
         yaw = self._yaw if then is None else then
+        # where it was when the frame was taken (~1 s ago with the depth
+        # model), not where it is: camera and LiDAR in step (operator)
+        px, py = self._pose_at(when)
         if groups is not None and len(points) and self.config.hazard_replace_behind > 0:
             gid = np.asarray(groups)
             if len(gid) == len(points):
                 self.hazards.replace_behind(
                     [points[gid == g] for g in np.unique(gid)],
-                    (self._pose[0], self._pose[1], yaw),
+                    (px, py, yaw),
                     depth=self.config.hazard_replace_behind)
-        self.hazards.add(points, (self._pose[0], self._pose[1], yaw), self._clock, view)
+        self.hazards.add(points, (px, py, yaw), self._clock, view)
 
     def resume(self):
         """Start afresh from a stop (navigation re-enabled), keeping target."""
@@ -616,6 +624,19 @@ class MarkerSeeker:
                 share = (when - t0) / max(1e-6, t1 - t0)
                 return normalise_angle(y0 + share * normalise_angle(y1 - y0))
         return samples[-1][1]
+
+    def _pose_at(self, when):
+        """(x, y) at ``when`` on this clock, interpolated; or now."""
+        samples = self._poses
+        if not samples or when >= samples[-1][0]:
+            return self._pose[0], self._pose[1]
+        if when <= samples[0][0]:
+            return samples[0][1], samples[0][2]
+        for (t0, x0, y0), (t1, x1, y1) in zip(samples, list(samples)[1:]):
+            if t0 <= when <= t1:
+                f = (when - t0) / max(1e-6, t1 - t0)
+                return x0 + f * (x1 - x0), y0 + f * (y1 - y0)
+        return self._pose[0], self._pose[1]
 
     def _rate_near(self, when, half=0.15):
         """Turn rate (rad/s, unsigned) around ``when``."""
@@ -1426,9 +1447,16 @@ class MarkerSeeker:
     def _no_way_forward(self, points, bearing, lane0):
         """No sidestep fits: head for the most open way, else back off."""
         cfg = self.config
-        open_bearing, reach = nearest_open_heading(
-            points, self.footprint, preferred=bearing,
-            needed=cfg.fallback_reach, limit=cfg.sidestep_max_leg)
+        if cfg.grid_oriented:
+            # the oriented planner found no way: no blind 'most open way' or
+            # wiggle (ori4: 'most open way' was straight at the low rock the
+            # camera had just stopped it for) -- back off if behind is known
+            # free, else wait and look again
+            open_bearing, reach = 0.0, 0.0
+        else:
+            open_bearing, reach = nearest_open_heading(
+                points, self.footprint, preferred=bearing,
+                needed=cfg.fallback_reach, limit=cfg.sidestep_max_leg)
         if (reach >= cfg.leg_clearance + 0.10
                 and self._can_turn(points, open_bearing)):
             alpha = abs(normalise_angle(open_bearing - bearing))
@@ -1440,7 +1468,7 @@ class MarkerSeeker:
                 self._leg.heading, f'no sidestep fits: heading for the most '
                                    f'open way ({way:+.0f}deg, {reach:.2f}m)',
                 SIDESTEP, points)
-        wiggle = self._wiggle(points, bearing, lane0)
+        wiggle = None if cfg.grid_oriented else self._wiggle(points, bearing, lane0)
         if wiggle is not None:
             return wiggle
         rear = free_distance(points, self.footprint, reverse=True,

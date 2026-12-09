@@ -201,7 +201,21 @@ def plan_oriented(points, bearing, front, rear, half_width, margin=0.12, turn_ma
 
     drive_free = [cv2.dilate(occ, kernel(a, hard)) == 0 for a in angles]
     roomy = [cv2.dilate(occ, kernel(a, margin)) == 0 for a in angles]
-    turn_free = [cv2.dilate(occ, kernel(a, max(turn_margin, hard))) == 0 for a in angles]
+    # turning on the spot sweeps the corners between headings: a turn step
+    # into heading h is free only if every heading within a step either side
+    # is (ori4: the exact pivot check refused a turn the end-headings allowed)
+    dstep = 2 * math.pi / headings
+
+    def swept(a, pad):
+        ks = [kernel(a + f * dstep, pad) for f in (-1.0, -0.66, -0.33, 0.0, 0.33, 0.66, 1.0)]
+        r = max(k.shape[0] for k in ks) // 2
+        out = np.zeros((2 * r + 1, 2 * r + 1), np.uint8)
+        for k in ks:
+            o = r - k.shape[0] // 2
+            out[o:o + k.shape[0], o:o + k.shape[1]] |= k
+        return out
+
+    turn_free = [cv2.dilate(occ, swept(a, max(turn_margin, hard))) == 0 for a in angles]
     su, sv = int(round(back / cell)), int(round(side / cell))
     k = max(1, int(round(step / cell)))
     goal_u = int(round((goal + back) / cell))
@@ -231,7 +245,7 @@ def plan_oriented(points, bearing, front, rear, half_width, margin=0.12, turn_ma
             moves.append(((na, nb, h), step + (0.0 if roomy[h][na, nb] else near_cost)))
         for dh in (1, -1):
             nh = (h + dh) % headings
-            if turn_free[nh][a, b]:
+            if turn_free[nh][a, b] and turn_free[h][a, b]:
                 moves.append(((a, b, nh), turn_cost))
         for state, cost in moves:
             ng = g + cost
