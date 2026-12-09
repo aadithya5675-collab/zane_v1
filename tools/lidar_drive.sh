@@ -27,6 +27,7 @@ start)
            -e 's/^(    seek_grid_oriented:).*/\1 false/' \
            -e 's/^(    seek_hazard_max_age:).*/\1 1.0e9/' \
            -e 's/^(    seek_boxed_forget:).*/\1 0.0/' \
+           -e 's/^(    seek_hazard_confirm:).*/\1 3/' \
            -e 's/^(    depth_kinds:).*/\1 [obstacle, crater]/' \
            -e 's/^(    hazard_classes:).*/\1 [obstacle, crater]/' "$P" > /tmp/lidar_params.yaml
     # recording first (and the run's exact settings beside it), so the
@@ -38,7 +39,7 @@ ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /ca
     tmux new-session -d -s drive "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
 ros2 launch rover_obstacle_avoidance rover_navigation.launch.py mode:=autonomous seek_marker:=true \
 shadow_mode:=false enable_motor_output:=true use_camera:=true camera_hazards:=true \
-start_lidar:=true excavator:=false params_file:=/tmp/lidar_params.yaml 2>&1 | tee /tmp/drive_$NAME.log"
+start_lidar:=true excavator:=false params_file:=/tmp/lidar_params.yaml frame_dump:=$HOME/pairs/$NAME 2>&1 | tee /tmp/drive_$NAME.log"
     echo "started $NAME"
     ;;
 stop)

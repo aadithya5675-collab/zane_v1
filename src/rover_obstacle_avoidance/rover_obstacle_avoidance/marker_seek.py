@@ -255,6 +255,8 @@ class SeekConfig:
         # Camera frames a hazard must be seen in before it is planned around
         # (hazard_memory.py): a one-off false detection never is. 1 = at once.
         self.hazard_confirm = 2
+        # s an unconfirmed hazard (seen fewer than hazard_confirm frames) lasts
+        self.hazard_unconfirmed_age = 3.0
         # The LiDAR is the authority where it can see: a camera rock or
         # obstacle with any point this close to a LiDAR return is the thing
         # the LiDAR already has, placed less exactly -- dropped (on drive 11-13's
@@ -419,7 +421,8 @@ class MarkerSeeker:
         self._wiggles = 0
         #: Camera hazards in the gyro frame (used when ``camera_hazards``).
         self.hazards = HazardMemory(max_age=self.config.hazard_max_age,
-                                    confirm=self.config.hazard_confirm)
+                                    confirm=self.config.hazard_confirm,
+                                    unconfirmed_age=self.config.hazard_unconfirmed_age)
         self._lidar_now = np.empty((0, 2))
         self._n_lidar = 0              # points[:n] are the LiDAR's
         self.state = WAIT

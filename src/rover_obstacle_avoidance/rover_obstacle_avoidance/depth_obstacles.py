@@ -378,7 +378,9 @@ class DepthDetector:
         # craters() -- with the camera's tilt only)
         self.kinds = set(kinds)
         self.crater_depth = float(crater_depth)    # fraction of the camera's height
-        self.crater_smoother = BoxSmoother()
+        # 3 frames running for a crater: two big false ones each side sat in a
+        # still scene for 12 s (rep2) and the map keeps what it is given
+        self.crater_smoother = BoxSmoother(confirm=3)
 
     def detect(self, frame, cy=None, fy=690.0, pitch=None):
         """``pitch`` (rad, up +): the camera's tilt, for the height test
@@ -415,7 +417,7 @@ class DepthDetector:
         if 'crater' in self.kinds and horizon is not None:
             sx, sy = fw / self.size, fh / self.height
             holes = [(u0 * sx, v0 * sy, u1 * sx, v1 * sy) for u0, v0, u1, v1 in
-                     craters(d, horizon, min_depth=self.crater_depth, min_area=0.005,
+                     craters(d, horizon, min_depth=self.crater_depth, min_area=0.01,
                              standing=mask)]
             out += [('crater', 1.0, b) for b in self.crater_smoother.update(holes)]
         return out

@@ -30,11 +30,14 @@ class HazardMemory:
     way as surely as a real one. ``confirm`` frames before a cell counts.
     """
 
-    def __init__(self, cell=0.05, max_age=90.0, max_cells=6000, confirm=1):
+    def __init__(self, cell=0.05, max_age=90.0, max_cells=6000, confirm=1, unconfirmed_age=None):
         self.cell = float(cell)
         self.max_age = float(max_age)
         self.max_cells = int(max_cells)
         self.confirm = int(confirm)
+        # a cell not yet confirmed goes after this long unseen, whatever
+        # max_age (a permanent map keeps only what was seen ``confirm`` times)
+        self.unconfirmed_age = float(max_age if unconfirmed_age is None else unconfirmed_age)
         # (i, j) -> [x, y, last_seen, frames it was seen in (last 3), confirmed]
         self._cells = {}
         self._frame = 0
@@ -146,7 +149,8 @@ class HazardMemory:
                 del self._cells[key]
 
     def forget_old(self, now):
-        stale = [k for k, v in self._cells.items() if now - v[2] > self.max_age]
+        stale = [k for k, v in self._cells.items()
+                 if now - v[2] > (self.max_age if v[4] else self.unconfirmed_age)]
         for key in stale:
             del self._cells[key]
 
