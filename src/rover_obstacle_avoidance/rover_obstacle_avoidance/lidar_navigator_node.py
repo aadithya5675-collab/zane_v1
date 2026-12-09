@@ -370,7 +370,8 @@ class LidarNavigatorNode(Node):
         waiting_for_imu = (not self._imu_seen
                            and waited < self.wait_for_imu)
         blocked_by_imu = (self.require_imu and yaw is None) or waiting_for_imu
-        suppressed = (self.shadow_mode or not self.enabled or blocked_by_imu
+        learning = self._self_mask is not None and not self._self_frozen
+        suppressed = (self.shadow_mode or not self.enabled or blocked_by_imu or learning
                       or (self.hand_detected and self.stop_on_hand))
         if self.seeker is not None:
             sighting, age = self._sighting()
@@ -409,6 +410,11 @@ class LidarNavigatorNode(Node):
         if blocked_by_imu:
             self._publish(0.0, 0.0, decision,
                           'require_imu is set and no fresh heading: holding')
+            return
+        if learning:
+            self._publish(0.0, 0.0, decision,
+                          f'holding still: learning its own LiDAR returns '
+                          f'({waited:.0f}/{self._self_learn:.0f}s)')
             return
         if not self.enabled:
             self._publish(0.0, 0.0, decision, 'paused by /nav_enable')
