@@ -99,3 +99,13 @@ def test_a_turn_on_the_spot_drives_both_pairs_equally_and_opposite():
     assert 0.6 <= right - 7.5 <= 0.9
     assert p.duties(0.0, -0.5) == (right, left)       # right: mirrored
     assert p.duties(0.12, 0.0)[0] == p.duties(0.12, 0.0)[1]   # driving: unchanged path
+
+
+def test_routine_values_can_be_tuned_while_running():
+    ex = Excavator()
+    assert ex.handle('CONFIG dig_speed -0.9').startswith('OK')
+    assert ex.bucket.dig_speed == -0.9
+    assert ex.handle('CONFIG dig_start 200 150').startswith('OK') and ex.bucket.dig_start == (200.0, 150.0)
+    assert ex.handle('CONFIG dig_start 200').startswith('ERR')
+    assert ex.handle('CONFIG nonsense 1').startswith('ERR')
+    assert ex.handle('CONFIG dig_time x').startswith('ERR')

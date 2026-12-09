@@ -111,6 +111,21 @@ class Excavator:
                     return 'ERR pose ' + '|'.join(self.poses)
                 self.poses[name] = (self.lift.clamp(words[2]), self.tilt.clamp(words[3]))
                 return f'OK POSE {name} {self.poses[name][0]:.0f} {self.poses[name][1]:.0f}'
+            elif cmd == 'CONFIG':                 # CONFIG name v [v ...]: tune a routine value
+                name = words[1].lower()
+                current = getattr(self.bucket, name, None)
+                if name.startswith('_') or current is None:
+                    return 'ERR config name'
+                values = [float(w) for w in words[2:]]
+                if isinstance(current, tuple):
+                    if len(values) != len(current):
+                        return f'ERR config {name} wants {len(current)} numbers'
+                    setattr(self.bucket, name, tuple(values))
+                else:
+                    if len(values) != 1:
+                        return f'ERR config {name} wants 1 number'
+                    setattr(self.bucket, name, values[0])
+                return f'OK CONFIG {name} {getattr(self.bucket, name)}'
             elif cmd == 'STOP':
                 self._queue, self._target, self.state = [], None, 'IDLE'
                 self._routine, self.drive = None, 0.0
