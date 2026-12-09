@@ -821,8 +821,9 @@ excavator:
     idle: [270.0, 30.0]
     dig_start: [210.0, 160.0]   # tilt to 160 first, then lift down to 210
     dig_end_tilt: 140.0         # tilt 160 -> 140 while driving
-    dig_speed: -0.6             # m/s, + forward: scoops driving BACKWARD (operator)
-    dig_time: 6.0
+    dig_speed: -0.8             # m/s, + forward: scoops driving BACKWARD (2026-12-09: was -0.6)
+    dig_time: 9.0               # s scooping (was 6, operator 2026-12-09)
+    dig_shake: [5.0, 8.0, 2.5]  # +- lift deg, +- tilt deg, Hz: loosens the sand
     dump_tilt: 270.0
     dump_speed: 0.5             # m/s, + forward: dumps driving FORWARD (operator)
     dump_time: 4.0

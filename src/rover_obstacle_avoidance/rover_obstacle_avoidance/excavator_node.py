@@ -56,6 +56,7 @@ class ExcavatorNode(Node):
         p('dump_time', 4.0)
         p('dump_hold', 1.0)
         p('tilt_per_lift', 1.0)
+        p('dig_shake', [5.0, 8.0, 2.5])   # +- lift deg, +- tilt deg, Hz while scooping
         get = lambda n: self.get_parameter(n).value  # noqa: E731
         servo = lambda lim: Servo(get('servo_range_deg'), get('servo_min_us'),  # noqa: E731
                                   get('servo_max_us'), *lim)
@@ -63,6 +64,7 @@ class ExcavatorNode(Node):
                             speed=get('speed_deg_s'))
         b = self.ex.bucket
         b.idle, b.dig_start = tuple(get('idle')), tuple(get('dig_start'))
+        b.dig_shake = tuple(get('dig_shake'))
         for name in ('dig_end_tilt', 'dig_speed', 'dig_time', 'dump_tilt', 'dump_speed',
                      'dump_time', 'dump_hold', 'tilt_per_lift'):
             setattr(b, name, float(get(name)))

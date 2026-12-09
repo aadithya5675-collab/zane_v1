@@ -21,6 +21,7 @@ the bucket level) -- a placeholder until measured.
 Pure Python: Routine.sample(t) -> (lift, tilt, linear m/s); unit-tested.
 excavator.py runs it; excavator_node.py turns it into pulses and a Twist.
 """
+import math
 from dataclasses import dataclass, field
 
 IDLE = (270.0, 30.0)
@@ -41,6 +42,9 @@ class BucketConfig:
     dump_hold: float = 1.0                # s tipped before backing off
     servo_speed: float = 60.0             # deg/s for repositioning moves
     tilt_per_lift: float = 1.0            # see the module notes; MEASURE
+    # shaking while scooping loosens the sand so more gathers (operator,
+    # 2026-12-09): +- lift deg, +- tilt deg, Hz
+    dig_shake: tuple = (5.0, 8.0, 2.5)
     curl_share: float = 0.4               # of the way home spent curling first
 
 
@@ -51,6 +55,7 @@ class Segment:
     end: tuple
     linear: float = 0.0                   # m/s during the segment
     hold_phi: float = None                # keep the bucket's ground angle: tilt follows lift
+    shake: tuple = None                   # (+- lift deg, +- tilt deg, Hz) on top of the path
 
 
 @dataclass
@@ -71,6 +76,10 @@ class Routine:
                 tilt = seg.start[1] + (seg.end[1] - seg.start[1]) * f
                 if seg.hold_phi is not None:
                     tilt = seg.hold_phi[0] - seg.hold_phi[1] * lift
+                if seg.shake:
+                    a_lift, a_tilt, hz = seg.shake
+                    w = math.sin(2 * math.pi * hz * t)
+                    lift, tilt = lift + a_lift * w, tilt + a_tilt * w
                 return lift, tilt, seg.linear
             t -= seg.duration
         last = self.segments[-1].end
@@ -103,8 +112,9 @@ def excavate(cfg, start=None):
     tilt_first = (start[0], cfg.dig_start[1])
     segs = [_move(start, tilt_first, cfg),                       # tilt to 160
             _move(tilt_first, cfg.dig_start, cfg),               # arms down to 210
-            Segment(cfg.dig_time, cfg.dig_start,                 # scoop forward
-                    (cfg.dig_start[0], cfg.dig_end_tilt), cfg.dig_speed)]
+            Segment(cfg.dig_time, cfg.dig_start,                 # scoop, shaking
+                    (cfg.dig_start[0], cfg.dig_end_tilt), cfg.dig_speed,
+                    shake=tuple(cfg.dig_shake) if cfg.dig_shake and cfg.dig_shake[2] > 0 else None)]
     segs += home((cfg.dig_start[0], cfg.dig_end_tilt), cfg)
     return Routine('EXCAVATE', segs)
 
@@ -125,7 +135,11 @@ def go_idle(cfg, start):
 
 
 def _self_check():
-    cfg = BucketConfig()
+    shaking = excavate(BucketConfig())
+    t_dig = shaking.segments[0].duration + shaking.segments[1].duration
+    lifts = [shaking.sample(t_dig + k * 0.05)[0] for k in range(20)]
+    assert max(lifts) - min(lifts) > 8                       # the scoop shakes the sand loose
+    cfg = BucketConfig(dig_shake=(0.0, 0.0, 0.0))
     r = excavate(cfg)
     assert r.sample(0.0)[:2] == IDLE
     lift, tilt, v = r.sample(r.duration + 1)
