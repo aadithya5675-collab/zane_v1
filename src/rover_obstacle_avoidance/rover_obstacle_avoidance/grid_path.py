@@ -144,6 +144,124 @@ def _self_check():
     assert p is not None and 0.8 < p[-1][0] < 1.3, p
 
 
+
+
+def plan_oriented(points, bearing, front, rear, half_width, margin=0.12, turn_margin=0.06,
+                  goal=2.5, cell=0.05, step=0.10, headings=32, back=1.2, side=1.8,
+                  turn_cost=0.04, min_progress=0.3, start_clear=0.0):
+    """A path for the rover's real shape: states (x, y, heading), moves 'drive
+    ``step`` straight' or 'turn on the spot by one heading step'. Free space
+    per heading = the obstacles grown by the footprint at that heading (+
+    ``margin`` to drive, ``turn_margin`` while turning on the spot, checked at
+    every heading passed). The circle in ``plan`` fitted where the 86 cm body
+    did not, its legs were refused and the old fallbacks flailed (map1/map2).
+
+    Returns [(turn rad, length m), ...] in the body frame -- turn to the
+    heading, drive that far -- to ``goal`` m along ``bearing``, or to the
+    farthest free state along it (>= ``min_progress`` m on); None if none.
+    """
+    import cv2
+    c0, s0 = math.cos(bearing), math.sin(bearing)
+    pts = np.asarray(points, dtype=float).reshape(-1, 2)
+    u = pts[:, 0] * c0 + pts[:, 1] * s0
+    v = -pts[:, 0] * s0 + pts[:, 1] * c0
+    nu, nv = int(round((goal + back + 1.0) / cell)) + 1, int(round(2 * side / cell)) + 1
+    occ = np.zeros((nu, nv), np.uint8)
+    iu = np.round((u + back) / cell).astype(int)
+    iv = np.round((v + side) / cell).astype(int)
+    ok = (iu >= 0) & (iu < nu) & (iv >= 0) & (iv < nv)
+    occ[iu[ok], iv[ok]] = 1
+    angles = bearing * 0 + np.arange(headings) * 2 * math.pi / headings   # goal frame
+
+    def kernel(theta, pad):
+        # the footprint, grown by pad, at heading theta (goal frame), as a
+        # dilation kernel over (u, v) cells
+        corners = np.array([(front + pad, half_width + pad), (front + pad, -half_width - pad),
+                            (-rear - pad, -half_width - pad), (-rear - pad, half_width + pad)])
+        c, s = math.cos(theta), math.sin(theta)
+        rot = corners @ np.array([[c, s], [-s, c]])
+        r = int(math.ceil(np.abs(rot).max() / cell)) + 1
+        k = np.zeros((2 * r + 1, 2 * r + 1), np.uint8)
+        poly = np.round(rot / cell).astype(np.int32) + r
+        cv2.fillConvexPoly(k, poly[:, ::-1].copy(), 1)       # (row=u, col=v)
+        return k
+
+    drive_free = [cv2.dilate(occ, kernel(a, margin)) == 0 for a in angles]
+    turn_free = [cv2.dilate(occ, kernel(a, turn_margin)) == 0 for a in angles]
+    su, sv = int(round(back / cell)), int(round(side / cell))
+    k = max(1, int(round(step / cell)))
+    goal_u = int(round((goal + back) / cell))
+    start_h = int(round((-bearing) % (2 * math.pi) / (2 * math.pi / headings))) % headings
+    # where it stands is taken as free (it is there) -- the scan's own body
+    # returns and a near miss must not block every first move
+    for grid in drive_free + turn_free:
+        grid[max(0, su - 1):su + 2, max(0, sv - 1):sv + 2] = True
+    start = (su, sv, start_h)
+    best = {start: 0.0}
+    came = {}
+    heap = [(0.0, 0.0, start)]
+    end, far = None, ((su, 0.0), start)
+    while heap:
+        _, g, (a, b, h) = heapq.heappop(heap)
+        if g > best.get((a, b, h), 1e9) + 1e-9:
+            continue
+        if a >= goal_u:
+            end = (a, b, h)
+            break
+        if (a, -g) > far[0]:
+            far = ((a, -g), (a, b, h))
+        moves = []
+        th = angles[h]
+        na, nb = a + int(round(k * math.cos(th))), b + int(round(k * math.sin(th)))
+        if 0 <= na < nu and 0 <= nb < nv and drive_free[h][na, nb]:
+            moves.append(((na, nb, h), step))
+        for dh in (1, -1):
+            nh = (h + dh) % headings
+            if turn_free[nh][a, b]:
+                moves.append(((a, b, nh), turn_cost))
+        for state, cost in moves:
+            ng = g + cost
+            if ng < best.get(state, 1e9):
+                best[state] = ng
+                came[state] = (a, b, h)
+                hu = max(0, goal_u - state[0]) * cell
+                heapq.heappush(heap, (ng + hu, ng, state))
+    if end is None:
+        if (far[1][0] - su) * cell < min_progress:
+            return None
+        end = far[1]
+    chain = [end]
+    while chain[-1] in came:
+        chain.append(came[chain[-1]])
+    chain.reverse()
+    # to [(turn from the previous heading, straight length)], body frame
+    out, h_prev, run, turn = [], start_h, 0.0, 0.0
+    for (a0, b0, h0), (a1, b1, h1) in zip(chain, chain[1:]):
+        if h1 != h0:
+            if run > 0:
+                out.append((turn, run))
+                turn, run = 0.0, 0.0
+            d = (h1 - h0 + headings // 2) % headings - headings // 2
+            turn += d * 2 * math.pi / headings
+        else:
+            run += step
+    if run > 0 or turn:
+        out.append((turn, run))
+    return out
+
+
+def _oriented_check():
+    fr, re_, hw = 0.319, 0.541, 0.2625
+    p = plan_oriented(np.empty((0, 2)), 0.0, fr, re_, hw)
+    assert p and abs(p[0][0]) < 1e-9 and p[0][1] >= 2.4, p          # straight on
+    rock = [(0.9, y) for y in np.arange(0.11, 0.40, 0.03)]
+    tall = [(1.4, y) for y in np.arange(-0.30, -0.05, 0.03)]
+    wall = [(x, 0.75) for x in np.arange(-0.5, 2.5, 0.05)]
+    p = plan_oriented(np.array(rock + tall + wall), 0.0, fr, re_, hw)
+    assert p is not None and p[0][0] < -0.1, p                       # turns right first
+
+
 if __name__ == '__main__':
     _self_check()
+    _oriented_check()
     print('self-check ok')

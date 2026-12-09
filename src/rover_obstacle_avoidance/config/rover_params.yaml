@@ -565,6 +565,11 @@ lidar_navigator:
     # 85.5 -> 92 % through, 0 contacts. Off for camera-only (the camera sees
     # no sides: more turn contacts there).
     seek_grid_path: false
+    # 2026-12-09 map1/map2: the circle path's legs were refused by the real
+    # 86 cm body over and over. Oriented = plan over (x, y, heading) with the
+    # real footprint (grid_path.plan_oriented); tools/lidar_drive.sh turns it
+    # on. LiDAR sim: 189 / 200 vs the circle's 193, 0 contacts either way.
+    seek_grid_oriented: false
     # 2026-12-09 grid2: a low rock read at 1.01 m, then 0.67 m -- both kept,
     # the copy hemmed the rover in. A camera detection replaces what is
     # remembered up to 0.6 m behind it at the same side-to-side place.

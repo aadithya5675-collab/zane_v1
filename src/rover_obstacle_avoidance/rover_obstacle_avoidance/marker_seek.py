@@ -247,6 +247,9 @@ class SeekConfig:
         self.grid_goal = 2.5
         self.grid_leg_max = 1.0
         self.grid_refused_s = 15.0     # s a refused leg's spot stays walled for the planner
+        # the path planner over (x, y, heading) with the real footprint
+        # (grid_path.plan_oriented) instead of the circle (map1/map2)
+        self.grid_oriented = False
         # m of safety skin for turning on the spot; < 0 = the driving margin
         self.turn_margin = -1.0
         # Camera frames a hazard must be seen in before it is planned around
@@ -1268,6 +1271,8 @@ class MarkerSeeker:
                 extra.append((c * px_ + s_ * py_, -s_ * px_ + c * py_))
         if extra:
             points = np.vstack([points, np.array(extra)])
+        if cfg.grid_oriented:
+            return self._plan_oriented(points, bearing, lane0)
         way = plan(points, bearing, radius=pc.width / 2.0 + pc.margin, goal=cfg.grid_goal)
         if not way:
             return None
@@ -1287,6 +1292,35 @@ class MarkerSeeker:
             return None
         return _Leg(normalise_angle(self._yaw + heading), length,
                     abs(normalise_angle(heading - bearing)), lane0, 0.0)
+
+    def _plan_oriented(self, points, bearing, lane0):
+        """First leg of grid_path.plan_oriented -- the rover's real shape and
+        heading -- as a leg: the turn to its heading, then its straight run."""
+        from rover_obstacle_avoidance.grid_path import plan_oriented
+        cfg = self.config
+        pc = self.planner_config
+        fp = self.footprint
+        way = plan_oriented(points, bearing, fp.front, fp.rear, fp.half_width,
+                            margin=pc.margin, turn_margin=max(cfg.turn_margin, 0.0)
+                            if cfg.turn_margin >= 0 else pc.margin, goal=cfg.grid_goal)
+        if not way:
+            return None
+        turn, length = way[0]
+        # for the map: the legs in the start frame
+        x, y, yaw = self._pose[0], self._pose[1], self._yaw
+        self.path_world = [(x, y)]
+        for t, l in way:
+            yaw += t
+            x, y = x + l * math.cos(yaw), y + l * math.sin(yaw)
+            self.path_world.append((x, y))
+        if not self._can_turn(points, turn):
+            return None
+        reach, _ = self._lane(points, turn)
+        length = min(length, cfg.grid_leg_max, reach - cfg.leg_clearance)
+        if length < 0.05:
+            return None
+        return _Leg(normalise_angle(self._yaw + turn), length,
+                    abs(normalise_angle(turn - bearing)), lane0, 0.0)
 
     def _plan_sidestep(self, points, bearing, lane0):
         """Cheapest "turn alpha, drive L, turn back" past what blocks.
