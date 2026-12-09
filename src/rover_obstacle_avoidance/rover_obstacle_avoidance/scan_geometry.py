@@ -552,3 +552,51 @@ def best_heading(points, footprint, preferred=0.0, arc=1.92,
         if wide_reach > reach:
             return wide_bearing, wide_reach
     return bearing, reach
+
+
+class SelfMask:
+    """The rover's own parts the LiDAR sees, learned while it stands still.
+
+    Cables, a strap or the bucket arm sit just outside the footprint and stay
+    put in the body frame; they read as obstacles 6-8 cm off the side and
+    refused every turn (2026-12-09 rep1: battery leads by the LiDAR; boxed in
+    23 s at the start). While ``learning``, returns within ``band`` m of the
+    outline are counted on a ``cell`` m body grid; cells seen in ``share`` of
+    the scans are the rover and their returns (and the neighbouring cells')
+    are dropped from then on. People stand farther off than ``band``.
+    """
+
+    def __init__(self, footprint, band=0.12, cell=0.02, share=0.7):
+        self.fp, self.band, self.cell, self.share = footprint, band, cell, share
+        self.counts = {}
+        self.scans = 0
+        self.mask = set()
+
+    def _near(self, points):
+        fp = self.fp
+        x, y = points[:, 0], points[:, 1]
+        return ((x < fp.front + self.band) & (x > -fp.rear - self.band)
+                & (np.abs(y) < fp.half_width + self.band))
+
+    def learn(self, points):
+        pts = np.asarray(points, dtype=float).reshape(-1, 2)
+        self.scans += 1
+        cells = {(int(round(px / self.cell)), int(round(py / self.cell)))
+                 for px, py in pts[self._near(pts)]}
+        for c in cells:
+            self.counts[c] = self.counts.get(c, 0) + 1
+
+    def freeze(self):
+        """Fix the mask from what was learned; returns how many cells."""
+        need = self.share * max(self.scans, 1)
+        own = {c for c, n in self.counts.items() if n >= need}
+        self.mask = {(a + da, b + db) for a, b in own for da in (-1, 0, 1) for db in (-1, 0, 1)}
+        return len(own)
+
+    def apply(self, points):
+        pts = np.asarray(points, dtype=float).reshape(-1, 2)
+        if not self.mask or not len(pts):
+            return pts
+        keep = [(int(round(px / self.cell)), int(round(py / self.cell))) not in self.mask
+                for px, py in pts]
+        return pts[np.array(keep, dtype=bool)]

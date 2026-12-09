@@ -461,6 +461,11 @@ lidar_navigator:
     # and left the rover boxed in for a minute. Returns within 6 cm of the
     # outline are the rover itself (tyres, bucket arm).
     lidar_self_extra: 0.06
+    # 2026-12-09 rep1: battery leads by the LiDAR, 6-8 cm off the left side,
+    # refused every turn (boxed in 23 s at the start). For the first 10 s
+    # (standing still for the gyro) returns within 12 cm of the outline seen
+    # in 70 % of scans are learned as the rover and ignored (SelfMask).
+    self_mask_learn: 10.0
     # 'grid' (spatial hash) or 'matrix' (all pairs). Identical output; grid
     # is 7-13x faster on the laptop. Unverified timing on the Pi.
     despeckle_method: grid

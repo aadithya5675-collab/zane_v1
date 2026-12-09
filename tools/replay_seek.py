@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 
 from rover_obstacle_avoidance.local_planner import PlannerConfig  # noqa: E402
 from rover_obstacle_avoidance.marker_seek import MarkerSeeker, SeekConfig  # noqa: E402
-from rover_obstacle_avoidance.scan_geometry import ScanFilter, prepare_scan  # noqa: E402
+from rover_obstacle_avoidance.scan_geometry import ScanFilter, SelfMask, prepare_scan  # noqa: E402
 
 
 def load(params, overrides):
@@ -60,6 +60,9 @@ def main():
                               protect_within=float(p.get('protect_within', 1.0)))
                    if p.get('temporal_filter', False) else None)
     imu_timeout = float(p.get('imu_timeout', 0.3))
+    learn = float(p.get('self_mask_learn', 0.0))
+    self_mask = SelfMask(sk.footprint) if learn > 0 else None
+    frozen = False
     events = ([(r[0], 0, r) for r in data['scans']]
               + [(t, 1, y) for t, y in data['yaws']]
               + [(h[0], 2, h) for h in data['hazards']])
@@ -111,6 +114,13 @@ def main():
             self_extra=float(p.get('lidar_self_extra', 0.02)),
             despeckle_method=str(p.get('despeckle_method', 'grid')),
             scan_filter=scan_filter, rotation=rotation)
+        if self_mask is not None:
+            if t - t0 < learn:
+                self_mask.learn(points)
+            elif not frozen:
+                frozen = True
+                print(f'        self mask: {self_mask.freeze()} cells of the rover ignored')
+            points = self_mask.apply(points)
         d = sk.update(points, dt, yaw=fresh, executed=True)
         if d.reason != last:
             last = d.reason

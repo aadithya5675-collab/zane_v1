@@ -39,7 +39,7 @@ from rover_obstacle_avoidance.local_planner import (LocalPlanner,
                                                     PlannerConfig)
 from rover_obstacle_avoidance.marker_seek import (MarkerSeeker, SeekConfig,
                                                   Sighting)
-from rover_obstacle_avoidance.scan_geometry import ScanFilter, prepare_scan
+from rover_obstacle_avoidance.scan_geometry import ScanFilter, SelfMask, prepare_scan
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Float32, String
 
@@ -76,6 +76,9 @@ class LidarNavigatorNode(Node):
         self.declare_parameter('protect_within', 1.0)
         # m beyond the footprint still taken as the rover itself (tyres bulge)
         self.declare_parameter('lidar_self_extra', 0.02)
+        # s at the start (standing still for the gyro) to learn the rover's
+        # own returns just outside the footprint (SelfMask); 0 = off
+        self.declare_parameter('self_mask_learn', 0.0)
         # 'grid' (default) or 'matrix'. Identical output; grid is 7-13x
         # faster at 450-1800 points on the laptop (tools/benchmark_nav.py).
         self.declare_parameter('despeckle_method', 'grid')
@@ -157,6 +160,9 @@ class LidarNavigatorNode(Node):
         self.temporal_reset_gap = float(
             self.get_parameter('temporal_reset_gap').value)
         self._filter_yaw = None
+        learn = float(self.get_parameter('self_mask_learn').value)
+        self._self_mask = SelfMask(self.footprint) if learn > 0 else None
+        self._self_learn, self._self_frozen = learn, False
 
         self.hand_detected = False
         self.enabled = True
@@ -348,11 +354,19 @@ class LidarNavigatorNode(Node):
             despeckle_method=self.despeckle_method,
             scan_filter=self.scan_filter, rotation=rotation)
 
+        waited = (now - self._started).nanoseconds / 1e9
+        if self._self_mask is not None:
+            if waited < self._self_learn:
+                self._self_mask.learn(points)
+            elif not self._self_frozen:
+                self._self_frozen = True
+                n = self._self_mask.freeze()
+                self.get_logger().info(f'self mask: {n} cells of the rover itself ignored')
+            points = self._self_mask.apply(points)
         # Anything that will swallow the command has to be known before
         # planning, so the planner is told whether its decision will actually
         # reach the wheels rather than assuming it did.
         yaw = self._fresh_yaw()
-        waited = (now - self._started).nanoseconds / 1e9
         waiting_for_imu = (not self._imu_seen
                            and waited < self.wait_for_imu)
         blocked_by_imu = (self.require_imu and yaw is None) or waiting_for_imu
