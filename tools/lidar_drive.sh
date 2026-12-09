@@ -10,6 +10,7 @@
 # body (bucket at the back) and LiDAR mount (beam zero forward, 2026-12-09).
 #   bash tools/lidar_drive.sh start NAME     (bag + log under NAME)
 #   bash tools/lidar_drive.sh stop
+# Replay a run off the rover: tools/bag_export.py, then tools/replay_seek.py.
 case "${1:-}" in
 start)
     NAME=${2:-lidar$(date +%H%M)}
@@ -28,13 +29,16 @@ start)
            -e 's/^(    seek_boxed_forget:).*/\1 0.0/' \
            -e 's/^(    depth_kinds:).*/\1 [obstacle, crater]/' \
            -e 's/^(    hazard_classes:).*/\1 [obstacle, crater]/' "$P" > /tmp/lidar_params.yaml
+    # recording first (and the run's exact settings beside it), so the
+    # planner's first decisions are in the bag: tools/replay_seek.py
+    cp /tmp/lidar_params.yaml $HOME/bags/${NAME}_params.yaml
+    tmux new-session -d -s bag "source /opt/ros/jazzy/setup.bash; \
+ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /camera/hazards"
+    sleep 2
     tmux new-session -d -s drive "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
 ros2 launch rover_obstacle_avoidance rover_navigation.launch.py mode:=autonomous seek_marker:=true \
 shadow_mode:=false enable_motor_output:=true use_camera:=true camera_hazards:=true \
 start_lidar:=true excavator:=false params_file:=/tmp/lidar_params.yaml 2>&1 | tee /tmp/drive_$NAME.log"
-    sleep 3
-    tmux new-session -d -s bag "source /opt/ros/jazzy/setup.bash; \
-ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /camera/hazards"
     echo "started $NAME"
     ;;
 stop)
