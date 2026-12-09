@@ -323,12 +323,13 @@ def merge_boxes(found, foot_tol):
 
 class BoxSmoother:
     """Steadies boxes from frame to frame (2026-12-08: still scene, boxes
-    jumping). Each box is matched to last frame's by overlap and moved only
+    jumping; 2026-12-09 fuse3: at 0.3 a box the rover drove at stayed ~0.3 m
+    too far, so 0.6 -- the new box counts most). Each box is matched to last frame's by overlap and moved only
     ``alpha`` of the way to the new one; a box must be seen ``confirm``
     frames running before it is given out, and is kept ``keep`` frames after
     it was last seen (one missed frame does not drop a brick)."""
 
-    def __init__(self, alpha=0.3, iou_min=0.3, confirm=2, keep=2):
+    def __init__(self, alpha=0.6, iou_min=0.3, confirm=2, keep=2):
         self.alpha, self.iou_min, self.confirm, self.keep = alpha, iou_min, confirm, keep
         self.tracks = []          # [box, seen in a row, missed in a row]
 
@@ -370,7 +371,7 @@ class DepthDetector:
         self.steep = steep                    # see obstacles(); None = off
         # Temporal steadiness: depth maps averaged (``depth_blend`` of the new
         # one), boxes smoothed and confirmed (BoxSmoother).
-        self.depth_blend = 0.6
+        self.depth_blend = 0.8
         self._d = None
         self.smoother = BoxSmoother()
         # what to give out: 'obstacle' (stands up) and/or 'crater' (a hole;
