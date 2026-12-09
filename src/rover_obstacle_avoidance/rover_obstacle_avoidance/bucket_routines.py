@@ -37,7 +37,7 @@ class BucketConfig:
     dig_speed: float = -0.6               # while scooping
     dig_time: float = 6.0                 # s
     dump_tilt: float = 270.0
-    dump_speed: float = 0.5               # while dumping
+    dump_speed: float = 0.12              # while dumping (0.5 ran away, 2026-12-09)
     dump_time: float = 4.0                # s
     dump_hold: float = 1.0                # s tipped before backing off
     servo_speed: float = 60.0             # deg/s for repositioning moves
@@ -45,6 +45,10 @@ class BucketConfig:
     # shaking while scooping loosens the sand so more gathers (operator,
     # 2026-12-09): +- lift deg, +- tilt deg, Hz
     dig_shake: tuple = (5.0, 8.0, 2.5)
+    # first a slow entry: the bucket eases into the sand before the scoop
+    # (operator 2026-12-09: back at 0.12 m/s for 3 s)
+    dig_entry_speed: float = -0.12
+    dig_entry_time: float = 3.0
     curl_share: float = 0.4               # of the way home spent curling first
 
 
@@ -112,6 +116,8 @@ def excavate(cfg, start=None):
     tilt_first = (start[0], cfg.dig_start[1])
     segs = [_move(start, tilt_first, cfg),                       # tilt to 160
             _move(tilt_first, cfg.dig_start, cfg),               # arms down to 210
+            Segment(cfg.dig_entry_time, cfg.dig_start, cfg.dig_start,   # slow entry
+                    cfg.dig_entry_speed),
             Segment(cfg.dig_time, cfg.dig_start,                 # scoop, shaking
                     (cfg.dig_start[0], cfg.dig_end_tilt), cfg.dig_speed,
                     shake=tuple(cfg.dig_shake) if cfg.dig_shake and cfg.dig_shake[2] > 0 else None)]
@@ -136,7 +142,7 @@ def go_idle(cfg, start):
 
 def _self_check():
     shaking = excavate(BucketConfig())
-    t_dig = shaking.segments[0].duration + shaking.segments[1].duration
+    t_dig = sum(seg.duration for seg in shaking.segments[:3])
     lifts = [shaking.sample(t_dig + k * 0.05)[0] for k in range(20)]
     assert max(lifts) - min(lifts) > 8                       # the scoop shakes the sand loose
     cfg = BucketConfig(dig_shake=(0.0, 0.0, 0.0))
@@ -144,8 +150,10 @@ def _self_check():
     assert r.sample(0.0)[:2] == IDLE
     lift, tilt, v = r.sample(r.duration + 1)
     assert (round(lift), round(tilt), v) == (270, 30, 0.0)
-    # the scoop: driving forward, arms at 210, tilt 160 -> 140
-    t0 = r.segments[0].duration + r.segments[1].duration
+    # the slow entry, then the scoop: arms at 210, tilt 160 -> 140
+    t_in = r.segments[0].duration + r.segments[1].duration
+    assert r.sample(t_in + 0.5)[2] == cfg.dig_entry_speed
+    t0 = t_in + cfg.dig_entry_time
     a, b = r.sample(t0 + 0.01), r.sample(t0 + cfg.dig_time - 0.01)
     assert a[2] == b[2] == cfg.dig_speed and round(a[0]) == round(b[0]) == 210
     assert abs(a[1] - 160) < 1 and abs(b[1] - 140) < 1
@@ -160,7 +168,7 @@ def _self_check():
     tips = [d.sample(t) for t in (0.5 * d.duration,)]
     assert d.sample(d.duration + 1) == (270.0, 30.0, 0.0)
     backing = [d.sample(t)[2] for t in [x * 0.1 for x in range(int(d.duration * 10))]]
-    assert max(backing) == 0.5 and abs(sum(1 for v in backing if v > 0) * 0.1 - 4.0) < 0.2
+    assert max(backing) == 0.12 and abs(sum(1 for v in backing if v > 0) * 0.1 - 4.0) < 0.2
     assert tips
 
 
