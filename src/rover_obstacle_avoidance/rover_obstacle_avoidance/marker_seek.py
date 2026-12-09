@@ -277,6 +277,9 @@ class SeekConfig:
         # commanded speed and counted legs turn back before they are past.
         self.measured_legs = True
         self.backup_distance = 0.15    # m
+        # m known free behind beyond the backup itself before reversing (was
+        # 0.05): behind is only the LiDAR's and what the camera saw earlier
+        self.backup_spare = 0.05
         self.max_backups = 3           # in a row, before waiting
         self.stall_time = 3.0          # s driving with the scan unchanged
         self.stall_tolerance = 0.03    # m
@@ -1246,6 +1249,10 @@ class MarkerSeeker:
         way = plan(points, bearing, radius=pc.width / 2.0 + pc.margin, goal=cfg.grid_goal)
         if not way:
             return None
+        # for the map (map_view): the path in the start frame, as planned
+        c, s_ = math.cos(self._yaw), math.sin(self._yaw)
+        self.path_world = [(self._pose[0], self._pose[1])] + [
+            (self._pose[0] + c * a - s_ * b, self._pose[1] + s_ * a + c * b) for a, b in way]
         x, y = way[0]
         heading = math.atan2(y, x)
         if abs(normalise_angle(heading - bearing)) < math.radians(5):
@@ -1373,7 +1380,7 @@ class MarkerSeeker:
         rear = free_distance(points, self.footprint, reverse=True,
                              limit=cfg.lane_limit)
         if (self._backups < cfg.max_backups
-                and rear >= cfg.backup_distance + 0.05):
+                and rear >= cfg.backup_distance + cfg.backup_spare):
             self._backups += 1
             self._backup_left = cfg.backup_distance
             self.state = BACKUP
@@ -1388,7 +1395,10 @@ class MarkerSeeker:
                 # (sun3, sun5-8: boxed in for good). Start the memory afresh --
                 # what is really there is seen again within ~2 frames -- and
                 # allow backing off again.
-                self.hazards.clear()
+                # only what the camera sees again: ahead (beside and behind
+                # stay -- it reversed into a forgotten low rock, 2026-12-09)
+                self.hazards.forget_ahead((self._pose[0], self._pose[1], self._yaw),
+                                          math.radians(42.0))
                 self._backups = 0
                 self._boxed_since = None
                 # ...and hold still while the camera looks again: what only it

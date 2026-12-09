@@ -569,6 +569,12 @@ lidar_navigator:
     # the copy hemmed the rover in. A camera detection replaces what is
     # remembered up to 0.6 m behind it at the same side-to-side place.
     seek_hazard_replace_behind: 0.6
+    # 2026-12-09: it reversed into a low rock -- forgotten when boxed in.
+    # Behind is only the LiDAR's and what the camera saw earlier: reversing
+    # needs 25 cm known free beyond the backup itself.
+    seek_backup_spare: 0.25
+    # top-down map of what it knows (map_view.py): http://<pi>:8081/
+    map_port: 8081
     # 2026-12-08: the depth detector confirms each box over 2 frames itself
     # (BoxSmoother), so the memory takes them at once (default 2 doubled it)
     seek_hazard_confirm: 1

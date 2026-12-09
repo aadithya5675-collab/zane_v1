@@ -24,9 +24,12 @@ _STEPS = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
 
 
 def plan(points, bearing, radius=0.38, goal=2.5, cell=0.05, back=1.0, side=2.0,
-         line_cost=0.3, start_clear=0.25):
+         line_cost=0.3, start_clear=0.25, min_progress=0.3):
     """Waypoints [(x, y), ...] in the body frame from the rover to ``goal`` m
-    along ``bearing`` (rad, body frame), or None if no way is left free."""
+    along ``bearing`` (rad, body frame). If no way reaches that far (a wall
+    across, indoors), to the free cell farthest along the bearing, when that
+    is at least ``min_progress`` m on (grid4: giving up there handed it back
+    to the old fallbacks, which flailed). None if not even that."""
     c, s = math.cos(bearing), math.sin(bearing)
     pts = np.asarray(points, dtype=float).reshape(-1, 2)
     # into the goal frame: +u along the bearing, +v to its left
@@ -66,6 +69,7 @@ def plan(points, bearing, radius=0.38, goal=2.5, cell=0.05, back=1.0, side=2.0,
     came = {}
     heap = [(h(sa, sb), 0.0, sa, sb)]
     end = None
+    far = ((sa, -0.0), (sa, sb))            # (row, -cost), cell: the farthest reached
     while heap:
         _, g, a, b = heapq.heappop(heap)
         if g > best.get((a, b), 1e9) + 1e-9:
@@ -73,6 +77,8 @@ def plan(points, bearing, radius=0.38, goal=2.5, cell=0.05, back=1.0, side=2.0,
         if a >= goal_row:
             end = (a, b)
             break
+        if (a, -g) > far[0]:
+            far = ((a, -g), (a, b))
         for da, db in _STEPS:
             na, nb = a + da, b + db
             if not (0 <= na < nu and 0 <= nb < nv) or blocked[na, nb]:
@@ -83,7 +89,9 @@ def plan(points, bearing, radius=0.38, goal=2.5, cell=0.05, back=1.0, side=2.0,
                 came[(na, nb)] = (a, b)
                 heapq.heappush(heap, (ng + h(na, nb), ng, na, nb))
     if end is None:
-        return None
+        if (far[1][0] - sa) * cell < min_progress:
+            return None
+        end = far[1]
     path = [end]
     while path[-1] in came:
         path.append(came[path[-1]])
@@ -125,10 +133,15 @@ def _self_check():
     p = plan(np.array(rock + tall + wall), 0.0)
     assert p is not None and len(p) >= 2, p
     assert p[0][1] < -0.2                          # out to the right first
-    # walled in: nothing
+    # walled in on three sides
     box = ([(x, 0.5) for x in np.arange(-1, 3, 0.05)] + [(x, -0.5) for x in np.arange(-1, 3, 0.05)]
            + [(1.0, y) for y in np.arange(-0.5, 0.55, 0.05)])
-    assert plan(np.array(box), 0.0) is None
+    p = plan(np.array(box), 0.0)                     # a dead end: in no farther than it goes
+    assert p is None or p[-1][0] <= 0.65, p
+    # a wall across 1.6 m ahead: not to 2.5 m, but on as far as it goes
+    wall2 = [(1.6, y) for y in np.arange(-2.0, 2.0, 0.05)]
+    p = plan(np.array(wall2 + rock), 0.0)
+    assert p is not None and 0.8 < p[-1][0] < 1.3, p
 
 
 if __name__ == '__main__':

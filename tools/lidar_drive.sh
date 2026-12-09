@@ -20,7 +20,7 @@ start)
     # the node-scoped yaml, so an edited copy)
     sed -E -e 's/^(    seek_camera_only_obstacles:).*/\1 false/' \
            -e 's/^(    seek_lidar_bumper:).*/\1 0.45/' \
-           -e 's/^(    seek_max_backups:).*/\1 3/' \
+           -e 's/^(    seek_max_backups:).*/\1 1/' \
            -e 's/^(    seek_hazard_clear_view:).*/\1 [0.0, 0.0, 0.0]/' \
            -e 's/^(    seek_grid_path:).*/\1 true/' \
            -e 's/^(    depth_kinds:).*/\1 [obstacle, crater]/' \

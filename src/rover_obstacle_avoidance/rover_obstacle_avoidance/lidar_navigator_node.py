@@ -28,6 +28,7 @@ on what is in the way either way. Set ``require_imu`` if a run is only worth
 doing with the heading measured.
 """
 import math
+import time
 
 from geometry_msgs.msg import PoseArray, PoseStamped, Twist
 import rclpy
@@ -112,6 +113,8 @@ class LidarNavigatorNode(Node):
         # LiDAR for room. Searches on the spot until it first sees it; never
         # wanders forward blind. See marker_seek.py.
         self.declare_parameter('seek_marker', False)
+        # top-down map (map_view.py) as MJPEG on this port; 0 = off
+        self.declare_parameter('map_port', 0)
         for name, default in sorted(vars(SeekConfig()).items()):
             self.declare_parameter('seek_' + name, default)
 
@@ -178,6 +181,13 @@ class LidarNavigatorNode(Node):
                                      self._hazards_cb, 10)
 
         self._cmd_pub = self.create_publisher(Twist, '/cmd_vel_safe', 10)
+        self._map, self._trail, self._map_drawn = None, [], 0.0
+        port = int(self.get_parameter('map_port').value)
+        if port > 0 and self.seeker is not None:
+            from rover_obstacle_avoidance.map_view import MapServer
+            self._map = MapServer(port, log=self.get_logger().info)
+            if self._map.httpd is None:
+                self._map = None
         self._legacy_pub = self.create_publisher(String, '/rover_cmd', 10)
         self._status_pub = self.create_publisher(String, '/nav_status', 10)
 
@@ -289,6 +299,29 @@ class LidarNavigatorNode(Node):
                     self.planner.reset(keep_heading=True)
         self.enabled = enabled
 
+    def _draw_map(self, points, decision):
+        """The top-down map (map_view.py) at ~3 Hz: scan, remembered hazards,
+        footprint, trail, path -- all in the start frame."""
+        sk = self.seeker
+        if sk._yaw is None:
+            return
+        x, y, yaw = float(sk._pose[0]), float(sk._pose[1]), float(sk._yaw)
+        if not self._trail or math.hypot(x - self._trail[-1][0], y - self._trail[-1][1]) > 0.03:
+            self._trail.append((x, y))
+            del self._trail[:-600]
+        now = time.monotonic()
+        if now - self._map_drawn < 0.3:
+            return
+        self._map_drawn = now
+        from rover_obstacle_avoidance.map_view import render
+        c, s = math.cos(yaw), math.sin(yaw)
+        scan = [(x + c * a - s * b, y + s * a + c * b) for a, b in points[:2000]]
+        memory = [(v[0], v[1]) for v in list(sk.hazards._cells.values()) if v[4]]
+        fp = [(sk.footprint.front, sk.footprint.half_width), (sk.footprint.front, -sk.footprint.half_width),
+              (-sk.footprint.rear, -sk.footprint.half_width), (-sk.footprint.rear, sk.footprint.half_width)]
+        self._map.show(render((x, y, yaw), fp, scan=scan, memory=memory, trail=self._trail,
+                              path=getattr(sk, 'path_world', []), status=decision.reason))
+
     def _scan_cb(self, msg):
         """Plan from one scan and publish the result."""
         now = self.get_clock().now()
@@ -331,6 +364,8 @@ class LidarNavigatorNode(Node):
             decision = self.planner.plan(points, dt=dt,
                                          executed=not suppressed, yaw=yaw)
         self.last_decision = decision
+        if self._map is not None and self.seeker is not None:
+            self._draw_map(points, decision)
         # evaluations are only attached when the planner actually re-planned,
         # so this stays quiet while a manoeuvre is being held.
         if self.log_evaluations and decision.evaluations:

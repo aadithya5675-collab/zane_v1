@@ -132,6 +132,19 @@ class HazardMemory:
             if v[5] >= 3:
                 del self._cells[key]
 
+    def forget_ahead(self, pose, half_angle, reach=2.0):
+        """Drop the cells within ``half_angle`` of straight ahead and
+        ``reach`` m: where the camera looks again. What is beside or behind
+        stays -- forgetting it all when boxed in left a low rock behind the
+        rover unknown, and it reversed into it (2026-12-09)."""
+        x, y, yaw = pose
+        c, s = math.cos(yaw), math.sin(yaw)
+        for key, v in list(self._cells.items()):
+            dx, dy = v[0] - x, v[1] - y
+            bx, by = c * dx + s * dy, -s * dx + c * dy
+            if bx > 0 and math.hypot(bx, by) <= reach and abs(math.atan2(by, bx)) <= half_angle:
+                del self._cells[key]
+
     def forget_old(self, now):
         stale = [k for k, v in self._cells.items() if now - v[2] > self.max_age]
         for key in stale:

@@ -39,3 +39,13 @@ def test_a_nearer_detection_replaces_the_copy_behind_it():
     assert all(x < 0.8 or abs(x - 1.0) < 0.01 for x in xs)
     assert any(abs(x - 1.0) < 0.01 for x in xs)                # the one to the side stays
     assert not any(abs(x - 1.01) < 0.03 and x > 1.005 for x in xs)
+
+
+def test_forgetting_ahead_keeps_what_is_behind():
+    import math
+    from rover_obstacle_avoidance.hazard_memory import HazardMemory
+    m = HazardMemory(confirm=1)
+    m.add([(1.0, 0.0), (-0.8, 0.1), (0.2, 1.0)], (0, 0, 0), 0.0)
+    m.forget_ahead((0, 0, 0), math.radians(42))
+    left = sorted(tuple(round(v, 1) for v in p) for p in m.near((0, 0, 0)))
+    assert left == [(-0.8, 0.1), (0.2, 1.0)]
