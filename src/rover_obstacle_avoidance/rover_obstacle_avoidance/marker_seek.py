@@ -876,6 +876,18 @@ class MarkerSeeker:
             self.state = SEARCH
             return self._search(points)
         bearing = self._target_bearing()
+        if cfg.grid_path and abs(bearing) > cfg.align_tolerance and self._leg is None:
+            # Plan from the way it faces: turning back to the heading first
+            # undid each path leg and, near what it had just gone round, was
+            # refused -- 'a corner would hit', backing off, boxed in (grid1).
+            # The path aims at the heading itself; None = straight along it.
+            lane0, _ = self._lane(points, bearing)
+            leg = self._plan_path(points, bearing, lane0)
+            if leg is not None:
+                self._leg = leg
+                return self._start_turn(
+                    leg.heading, f'path: leg {math.degrees(normalise_angle(leg.heading - self.target)):+.0f}deg '
+                                 f'for {leg.length:.2f}m', SIDESTEP, points)
         if abs(bearing) <= cfg.align_tolerance:
             self._aligns = 0
         elif self._aligns < 3 and self._can_turn(points, bearing):
@@ -1225,7 +1237,7 @@ class MarkerSeeker:
         x, y = way[0]
         heading = math.atan2(y, x)
         if abs(normalise_angle(heading - bearing)) < math.radians(5):
-            return None                    # 'straight on' -- the lane said no: not a path
+            return None                    # straight along the heading: face it and drive
         if not self._can_turn(points, heading):
             return None
         reach, _ = self._lane(points, heading)
