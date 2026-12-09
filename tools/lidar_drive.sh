@@ -1,6 +1,7 @@
 #!/bin/bash
-# LiDAR drive on the 2026-12 rover (camera off): forward along the start
-# heading at the seek's slow speed, steering round what the LiDAR sees --
+# LiDAR drive on the 2026-12 rover: forward along the start heading at the
+# seek's slow speed, steering round what the LiDAR sees and the craters the
+# camera finds (depth_kinds [crater]: the camera's only job, 2026-12-09) --
 # the November LiDAR seek (camera only found the marker then) on today's
 # body (bucket at the back) and LiDAR mount (beam zero forward, 2026-12-09).
 #   bash tools/lidar_drive.sh start NAME     (bag + log under NAME)
@@ -15,14 +16,16 @@ start)
     # the node-scoped yaml, so an edited copy)
     sed -E -e 's/^(    seek_camera_only_obstacles:).*/\1 false/' \
            -e 's/^(    seek_lidar_bumper:).*/\1 0.45/' \
-           -e 's/^(    seek_max_backups:).*/\1 3/' "$P" > /tmp/lidar_params.yaml
+           -e 's/^(    seek_max_backups:).*/\1 3/' \
+           -e 's/^(    depth_kinds:).*/\1 [crater]/' \
+           -e 's/^(    hazard_classes:).*/\1 [crater]/' "$P" > /tmp/lidar_params.yaml
     tmux new-session -d -s drive "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
 ros2 launch rover_obstacle_avoidance rover_navigation.launch.py mode:=autonomous seek_marker:=true \
-shadow_mode:=false enable_motor_output:=true use_camera:=false camera_hazards:=false \
+shadow_mode:=false enable_motor_output:=true use_camera:=true camera_hazards:=true \
 start_lidar:=true excavator:=false params_file:=/tmp/lidar_params.yaml 2>&1 | tee /tmp/drive_$NAME.log"
     sleep 3
     tmux new-session -d -s bag "source /opt/ros/jazzy/setup.bash; \
-ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status"
+ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /camera/hazards"
     echo "started $NAME"
     ;;
 stop)

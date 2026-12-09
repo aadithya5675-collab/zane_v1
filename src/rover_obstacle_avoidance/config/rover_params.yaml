@@ -694,6 +694,10 @@ marker_node:
     # 2026-12-08 sun6-8: obstacles must stand 4.5 cm up at any distance (was a
     # fixed row gap: ~2 cm near the frame bottom -- bumps, grass, a slab edge)
     depth_min_height: 0.045
+    # what the depth detector gives out; tools/lidar_drive.sh sets [crater]
+    # (the LiDAR has obstacles; the camera only finds holes, 2026-12-09)
+    depth_kinds: [obstacle]
+    crater_min_depth: 0.066     # m below the floor around it (0.3 x 22 cm)
     camera_roll_deg: 0.0
     # Craters passed to the navigator since 2026-12-03 (one-camera first run:
     # avoid obstacles and craters); 2026-11-06 to then it was obstacles only.

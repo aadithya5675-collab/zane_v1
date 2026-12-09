@@ -155,6 +155,9 @@ class MarkerNode(Node):
         self.declare_parameter('depth_auto_pitch', True)   # tilt from the floor line
         self.declare_parameter('depth_pitch_window', 10.0)  # deg either side of camera_pitch_deg
         self.declare_parameter('depth_min_height', 0.045)  # m: shorter is ground (bumps, grass)
+        # what the depth detector gives out: 'obstacle', 'crater' (a hole)
+        self.declare_parameter('depth_kinds', ['obstacle'])
+        self.declare_parameter('crater_min_depth', 0.066)  # m below the floor around it
         self.declare_parameter('camera_roll_deg', 0.0)   # camera twist, see CameraGround
         self.declare_parameter('hazard_conf', 0.4)
         self.declare_parameter('hazard_threads', 2)       # CPU threads for it
@@ -260,7 +263,9 @@ class MarkerNode(Node):
                 dw, dh = (int(v) for v in get('depth_size'))
                 self._hazard_net = DepthDetector(
                     path, dw, dh, int(get('hazard_threads')),
-                    min_height=float(get('depth_min_height')) / float(get('camera_height')))
+                    min_height=float(get('depth_min_height')) / float(get('camera_height')),
+                    kinds=[str(k) for k in get('depth_kinds')],
+                    crater_depth=float(get('crater_min_depth')) / float(get('camera_height')))
                 self._auto_pitch = bool(get('depth_auto_pitch'))
             else:
                 self._hazard_net = HazardDetector(path, size=size, height=height,

@@ -60,6 +60,24 @@ def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04, horizon=Non
     h, w = d.shape
     rows = np.arange(h, dtype=np.float32)
     cols = np.arange(w, dtype=np.float32)
+    a, c, b = floor_plane(d, floor_rows, horizon)
+    line = (a, b + c * (w - 1) / 2.0)
+    if a <= 0:                                   # no floor at the bottom: nothing to read
+        return np.zeros_like(d, bool), np.full(w, -1.0), line
+    base = b + c * cols                          # the plane's offset in each column
+    foot = (d - base) / a
+    up = foot - rows[:, None]
+    if horizon is None:
+        mask = (up > gap * h) & (foot > -base / a + far * h)
+    else:
+        below = np.maximum(foot - horizon, 1e-3)
+        mask = (up > np.maximum(0.02 * h, min_height * below)) & (foot > horizon + far * h)
+    return _finish(d, mask, foot, a, horizon, steep, min_rows, line)
+
+
+def floor_plane(d, floor_rows=0.25, horizon=None):
+    """(a, c, b): the floor as d = a*row + c*col + b (see obstacles)."""
+    h, w = d.shape
     lo = int(h * (1 - floor_rows))
     if horizon is not None:
         # Everything from just under the horizon down, refitted without what
@@ -74,18 +92,11 @@ def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04, horizon=Non
         res = np.abs(A @ coef - z)
         keep = res < 2.5 * max(np.median(res), 1e-6)
         coef = np.linalg.lstsq(A[keep], z[keep], rcond=None)[0]
-    a, c, b = coef
-    line = (a, b + c * (w - 1) / 2.0)
-    if a <= 0:                                   # no floor at the bottom: nothing to read
-        return np.zeros_like(d, bool), np.full(w, -1.0), line
-    base = b + c * cols                          # the plane's offset in each column
-    foot = (d - base) / a
-    up = foot - rows[:, None]
-    if horizon is None:
-        mask = (up > gap * h) & (foot > -base / a + far * h)
-    else:
-        below = np.maximum(foot - horizon, 1e-3)
-        mask = (up > np.maximum(0.02 * h, min_height * below)) & (foot > horizon + far * h)
+    return coef
+
+
+def _finish(d, mask, foot, a, horizon, steep, min_rows, line):
+    h, w = d.shape
     if steep is not None:
         slope = cv2.Sobel(cv2.GaussianBlur(d.astype(np.float32), (5, 5), 0),
                           cv2.CV_32F, 0, 1, ksize=5) / 128.0     # d per row
@@ -101,6 +112,67 @@ def obstacles(d, floor_rows=0.25, gap=0.05, far=0.05, min_rows=0.04, horizon=Non
     if horizon is not None and mask.any():
         feet = refine_feet(d, mask, horizon, feet)
     return mask, np.minimum(feet, h - 1.0), line
+
+
+def craters(d, horizon, min_depth=0.2, near_rows=0.21, min_area=0.003, near=0.98,
+            standing=None, min_floor=0.4):
+    """Boxes (u0, v0, u1, v1) in depth pixels of holes in the floor: where the
+    ground seen is FARTHER than the floor plane at that row -- the inside of
+    a crater, below the level of the ground around it (operator 2026-12-09:
+    the camera's one job with the LiDAR on obstacles). By the same similar
+    triangles as an obstacle's height, a pixel at ``row`` whose depth matches
+    the floor at row f (above it) sees (row - f) / (f - horizon) of the
+    camera's height BELOW the floor: ``min_depth`` of that (0.2 x 22 cm =
+    4.5 cm). Not accurate, just there or not; the box is the hole's visible
+    part, bottom edge the near rim, top edge the far rim (CameraGround's
+    crater ring). Blobs under ``min_area`` of the frame are dropped, and the
+    bottom ``1 - near`` of the frame (the depth model's edge) is ignored, and
+    so is everything less than ``near_rows`` of the height under the horizon
+    (with the 2026-12-08 calibration: beyond ~1.3 m, where a few rows are
+    tens of cm and the depth model's floor bends)."""
+    h, w = d.shape
+    # the floor with a slight curve in the row (refine_feet): the straight
+    # plane reads far floor as farther than it is -- 'craters' from 1 m to
+    # the horizon on every flat indoor frame (cal2: 13 of 15)
+    rows_, cols_ = np.mgrid[0:h, 0:w].astype(np.float64)
+    zone = rows_ > horizon + 0.08 * h
+    if standing is not None:
+        # walls and anything standing up are not floor: a cabinet's foot,
+        # below the horizon up close, bent the fit and the real floor in
+        # front read as a pit (cal2/cal4 facing the cabinet)
+        zone &= ~cv2.dilate(standing.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+    if zone.sum() < min_floor * (rows_ > horizon + 0.08 * h).sum():
+        return []                                    # too little floor seen to judge
+    r, cc, z = rows_[zone][::3], cols_[zone][::3], d[zone][::3].astype(np.float64)
+    A = np.column_stack((r * r, r, cc, np.ones_like(r)))
+    coef = np.linalg.lstsq(A, z, rcond=None)[0]
+    for _ in range(3):
+        res = np.abs(A @ coef - z)
+        keep = res < 2.5 * max(np.median(res), 1e-6)
+        coef = np.linalg.lstsq(A[keep], z[keep], rcond=None)[0]
+    q, a, c, b = coef
+    if a + 2 * q * h * 0.75 <= 0:                     # no floor rising toward the camera
+        return []
+    fl = q * rows_ ** 2 + a * rows_ + c * cols_ + b  # floor d at each pixel
+    slope = 2 * q * rows_ + a                        # floor d per row
+    # how many rows up the floor is as far as this pixel: (fl - d) / slope
+    down = (fl - d) / np.maximum(slope, 1e-6)
+    foot = rows_ - down
+    hole = ((down > np.maximum(0.02 * h, min_depth * np.maximum(foot - horizon, 1e-3)))
+            & (rows_ > horizon + near_rows * h) & (rows_ < near * h))
+    if standing is not None:
+        # above anything standing up the camera sees what is BEHIND it --
+        # farther than the floor at those rows, a 'pit' every time: out
+        lowest = np.where(standing.any(0), h - 1 - np.argmax(standing[::-1], axis=0), -1)
+        lowest = np.maximum.reduce([np.roll(lowest, k) for k in range(-4, 5)])   # its sides too
+        hole &= rows_ > lowest[None, :]
+    hole = cv2.morphologyEx(hole.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(hole, connectivity=8)
+    out = []
+    for x, y, bw, bh, area in stats[1:n]:
+        if area >= min_area * h * w:
+            out.append((int(x), int(y), int(x + bw), int(y + bh)))
+    return out
 
 
 def refine_feet(d, mask, horizon, feet, low=3):
@@ -284,7 +356,7 @@ class DepthDetector:
     columns; ``pitch`` is the camera tilt the last frame's floor line gave."""
 
     def __init__(self, model_path, width=322, height=182, threads=2, min_height=0.2,
-                 steep=0.5):
+                 steep=0.5, kinds=('obstacle',), crater_depth=0.3):
         import onnxruntime as ort
         opts = ort.SessionOptions()
         if threads > 0:
@@ -301,6 +373,11 @@ class DepthDetector:
         self.depth_blend = 0.6
         self._d = None
         self.smoother = BoxSmoother()
+        # what to give out: 'obstacle' (stands up) and/or 'crater' (a hole;
+        # craters() -- with the camera's tilt only)
+        self.kinds = set(kinds)
+        self.crater_depth = float(crater_depth)    # fraction of the camera's height
+        self.crater_smoother = BoxSmoother()
 
     def detect(self, frame, cy=None, fy=690.0, pitch=None):
         """``pitch`` (rad, up +): the camera's tilt, for the height test
@@ -333,7 +410,14 @@ class DepthDetector:
         found = merge_boxes(found, 0.04 * fh)
         if self.smoother is not None:
             found = self.smoother.update(found)
-        return [('obstacle', 1.0, b) for b in found]
+        out = [('obstacle', 1.0, b) for b in found] if 'obstacle' in self.kinds else []
+        if 'crater' in self.kinds and horizon is not None:
+            sx, sy = fw / self.size, fh / self.height
+            holes = [(u0 * sx, v0 * sy, u1 * sx, v1 * sy) for u0, v0, u1, v1 in
+                     craters(d, horizon, min_depth=self.crater_depth, min_area=0.005,
+                             standing=mask)]
+            out += [('crater', 1.0, b) for b in self.crater_smoother.update(holes)]
+        return out
 
 
 def _self_check():
@@ -371,6 +455,20 @@ def _self_check():
     assert not obstacles(bump, horizon=hz)[0].any() and obstacles(bump)[0].any()
 
 
+def _crater_check():
+    h, w = 182, 322
+    rows = np.arange(h, dtype=np.float32)[:, None]
+    floor = 0.05 * rows - 3.0 + np.zeros((1, w))           # horizon at row 60
+    assert craters(floor, 60.0) == []                       # flat: nothing
+    hole = floor.copy()
+    hole[120:140, 100:160] = 0.05 * 100 - 3.0               # as far as row 100: a pit
+    (u0, v0, u1, v1), = craters(hole, 60.0)
+    assert abs(u0 - 100) <= 2 and abs(u1 - 160) <= 2 and 118 <= v0 <= 122 and 138 <= v1 <= 141
+    shallow = floor.copy()
+    shallow[120:140, 100:160] -= 0.05 * 3                   # 3 rows: ~5 % of 22 cm deep
+    assert craters(shallow, 60.0) == []
+
+
 def _smoother_check():
     assert merge_boxes([(0, 0, 10, 100), (8, 0, 20, 102), (5, 0, 15, 60)], 5) ==         [(0, 0, 20, 102), (5, 0, 15, 60)]                    # same feet joined, the far one not
     sm = BoxSmoother(alpha=0.5, confirm=2, keep=1)
@@ -382,6 +480,7 @@ def _smoother_check():
 
 
 if __name__ == '__main__':
+    _crater_check()
     _smoother_check()
     _self_check()
     print('self-check ok')
