@@ -35,3 +35,10 @@ def test_gaps_say_whether_the_rover_fits_between():
     assert gaps([mid, far_right])[0][3] == 'tight'
     assert gaps([mid, wide])[0][3] == 'fits'
     assert gaps([mid, (0.4, -0.9, 0.17, 0.2)]) == []    # not side by side: not judged
+
+
+def test_a_small_crater_box_is_marked_at_least_arena_size():
+    import math
+    g = CameraGround(712, 712, 640, 360, 0.22, pitch_up=math.radians(-8.7), x=0.269)
+    p = g.box_points((560, 440, 700, 470), 'crater')            # arena1: the deepest patch only
+    assert p[:, 1].max() - p[:, 1].min() >= 0.48 and p[:, 0].max() - p[:, 0].min() >= 0.48

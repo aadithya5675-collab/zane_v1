@@ -29,6 +29,7 @@ class CameraGround:
         self.max_range = float(max_range)
         self.roll = float(roll)
         self.min_x = 0.45          # m, just ahead of the bucket (front 0.413)
+        self.crater_min_radius = 0.25   # m: a camera crater is marked at least this big
 
     def ray(self, u, v):
         """Unit direction of pixel (u, v) in the body frame."""
@@ -128,7 +129,10 @@ class CameraGround:
         width = np.linalg.norm(foot[-1] - foot[0]) / 2
         if depth < 1e-3 or width < 1e-3:
             return foot
-        ax = along / (2 * depth)
+        # the box is only the deepest patch the depth sees (arena1: the ring
+        # was smaller than the hole it drove into); arena craters are 40-50 cm
+        ax = along / (2 * depth)               # unit, before the size grows
+        depth, width = max(depth, self.crater_min_radius), max(width, self.crater_min_radius)
         side = np.array([-ax[1], ax[0]])
         n = max(12, int(2 * math.pi * max(depth, width) / spacing))
         t = np.linspace(0, 2 * math.pi, n, endpoint=False)

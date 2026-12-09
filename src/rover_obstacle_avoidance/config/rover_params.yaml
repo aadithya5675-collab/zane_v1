@@ -110,7 +110,9 @@
     # 2026-12-08 operator: turning on the spot = left pair -k, right pair +k
     # (left turn), equal distance from neutral. k from 0.6 (slow turn: 0.1
     # past the ESC's 7.0 / 8.0 thresholds) to 0.9 at max_angular.
-    pivot_duty: [0.6, 0.9]
+    # 2026-12-09 arena1 (loose soil): turns gave up short / did not turn at
+    # 0.6-0.9 -- the floor's numbers; 0.85-1.0 for soil
+    pivot_duty: [0.85, 1.0]
     max_linear_accel: 0.5
     max_angular_accel: 2.0
     command_timeout: 0.30
