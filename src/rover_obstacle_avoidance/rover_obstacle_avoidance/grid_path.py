@@ -170,6 +170,12 @@ def plan_oriented(points, bearing, front, rear, half_width, margin=0.12, turn_ma
     import cv2
     c0, s0 = math.cos(bearing), math.sin(bearing)
     pts = np.asarray(points, dtype=float).reshape(-1, 2)
+    # nothing can be where the rover is: remembered camera points drift under
+    # it (dead reckoning; a low rock's cut-off copies 13 cm ahead, then driven
+    # onto) and left no first move -- no path at the first stop (ori1-3)
+    inside = ((pts[:, 0] < front + hard) & (pts[:, 0] > -rear - hard)
+              & (np.abs(pts[:, 1]) < half_width + hard))
+    pts = pts[~inside]
     u = pts[:, 0] * c0 + pts[:, 1] * s0
     v = -pts[:, 0] * s0 + pts[:, 1] * c0
     nu, nv = int(round((goal + back + 1.0) / cell)) + 1, int(round(2 * side / cell)) + 1
@@ -271,6 +277,10 @@ def _oriented_check():
     beside = [(-0.40, 0.38), (-0.42, 0.37), (-0.45, 0.38)]
     p = plan_oriented(np.array(rock + tall + beside), 0.0, fr, re_, hw)
     assert p is not None, p
+    # remembered points under the rover itself do not trap it
+    under = [(0.2, 0.1), (0.0, -0.1), (-0.3, 0.2)]
+    p = plan_oriented(np.array(rock + tall + under), 0.0, fr, re_, hw)
+    assert p is not None and p[0][0] < -0.1, p
 
 
 if __name__ == '__main__':
