@@ -456,6 +456,11 @@ lidar_navigator:
     # a chair leg, so anything closer than protect_within is always kept.
     despeckle_radius: 0.12
     protect_within: 1.0
+    # 2026-12-09 ori5: the rear-left tyre returned 3 cm outside the 52.5 cm
+    # outline -- an 'obstacle' hugging the side that refused every right turn
+    # and left the rover boxed in for a minute. Returns within 6 cm of the
+    # outline are the rover itself (tyres, bucket arm).
+    lidar_self_extra: 0.06
     # 'grid' (spatial hash) or 'matrix' (all pairs). Identical output; grid
     # is 7-13x faster on the laptop. Unverified timing on the Pi.
     despeckle_method: grid
@@ -560,6 +565,10 @@ lidar_navigator:
     # fresh view decide (real things are back within ~2 frames), and allow
     # backing off again. Benchmark: 84 -> 83 % (the sim never gets stuck so).
     seek_boxed_forget: 4.0
+    # s a remembered camera hazard lasts unseen. tools/lidar_drive.sh: for
+    # ever -- the arena is static, what the camera maps stays (operator,
+    # 2026-12-09); it is only moved by a better look (replace_behind)
+    seek_hazard_max_age: 90.0
     # 2026-12-09: blocked, try a grid A* path first (grid_path.py), one leg
     # at a time -- tools/lidar_drive.sh turns it on: LiDAR sim, 200 layouts,
     # 85.5 -> 92 % through, 0 contacts. Off for camera-only (the camera sees

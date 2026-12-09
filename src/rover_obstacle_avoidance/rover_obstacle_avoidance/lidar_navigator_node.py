@@ -74,6 +74,8 @@ class LidarNavigatorNode(Node):
         self.declare_parameter('scan_timeout', 0.6)
         self.declare_parameter('despeckle_radius', 0.12)
         self.declare_parameter('protect_within', 1.0)
+        # m beyond the footprint still taken as the rover itself (tyres bulge)
+        self.declare_parameter('lidar_self_extra', 0.02)
         # 'grid' (default) or 'matrix'. Identical output; grid is 7-13x
         # faster at 450-1800 points on the laptop (tools/benchmark_nav.py).
         self.declare_parameter('despeckle_method', 'grid')
@@ -342,6 +344,7 @@ class LidarNavigatorNode(Node):
             yaw_offset=self.yaw_offset, max_range=self.max_range,
             despeckle_radius=float(self.get_parameter('despeckle_radius').value),
             protect_within=float(self.get_parameter('protect_within').value),
+            self_extra=float(self.get_parameter('lidar_self_extra').value),
             despeckle_method=self.despeckle_method,
             scan_filter=self.scan_filter, rotation=rotation)
 

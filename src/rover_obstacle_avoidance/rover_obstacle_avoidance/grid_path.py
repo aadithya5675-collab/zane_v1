@@ -222,7 +222,7 @@ def plan_oriented(points, bearing, front, rear, half_width, margin=0.12, turn_ma
     start_h = int(round((-bearing) % (2 * math.pi) / (2 * math.pi / headings))) % headings
     # where it stands is taken as free (it is there) -- the scan's own body
     # returns and a near miss must not block every first move
-    for grid in drive_free + turn_free + roomy:
+    for grid in drive_free + roomy:      # not turn_free: its first turn is checked honestly
         grid[max(0, su - 1):su + 2, max(0, sv - 1):sv + 2] = True
     start = (su, sv, start_h)
     best = {start: 0.0}
