@@ -2,8 +2,8 @@
 
 Operator's sequences (2026-12-08):
 
-  idle      lift 270, tilt 30
-  excavate  tilt to 160, lift down to 210, drive BACKWARD ``dig_speed`` for
+  idle      lift 90, tilt 90 (tuned on sand 2026-12-09)
+  excavate  tilt to 160, lift to dig_start (0), drive BACKWARD ``dig_speed`` for
             ``dig_time`` s while the tilt goes 160 -> 140, then back to idle
             without spilling
   dump      as idle, tilt to 270, drive FORWARD ``dump_speed`` for ``dump_time``
@@ -24,27 +24,27 @@ excavator.py runs it; excavator_node.py turns it into pulses and a Twist.
 import math
 from dataclasses import dataclass, field
 
-IDLE = (270.0, 30.0)
+IDLE = (90.0, 90.0)        # operator-tuned on sand 2026-12-09
 
 
 @dataclass
 class BucketConfig:
     idle: tuple = IDLE
-    dig_start: tuple = (210.0, 160.0)     # lift, tilt at the start of the scoop
+    dig_start: tuple = (0.0, 160.0)     # lift, tilt at the start of the scoop
     dig_end_tilt: float = 140.0           # tilt when the drive ends
     # m/s, signed (+ forward): the bucket scoops driving backward and the rover
     # dumps driving forward (operator, 2026-12-08)
-    dig_speed: float = -0.6               # while scooping
-    dig_time: float = 6.0                 # s
+    dig_speed: float = -1.2               # while scooping
+    dig_time: float = 9.0                 # s
     dump_tilt: float = 270.0
     dump_speed: float = 0.12              # while dumping (0.5 ran away, 2026-12-09)
     dump_time: float = 4.0                # s
     dump_hold: float = 1.0                # s tipped before backing off
     servo_speed: float = 60.0             # deg/s for repositioning moves
-    tilt_per_lift: float = 1.0            # see the module notes; MEASURE
+    tilt_per_lift: float = 0.0            # see the module notes; MEASURE
     # shaking while scooping loosens the sand so more gathers (operator,
     # 2026-12-09): +- lift deg, +- tilt deg, Hz
-    dig_shake: tuple = (5.0, 8.0, 2.5)
+    dig_shake: tuple = (0.0, 30.0, 2.5)
     # first a slow entry: the bucket eases into the sand before the scoop
     # (operator 2026-12-09: back at 0.12 m/s for 3 s)
     dig_entry_speed: float = -0.12
@@ -143,19 +143,19 @@ def go_idle(cfg, start):
 def _self_check():
     shaking = excavate(BucketConfig())
     t_dig = sum(seg.duration for seg in shaking.segments[:3])
-    lifts = [shaking.sample(t_dig + k * 0.05)[0] for k in range(20)]
-    assert max(lifts) - min(lifts) > 8                       # the scoop shakes the sand loose
+    tilts = [shaking.sample(t_dig + k * 0.05)[1] for k in range(20)]
+    assert max(tilts) - min(tilts) > 20                      # the scoop shakes the sand loose
     cfg = BucketConfig(dig_shake=(0.0, 0.0, 0.0))
     r = excavate(cfg)
     assert r.sample(0.0)[:2] == IDLE
     lift, tilt, v = r.sample(r.duration + 1)
-    assert (round(lift), round(tilt), v) == (270, 30, 0.0)
+    assert (round(lift), round(tilt), v) == (round(cfg.idle[0]), round(cfg.idle[1]), 0.0)
     # the slow entry, then the scoop: arms at 210, tilt 160 -> 140
     t_in = r.segments[0].duration + r.segments[1].duration
     assert r.sample(t_in + 0.5)[2] == cfg.dig_entry_speed
     t0 = t_in + cfg.dig_entry_time
     a, b = r.sample(t0 + 0.01), r.sample(t0 + cfg.dig_time - 0.01)
-    assert a[2] == b[2] == cfg.dig_speed and round(a[0]) == round(b[0]) == 210
+    assert a[2] == b[2] == cfg.dig_speed and round(a[0]) == round(b[0]) == round(cfg.dig_start[0])
     assert abs(a[1] - 160) < 1 and abs(b[1] - 140) < 1
     # on the way up the bucket's ground angle is constant
     up = r.segments[-1]
@@ -166,7 +166,7 @@ def _self_check():
     assert all(s[2] == 0.0 for s in (r.sample(t_up + 0.1),))
     d = dump(cfg)
     tips = [d.sample(t) for t in (0.5 * d.duration,)]
-    assert d.sample(d.duration + 1) == (270.0, 30.0, 0.0)
+    assert d.sample(d.duration + 1) == (cfg.idle[0], cfg.idle[1], 0.0)
     backing = [d.sample(t)[2] for t in [x * 0.1 for x in range(int(d.duration * 10))]]
     assert max(backing) == 0.12 and abs(sum(1 for v in backing if v > 0) * 0.1 - 4.0) < 0.2
     assert tips

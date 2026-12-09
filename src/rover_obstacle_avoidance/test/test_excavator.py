@@ -82,8 +82,8 @@ def test_excavate_drives_backward_then_rests_at_idle():
     for _ in range(int(20 / 0.02)):
         ex.step(0.02)
         drives.append(ex.drive)
-    assert min(drives) == -0.6 and ex.drive == 0.0 and ex.rest
-    assert ex.angles == (270.0, 30.0)
+    assert min(drives) == ex.bucket.dig_speed and ex.drive == 0.0 and ex.rest
+    assert ex.angles == ex.bucket.idle
     assert ex.handle('DUMP').startswith('OK DUMP') and not ex.rest
     ex.handle('STOP')
     assert ex.drive == 0.0

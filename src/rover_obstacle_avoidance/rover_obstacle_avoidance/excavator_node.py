@@ -46,17 +46,17 @@ class ExcavatorNode(Node):
         p('drive_topic', '/cmd_vel_safe')
         p('relax_lift_at_idle', True)      # DC-motor lift holds without pulses
         p('relax_lift_after', 0.3)         # s still before its pulses stop
-        p('idle', [270.0, 30.0])
-        p('dig_start', [210.0, 160.0])
+        p('idle', [90.0, 90.0])
+        p('dig_start', [0.0, 160.0])
         p('dig_end_tilt', 140.0)
-        p('dig_speed', -0.6)               # + forward: scoops driving backward
-        p('dig_time', 6.0)
+        p('dig_speed', -1.2)               # + forward: scoops driving backward
+        p('dig_time', 9.0)
         p('dump_tilt', 270.0)
         p('dump_speed', 0.12)
         p('dump_time', 4.0)
         p('dump_hold', 1.0)
-        p('tilt_per_lift', 1.0)
-        p('dig_shake', [5.0, 8.0, 2.5])   # +- lift deg, +- tilt deg, Hz while scooping
+        p('tilt_per_lift', 0.0)
+        p('dig_shake', [0.0, 30.0, 2.5])   # +- lift deg, +- tilt deg, Hz while scooping
         p('dig_entry_speed', -0.12)        # m/s first, before the scoop
         p('dig_entry_time', 3.0)
         get = lambda n: self.get_parameter(n).value  # noqa: E731

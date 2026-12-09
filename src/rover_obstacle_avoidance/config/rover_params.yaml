@@ -820,19 +820,19 @@ excavator:
     drive_topic: /cmd_vel_safe
     relax_lift_at_idle: true    # the DC-motor lift holds; pulses jittered it:
     relax_lift_after: 0.3       # pulses only while it moves, off after 0.3 s still
-    idle: [270.0, 30.0]
-    dig_start: [210.0, 160.0]   # tilt to 160 first, then lift down to 210
-    dig_end_tilt: 140.0         # tilt 160 -> 140 while driving
-    dig_entry_speed: -0.12      # m/s first, easing the bucket in (operator 2026-12-09)
+    idle: [90.0, 90.0]              # operator-tuned on sand 2026-12-09 (dashboard)
+    dig_start: [0.0, 160.0]          # lift, tilt at the scoop (tuned)
+    dig_end_tilt: 140.0
+    dig_entry_speed: -0.12
     dig_entry_time: 3.0
-    dig_speed: -1.2             # m/s, + forward: scoops driving BACKWARD (sand tests 2026-12-09)
-    dig_time: 9.0               # s scooping (was 6, operator 2026-12-09)
-    dig_shake: [5.0, 8.0, 2.5]  # +- lift deg, +- tilt deg, Hz: loosens the sand
+    dig_speed: -1.2             # m/s, + forward: scoops driving BACKWARD
+    dig_time: 9.0
+    dig_shake: [0.0, 30.0, 2.5]     # +- lift, +- tilt, Hz: tilt only, 30 deg (tuned)
     dump_tilt: 270.0
-    dump_speed: 0.12            # m/s, + forward: dumps driving FORWARD (0.5 ran away)
+    dump_speed: 0.12            # m/s, + forward
     dump_time: 4.0
     dump_hold: 1.0
     # tilt change per degree of lift that keeps the bucket's angle to the
     # ground (no spill on the way up). PLACEHOLDER +1: raise the arms 30 deg
     # and see which way the tilt must go to keep the bucket level.
-    tilt_per_lift: 1.0
+    tilt_per_lift: 0.0          # tuned: bucket angle not compensated on the way up
