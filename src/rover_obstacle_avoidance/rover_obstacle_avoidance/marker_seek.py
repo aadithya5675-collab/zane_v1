@@ -246,6 +246,7 @@ class SeekConfig:
         self.hazard_replace_behind = 0.0
         self.grid_goal = 2.5
         self.grid_leg_max = 1.0
+        self.grid_refused_s = 15.0     # s a refused leg's spot stays walled for the planner
         # m of safety skin for turning on the spot; < 0 = the driving margin
         self.turn_margin = -1.0
         # Camera frames a hazard must be seen in before it is planned around
@@ -444,6 +445,7 @@ class MarkerSeeker:
         self._settle_after = None
         self._settle_clouds = []
         self._leg = None
+        self._refused = []             # (clock, x, y, yaw): where path legs were refused
         self._aligns = 0
         self._backups = 0
         self._backup_left = 0.0
@@ -1012,8 +1014,16 @@ class MarkerSeeker:
             return self._start_turn(
                 self.target, f'past it after {leg.driven:.2f}m: back to the '
                              f'marker heading', None, points)
-        ahead, _ = self._lane(points)
+        ahead, hit = self._lane(points)
         if ahead < cfg.leg_clearance:
+            if leg.driven < 0.10 and hit is not None and cfg.grid_path:
+                # refused at once: the path's circle fits where the body does
+                # not -- block that spot for the planner a while, or it plans
+                # the same leg again (map1: the same leg ten times)
+                c, s_ = math.cos(self._yaw), math.sin(self._yaw)
+                hx, hy = points[hit]
+                self._refused.append((self._clock, self._pose[0] + c * hx - s_ * hy,
+                                      self._pose[1] + s_ * hx + c * hy, self._yaw))
             self._leg = None
             return self._start_settle(None, f'sidestep blocked {ahead:.2f}m '
                                             f'ahead: planning again')
@@ -1246,6 +1256,18 @@ class MarkerSeeker:
         from rover_obstacle_avoidance.grid_path import plan
         cfg = self.config
         pc = self.planner_config
+        # spots where a leg was refused lately: a 50 cm wall across the
+        # heading it was refused on, for grid_refused_s
+        self._refused = [r for r in self._refused if self._clock - r[0] < cfg.grid_refused_s]
+        extra = []
+        c, s_ = math.cos(self._yaw), math.sin(self._yaw)
+        for _, wx, wy, hyaw in self._refused:
+            for k in np.linspace(-0.25, 0.25, 11):
+                px_ = wx - math.sin(hyaw) * k - self._pose[0]
+                py_ = wy + math.cos(hyaw) * k - self._pose[1]
+                extra.append((c * px_ + s_ * py_, -s_ * px_ + c * py_))
+        if extra:
+            points = np.vstack([points, np.array(extra)])
         way = plan(points, bearing, radius=pc.width / 2.0 + pc.margin, goal=cfg.grid_goal)
         if not way:
             return None
