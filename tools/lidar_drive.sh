@@ -22,6 +22,7 @@ start)
            -e 's/^(    seek_lidar_bumper:).*/\1 0.45/' \
            -e 's/^(    seek_max_backups:).*/\1 3/' \
            -e 's/^(    seek_hazard_clear_view:).*/\1 [0.0, 0.0, 0.0]/' \
+           -e 's/^(    seek_grid_path:).*/\1 true/' \
            -e 's/^(    depth_kinds:).*/\1 [obstacle, crater]/' \
            -e 's/^(    hazard_classes:).*/\1 [obstacle, crater]/' "$P" > /tmp/lidar_params.yaml
     tmux new-session -d -s drive "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \

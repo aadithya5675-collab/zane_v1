@@ -560,6 +560,11 @@ lidar_navigator:
     # fresh view decide (real things are back within ~2 frames), and allow
     # backing off again. Benchmark: 84 -> 83 % (the sim never gets stuck so).
     seek_boxed_forget: 4.0
+    # 2026-12-09: blocked, try a grid A* path first (grid_path.py), one leg
+    # at a time -- tools/lidar_drive.sh turns it on: LiDAR sim, 200 layouts,
+    # 85.5 -> 92 % through, 0 contacts. Off for camera-only (the camera sees
+    # no sides: more turn contacts there).
+    seek_grid_path: false
     # 2026-12-08: the depth detector confirms each box over 2 frames itself
     # (BoxSmoother), so the memory takes them at once (default 2 doubled it)
     seek_hazard_confirm: 1

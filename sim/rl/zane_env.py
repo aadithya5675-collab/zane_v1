@@ -228,22 +228,43 @@ class ZaneEnv(gym.Env):
         return self.course.observe(), reward, hit or reached, truncated and not (hit or reached), info
 
 
-def run_seeker(seed, **config):
-    """The hand-written seek, camera-only, on layout ``seed``: (reached, collided, time).
-    ``config``: SeekConfig overrides (e.g. speed_scale=0.575)."""
+LIDAR_RANGE = 3.0
+
+
+def run_seeker(seed, lidar=False, **config):
+    """The hand-written seek on layout ``seed``: (reached, collided, time).
+    Camera-only, or with ``lidar``: every obstacle point within LIDAR_RANGE
+    all round as the scan (the 2026-12-09 rover: its plane 30 cm up sees the
+    blocks; the camera's hazards are then not needed), no marker -- along
+    the start heading -- and 'reached' = through the field (x >= 3.6 m). ``config``: SeekConfig
+    overrides (e.g. speed_scale=0.575)."""
     from rover_obstacle_avoidance.marker_seek import MarkerSeeker, SeekConfig
+    base = ({'camera_hazards': False, 'camera_only_obstacles': False, 'max_backups': 3}
+            if lidar else {'camera_hazards': True, 'camera_only_obstacles': True,
+                           'lidar_bumper': 0, 'max_backups': 0})
     seeker = MarkerSeeker(planner_config=_CFG, seek_config=SeekConfig(**{
-        'camera_hazards': True, 'camera_only_obstacles': True, 'lidar_bumper': 0,
-        'lidar_odometry': False, 'max_backups': 0, **config}))
+        **base, 'lidar_odometry': False, **config}))
     course = Course(seed)
     empty = np.empty((0, 2))
     for _ in range(MAX_STEPS):
         hazards, sighting = course.sense()
-        if len(hazards):
+        scan = empty
+        if lidar:
+            x, y, yaw = course.pose
+            dx, dy = course.obstacles[:, 0] - x, course.obstacles[:, 1] - y
+            c, s_ = math.cos(yaw), math.sin(yaw)
+            bx, by = c * dx + s_ * dy, -s_ * dx + c * dy
+            near = np.hypot(bx, by) < LIDAR_RANGE
+            scan = np.column_stack((bx[near], by[near])) + course.rng.normal(0, 0.01, (int(near.sum()), 2))
+        elif len(hazards):
             seeker.add_hazards(hazards, age=DT)
-        d = seeker.update(empty, DT, yaw=course.yaw, sighting=sighting,
+        if lidar:                       # no marker: along the start heading, as on the rover
+            sighting = None
+        d = seeker.update(scan, DT, yaw=course.yaw, sighting=sighting,
                           sighting_age=DT if sighting else None)
         hit, reached = course.move(d.linear, d.angular)
+        if lidar:
+            reached = course.pose[0] >= 3.6          # through the field
         if hit or reached:
             return reached, hit, course.steps * DT
     return False, False, course.steps * DT

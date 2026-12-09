@@ -236,6 +236,12 @@ class SeekConfig:
         # hazards are dropped and the camera's fresh view decides. 0 = wait.
         self.boxed_forget = 0.0
         self.boxed_relook = 2.5        # s still after forgetting, for fresh camera frames
+        # Blocked: first try a grid A* path (grid_path.py) -- several legs
+        # where one sidestep cannot get past -- driving its first leg, at most
+        # grid_leg_max, then planning again; grid_goal m along the heading.
+        self.grid_path = False
+        self.grid_goal = 2.5
+        self.grid_leg_max = 1.0
         # m of safety skin for turning on the spot; < 0 = the driving margin
         self.turn_margin = -1.0
         # Camera frames a hazard must be seen in before it is planned around
@@ -902,6 +908,12 @@ class MarkerSeeker:
         if self._blocked_ahead:
             lane = 0.0
         self._blocked_ahead = False
+        leg = self._plan_path(points, bearing, lane) if cfg.grid_path else None
+        if leg is not None:
+            self._leg = leg
+            return self._start_turn(
+                leg.heading, f'path: leg {math.degrees(normalise_angle(leg.heading - self.target)):+.0f}deg '
+                             f'for {leg.length:.2f}m', SIDESTEP, points)
         leg = self._plan_sidestep(points, bearing, lane)
         if leg is not None:
             self._leg = leg
@@ -1197,6 +1209,31 @@ class MarkerSeeker:
             return True
         return lane >= max(cfg.stop_distance + cfg.go_margin,
                            remaining + cfg.pass_through)
+
+    def _plan_path(self, points, bearing, lane0):
+        """The first leg of a grid A* path (grid_path.py) round what blocks:
+        several legs where one sidestep cannot get past (a slalom). Each leg
+        is driven as a sidestep (its turn, lane and 'past it' checks); at its
+        end the seek plans again. None: no path, or a first leg the body's
+        own checks refuse -- then the sidestep planner as before."""
+        from rover_obstacle_avoidance.grid_path import plan
+        cfg = self.config
+        pc = self.planner_config
+        way = plan(points, bearing, radius=pc.width / 2.0 + pc.margin, goal=cfg.grid_goal)
+        if not way:
+            return None
+        x, y = way[0]
+        heading = math.atan2(y, x)
+        if abs(normalise_angle(heading - bearing)) < math.radians(5):
+            return None                    # 'straight on' -- the lane said no: not a path
+        if not self._can_turn(points, heading):
+            return None
+        reach, _ = self._lane(points, heading)
+        length = min(math.hypot(x, y), cfg.grid_leg_max, reach - cfg.leg_clearance)
+        if length < 0.10:
+            return None
+        return _Leg(normalise_angle(self._yaw + heading), length,
+                    abs(normalise_angle(heading - bearing)), lane0, 0.0)
 
     def _plan_sidestep(self, points, bearing, lane0):
         """Cheapest "turn alpha, drive L, turn back" past what blocks.
