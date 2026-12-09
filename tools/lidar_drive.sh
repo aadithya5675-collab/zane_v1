@@ -23,7 +23,7 @@ start)
            -e 's/^(    seek_max_backups:).*/\1 1/' \
            -e 's/^(    seek_hazard_clear_view:).*/\1 [0.0, 0.0, 0.0]/' \
            -e 's/^(    seek_grid_path:).*/\1 true/' \
-           -e 's/^(    seek_grid_oriented:).*/\1 true/' \
+           -e 's/^(    seek_grid_oriented:).*/\1 false/' \
            -e 's/^(    seek_hazard_max_age:).*/\1 1.0e9/' \
            -e 's/^(    seek_boxed_forget:).*/\1 0.0/' \
            -e 's/^(    depth_kinds:).*/\1 [obstacle, crater]/' \
