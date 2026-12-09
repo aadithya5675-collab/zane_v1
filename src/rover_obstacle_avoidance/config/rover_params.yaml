@@ -147,9 +147,11 @@
     # or y -- only the height and the 180 degree yaw of how it is mounted.
     # laser_offset_z is still an estimate and worth a tape measure.
     laser_offset_x: 0.0
-    laser_offset_y: 0.0
+    # 2026-12-09 rover (operator tape + photo): at the wheelbase centre along,
+    # 4 cm LEFT of the centre line; beam zero points FORWARD (to the camera)
+    laser_offset_y: 0.04
     laser_offset_z: 0.15 # Approx 15cm height, please verify physically
-    laser_yaw: 3.14159265359 # 180 degree rotation
+    laser_yaw: 0.0
 
     # Rolling safety map (map frame, robot-centred window)
     local_map_size: 10.0
@@ -440,11 +442,11 @@ lidar_navigator:
     hunting_rotation: 1.5
     hunting_span: 0.8
 
-    # The LiDAR is mounted facing the rover's rear, so beam zero points
-    # backwards and every bearing needs turning through 180 degrees. VERIFY
-    # THIS ON THE FLOOR before the first drive: put an object a metre in front
-    # of the rover and confirm /nav_status reports it as front, not behind.
-    laser_yaw_offset_deg: 180.0
+    # 2026-12-09 rover: beam zero points FORWARD (the scan's self-returns --
+    # the bucket arm at 210 deg, the kill switch at 300-330 -- match the photo
+    # only that way round). The old rover's LiDAR faced backwards (180).
+    # Confirm with a brick ahead before driving on the LiDAR.
+    laser_yaw_offset_deg: 0.0
 
     # Stop if /scan goes quiet. A planner steering on a stale scan is more
     # dangerous than one that is not steering at all.
