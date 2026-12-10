@@ -34,7 +34,7 @@ start)
     # planner's first decisions are in the bag: tools/replay_seek.py
     cp /tmp/lidar_params.yaml $HOME/bags/${NAME}_params.yaml
     tmux new-session -d -s bag "source /opt/ros/jazzy/setup.bash; \
-ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /camera/hazards"
+ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /camera/hazards /tof/range"
     sleep 2
     tmux new-session -d -s drive "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
 ros2 launch rover_obstacle_avoidance rover_navigation.launch.py mode:=autonomous seek_marker:=true \
