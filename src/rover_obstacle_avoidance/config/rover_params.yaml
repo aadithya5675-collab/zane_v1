@@ -696,7 +696,9 @@ marker_node:
     # (int8, 322x182, ~0.6 s on the Pi): depth_obstacles.py. 'yolo' = the model above.
     hazard_source: depth
     depth_model: depth_anything_v2_small_int8.onnx
-    depth_size: [322, 182]
+    # 2026-12-10: 392x224 (0.56 s on the Pi, was 322x182 0.34 s) -- 22 % more
+    # pixels each way for small obstacles
+    depth_size: [392, 224]
     # off 2026-12-08: the tilt is measured (8.7 deg down); the floor horizon
     # read 12-14 deg and pulled 1 m bricks in to 0.71 m in the live view
     depth_auto_pitch: false
@@ -737,7 +739,7 @@ marker_node:
     depth_pitch_window: 8.0
     # 2026-12-08 sun6-8: obstacles must stand 4.5 cm up at any distance (was a
     # fixed row gap: ~2 cm near the frame bottom -- bumps, grass, a slab edge)
-    depth_min_height: 0.045
+    depth_min_height: 0.035   # 2026-12-10: 3.5 cm, smaller obstacles (was 4.5)
     # what the depth detector gives out; tools/lidar_drive.sh sets [crater]
     # (the LiDAR has obstacles; the camera only finds holes, 2026-12-09)
     depth_kinds: [obstacle]

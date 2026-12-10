@@ -33,7 +33,7 @@ def test_flat_ground_learned_and_never_a_crater():
     assert abs(sk.tof_flat() - (FLAT + 0.003)) < 1e-6
     assert drive_until(sk, DRIVE) is not None
     for _ in range(30):
-        sk.set_tof(FLAT + 0.02)               # small bumps
+        sk.set_tof(FLAT + 0.09)               # bumps up to 9 cm
         sk.update(np.empty((0, 2)), 0.1, yaw=0.0)
     assert sk.state != BACKUP
 
@@ -41,8 +41,14 @@ def test_flat_ground_learned_and_never_a_crater():
 def test_a_hole_backs_off_and_marks_a_default_crater_ahead():
     sk = seeker()
     drive_until(sk, DRIVE)
-    sk.set_tof(float('nan'))                  # no echo: the ground fell away
-    d = sk.update(np.empty((0, 2)), 0.1, yaw=0.0)
+    sk.set_tof(float('nan'))                  # one glitch: not a crater
+    sk.update(np.empty((0, 2)), 0.1, yaw=0.0)
+    sk.set_tof(FLAT)
+    sk.update(np.empty((0, 2)), 0.1, yaw=0.0)
+    assert sk.state != BACKUP
+    for _ in range(4):                        # no echo 4 times running: the ground fell away
+        sk.set_tof(float('nan'))
+        d = sk.update(np.empty((0, 2)), 0.1, yaw=0.0)
     assert sk.state == BACKUP and d.linear < 0 and 'ToF: crater' in d.reason
     pts = sk.hazards.near((sk._pose[0], sk._pose[1], 0.0))
     assert len(pts) and pts[:, 0].min() > 0.3      # ahead of the rover, past the spot
@@ -54,8 +60,9 @@ def test_the_camera_crater_at_the_spot_gives_its_size():
     ring = [(0.45 + 0.3 * math.cos(t), 0.3 * math.sin(t)) for t in np.linspace(0, 6.28, 20)]
     sk.add_hazards(ring, groups=[0] * 20, kinds=[1] * 20)   # camera crater: not planned yet
     assert not len(sk.hazards.near((sk._pose[0], sk._pose[1], 0.0)))
-    sk.set_tof(FLAT + 0.2)
-    d = sk.update(np.empty((0, 2)), 0.1, yaw=0.0)
+    for _ in range(4):
+        sk.set_tof(FLAT + 0.2)
+        d = sk.update(np.empty((0, 2)), 0.1, yaw=0.0)
     assert 'camera-sized' in d.reason
     pts = sk.hazards.near((sk._pose[0], sk._pose[1], 0.0))
     assert pts[:, 1].max() - pts[:, 1].min() > 0.5           # the camera's 60 cm crater

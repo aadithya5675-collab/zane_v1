@@ -258,7 +258,8 @@ class SeekConfig:
         self.tof_x = 0.32              # m: the sensor ahead of the body origin
         self.tof_height = 0.10         # m above the ground
         self.tof_angle_deg = 45.0      # below horizontal
-        self.tof_drop = 0.05           # m longer than flat ground = the ground fell away
+        self.tof_drop = 0.10           # m longer than flat = a crater (operator: path bumps stay under)
+        self.tof_confirm = 4           # readings in a row (~0.13 s at 30 Hz): one glitch is not a crater
         self.tof_learn = 15            # readings standing still that set 'flat'
         self.tof_backup = 0.25         # m backed off on a hit
         self.crater_radius = 0.25      # m, a crater the camera did not size
@@ -627,6 +628,7 @@ class MarkerSeeker:
     def set_tof(self, metres):
         """The latest ToF range (m); nan or inf when there is no echo."""
         self._tof = float(metres)
+        self._tof_new = True
 
     def tof_flat(self):
         """Flat-ground range: learned standing still, else from the mount."""
@@ -646,8 +648,12 @@ class MarkerSeeker:
                 self._tof_base = float(np.median(self._tof_flat))
         moving = self.state in (DRIVE, SIDESTEP, TURN)
         hole = not math.isfinite(r) or r > self.tof_flat() + cfg.tof_drop
-        if not (moving and hole and self._clock >= self._tof_quiet):
+        if getattr(self, '_tof_new', False):          # count readings, not planner cycles
+            self._tof_new = False
+            self._tof_run = getattr(self, '_tof_run', 0) + 1 if (moving and hole) else 0
+        if not (moving and self._tof_run >= cfg.tof_confirm and self._clock >= self._tof_quiet):
             return None
+        self._tof_run = 0
         # where the beam meets the ground, in the gyro frame
         reach = cfg.tof_x + cfg.tof_height / math.tan(math.radians(cfg.tof_angle_deg))
         c, s_ = math.cos(self._yaw), math.sin(self._yaw)
