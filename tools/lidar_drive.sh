@@ -10,6 +10,7 @@
 # body (bucket at the back) and LiDAR mount (beam zero forward, 2026-12-09).
 #   bash tools/lidar_drive.sh start NAME     (bag + log under NAME)
 #   bash tools/lidar_drive.sh stop
+#   SHADOW=true bash tools/lidar_drive.sh start NAME   (sense + plan, motors off)
 # Replay a run off the rover: tools/bag_export.py, then tools/replay_seek.py.
 case "${1:-}" in
 start)
@@ -38,7 +39,7 @@ ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /ca
     sleep 2
     tmux new-session -d -s drive "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
 ros2 launch rover_obstacle_avoidance rover_navigation.launch.py mode:=autonomous seek_marker:=true \
-shadow_mode:=false enable_motor_output:=true use_camera:=true camera_hazards:=true \
+shadow_mode:=${SHADOW:-false} enable_motor_output:=$([ "${SHADOW:-false}" = true ] && echo false || echo true) use_camera:=true camera_hazards:=true \
 start_lidar:=true excavator:=false params_file:=/tmp/lidar_params.yaml frame_dump:=$HOME/pairs/$NAME 2>&1 | tee /tmp/drive_$NAME.log"
     echo "started $NAME"
     ;;

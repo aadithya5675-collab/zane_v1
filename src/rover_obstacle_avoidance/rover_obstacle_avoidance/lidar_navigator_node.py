@@ -330,8 +330,15 @@ class LidarNavigatorNode(Node):
         memory = [(v[0], v[1]) for v in list(sk.hazards._cells.values()) if v[4]]
         fp = [(sk.footprint.front, sk.footprint.half_width), (sk.footprint.front, -sk.footprint.half_width),
               (-sk.footprint.rear, -sk.footprint.half_width), (-sk.footprint.rear, sk.footprint.half_width)]
+        cfg = sk.config
+        tof = None
+        if sk._tof is not None:
+            reach = cfg.tof_x + cfg.tof_height / math.tan(math.radians(cfg.tof_angle_deg))
+            tof = ((x + c * reach, y + s * reach), sk._tof, sk.tof_flat(), cfg.tof_drop)
+        cands = [tuple(p) for _, pts in sk._cam_craters for p in pts]
         self._map.show(render((x, y, yaw), fp, scan=scan, memory=memory, trail=self._trail,
-                              path=getattr(sk, 'path_world', []), status=decision.reason))
+                              path=getattr(sk, 'path_world', []), status=decision.reason,
+                              candidates=cands, tof=tof))
 
     def _scan_cb(self, msg):
         """Plan from one scan and publish the result."""

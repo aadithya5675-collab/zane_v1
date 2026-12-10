@@ -21,7 +21,7 @@ import numpy as np
 
 
 def render(pose, footprint, scan=(), memory=(), trail=(), path=(), status='',
-           size=(720, 540), scale=120.0, view=(5.0, 3.6)):
+           size=(720, 540), scale=120.0, view=(5.0, 3.6), candidates=(), tof=None):
     """BGR image. ``pose`` (x, y, yaw) and every point in the start frame;
     ``footprint``: body-frame corners. ``scale`` px per metre; the view is
     ``view`` m wide and high, scrolled to keep the rover in its lower middle."""
@@ -44,6 +44,8 @@ def render(pose, footprint, scan=(), memory=(), trail=(), path=(), status='',
         cv2.polylines(img, [np.array([px(p) for p in trail], np.int32)], False, (120, 120, 120), 2)
     for p in memory:
         cv2.circle(img, px(p), 3, (40, 40, 235), -1)
+    for p in candidates:                    # camera craters: place/size only, until the ToF confirms
+        cv2.circle(img, px(p), 2, (0, 140, 255), -1)
     for p in scan:
         cv2.circle(img, px(p), 2, (60, 220, 60), -1)
     if len(path):
@@ -56,7 +58,15 @@ def render(pose, footprint, scan=(), memory=(), trail=(), path=(), status='',
     cv2.line(img, px(back[0]), px(back[1]), (255, 160, 0), 4)          # bucket end
     cv2.arrowedLine(img, px((x, y)), px((x + 0.5 * c, y + 0.5 * s)), (255, 255, 255), 2)
     cv2.putText(img, status[:90], (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (230, 230, 230), 1)
-    cv2.putText(img, '0.5 m grid  green LiDAR  red camera hazards  yellow path',
+    if tof is not None:                     # (spot xy, range m, flat m, drop m)
+        spot, r, flat, drop = tof
+        hole = not math.isfinite(r) or r > flat + drop
+        colour = (60, 60, 255) if hole else (255, 255, 0)
+        cv2.circle(img, px(spot), 7, colour, 2)
+        text = 'no echo' if not math.isfinite(r) else f'{r * 100:.1f} cm'
+        cv2.putText(img, f'ToF {text}  flat {flat * 100:.1f}  crater > {(flat + drop) * 100:.1f}',
+                    (8, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.55, colour, 2)
+    cv2.putText(img, '0.5 m  green LiDAR  red avoided  orange camera crater  cyan ToF spot  yellow path',
                 (8, h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (160, 160, 160), 1)
     return img
 
@@ -74,6 +84,16 @@ class MapServer:
                 pass
 
             def do_GET(self):
+                if self.path == '/all':          # camera (marker_node :8080) and this map side by side
+                    host = self.headers.get('Host', 'localhost').split(':')[0]
+                    page = (f'<html><body style="background:#111;margin:0">'
+                            f'<img src="http://{host}:8080/" style="width:49%">'
+                            f'<img src="/" style="width:49%"></body></html>').encode()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/html')
+                    self.end_headers()
+                    self.wfile.write(page)
+                    return
                 if self.path != '/':
                     self.send_error(404)
                     return
