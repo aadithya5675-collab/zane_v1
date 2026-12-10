@@ -190,7 +190,6 @@ class LidarNavigatorNode(Node):
 
         self._cmd_pub = self.create_publisher(Twist, '/cmd_vel_safe', 10)
         if self.seeker is not None:                   # ToF crater check (tof_node)
-            from std_msgs.msg import Float32
             self.create_subscription(Float32, '/tof/range',
                                      lambda m: self.seeker.set_tof(m.data), qos_profile_sensor_data)
         self._map, self._trail, self._map_drawn = None, [], 0.0

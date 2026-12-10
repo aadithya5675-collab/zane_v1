@@ -36,7 +36,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, Shutdown
 from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node, SetParameter
@@ -187,6 +187,7 @@ def generate_launch_description():
     navigator_node = Node(
         package='rover_obstacle_avoidance', executable='lidar_navigator_node',
         name='lidar_navigator',
+        on_exit=Shutdown(reason='navigator died: stopping everything, motors included'),
         parameters=[config_file,
                     {'shadow_mode': LaunchConfiguration('shadow_mode'),
                      'require_imu': LaunchConfiguration('require_imu'),

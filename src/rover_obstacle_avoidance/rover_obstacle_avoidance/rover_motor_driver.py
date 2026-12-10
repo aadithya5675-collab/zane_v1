@@ -264,7 +264,7 @@ class MotorDriverNode(Node):
         """
         if not self.pwm_active:
             return
-        if self.invert:
+        if self.invert and duty > 0.0:     # 0 = no pulses; mirrored it would be 15 %, full reverse
             duty = 2.0 * self.neutral - duty
         if not force and self._written.get(pin) == duty:
             return
