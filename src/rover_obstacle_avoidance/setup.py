@@ -37,6 +37,7 @@ setup(
             'lidar_navigator_node = rover_obstacle_avoidance.lidar_navigator_node:main',
             'imu_node = rover_obstacle_avoidance.imu_node:main',
             'marker_node = rover_obstacle_avoidance.marker_node:main',
+            'tof_node = rover_obstacle_avoidance.tof_node:main',
             'excavator_node = rover_obstacle_avoidance.excavator_node:main',
             'empty_scan = rover_obstacle_avoidance.empty_scan:main',
         ],

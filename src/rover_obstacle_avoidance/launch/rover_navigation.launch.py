@@ -232,6 +232,9 @@ def generate_launch_description():
         name='empty_scan', output='screen',
         condition=IfCondition(LaunchConfiguration('scan_clock')))
 
+    tof_node = Node(
+        package='rover_obstacle_avoidance', executable='tof_node',
+        name='tof', output='screen')
     excavator_node = Node(
         package='rover_obstacle_avoidance', executable='excavator_node',
         name='excavator', parameters=[config_file], output='screen',
@@ -243,5 +246,5 @@ def generate_launch_description():
                      value=LaunchConfiguration('use_sim_time')),
         tf_laser_node, lidar_node, motor_driver_node, motor_driver_node_plain,
         imu_node, navigator_node, avoidance_node, teleop_node, image_node,
-        marker_node, scan_clock_node, excavator_node,
+        marker_node, scan_clock_node, excavator_node, tof_node,
     ])

@@ -52,3 +52,15 @@ toward the bucket, y left)
 Mass (the sim uses 3 kg), the camera's mount, the drive speed per ESC duty with the new
 265 mm wheels (the old calibration was for 125 mm wheels: expect about twice the speed per
 duty), the servo poses (placeholders in `excavator.py`).
+
+## VL53L0X ToF (crater check, under the camera, 45 deg down)
+
+| VL53L0X | Pi pin |
+|---|---|
+| VIN | **17 (3.3 V)** |
+| GND | **9 (GND)** |
+| SDA / SCL | **3 (GPIO 2)** / **5 (GPIO 3)**, shared with the MPU6050 (ToF 0x29, gyro 0x68) |
+| XSHUT | **11 (GPIO 17)** (reset; optional) |
+| GPIO1 | not connected |
+
+Check: `i2cdetect -y 1` shows 29 and 68. Pi needs `pip install adafruit-circuitpython-vl53l0x adafruit-blinka`.

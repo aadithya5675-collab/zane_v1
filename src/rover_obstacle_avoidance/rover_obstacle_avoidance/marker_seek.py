@@ -247,6 +247,22 @@ class SeekConfig:
         self.grid_goal = 2.5
         self.grid_leg_max = 1.0
         self.grid_refused_s = 15.0     # s a refused leg's spot stays walled for the planner
+        # ToF crater check (2026-12-10): a VL53L0X under the camera looks down
+        # ``tof_angle_deg`` at the ground just ahead. It decides THAT there is
+        # a crater (a reading ``tof_drop`` m longer than flat ground, or no
+        # echo); the camera's crater boxes only give WHERE and HOW BIG and are
+        # not planned round on their own. On a hit: back off ``tof_backup`` m,
+        # remember the crater (the camera's, if one lies at the spot, else a
+        # ``crater_radius`` ring just past it) and plan round it.
+        self.tof_crater = False
+        self.tof_x = 0.32              # m: the sensor ahead of the body origin
+        self.tof_height = 0.10         # m above the ground
+        self.tof_angle_deg = 45.0      # below horizontal
+        self.tof_drop = 0.05           # m longer than flat ground = the ground fell away
+        self.tof_learn = 15            # readings standing still that set 'flat'
+        self.tof_backup = 0.25         # m backed off on a hit
+        self.crater_radius = 0.25      # m, a crater the camera did not size
+        self.crater_match = 0.5        # m: a camera crater this near the spot is it
         # the path planner over (x, y, heading) with the real footprint
         # (grid_path.plan_oriented) instead of the circle (map1/map2)
         self.grid_oriented = False
@@ -457,6 +473,11 @@ class MarkerSeeker:
         self._settle_clouds = []
         self._leg = None
         self._refused = []             # (clock, x, y, yaw): where path legs were refused
+        self._tof = None               # latest ToF range (m; nan = no echo)
+        self._tof_flat = []            # readings standing still
+        self._tof_base = None          # flat-ground range, learned
+        self._tof_quiet = -1.0         # no new ToF crater before this clock
+        self._cam_craters = []         # (clock, world points): the camera's crater boxes
         self._aligns = 0
         self._backups = 0
         self._backup_left = 0.0
@@ -537,7 +558,9 @@ class MarkerSeeker:
         self._board = self._find_board(points)
         if self.state == WAIT:
             self._start_settle(SEARCH, 'gyro heading received')
-        decision = self._run(points)
+        decision = self._tof_check(points) if self.config.tof_crater else None
+        if decision is None:
+            decision = self._run(points)
         self._last_linear = decision.linear if executed else 0.0
         return decision
 
@@ -572,12 +595,25 @@ class MarkerSeeker:
                     keep[member] = False
             points = points[keep]
             groups = groups[keep]
+            kinds = kinds[keep]
         when = self._clock - max(0.0, float(age))
         then = self._yaw_at(when)
         yaw = self._yaw if then is None else then
         # where it was when the frame was taken (~1 s ago with the depth
         # model), not where it is: camera and LiDAR in step (operator)
         px, py = self._pose_at(when)
+        if self.config.tof_crater and groups is not None and kinds is not None and len(points):
+            kinds = np.asarray(kinds)[:len(points)] if len(kinds) >= len(points) else None
+            gid = np.asarray(groups)
+            if kinds is not None and len(gid) == len(points):
+                # the camera's craters: WHERE and HOW BIG only, kept for the ToF
+                c, s_ = math.cos(yaw), math.sin(yaw)
+                for g in np.unique(gid[kinds[:len(gid)] == 1]) if (kinds == 1).any() else []:
+                    pts = points[gid == g]
+                    self._cam_craters.append((self._clock, np.column_stack(
+                        (px + c * pts[:, 0] - s_ * pts[:, 1], py + s_ * pts[:, 0] + c * pts[:, 1]))))
+                keep = kinds != 1
+                points, groups = points[keep], gid[keep]
         if groups is not None and len(points) and self.config.hazard_replace_behind > 0:
             gid = np.asarray(groups)
             if len(gid) == len(points):
@@ -586,6 +622,57 @@ class MarkerSeeker:
                     (px, py, yaw),
                     depth=self.config.hazard_replace_behind)
         self.hazards.add(points, (px, py, yaw), self._clock, view)
+
+    # ---------------------------------------------------------------- ToF
+    def set_tof(self, metres):
+        """The latest ToF range (m); nan or inf when there is no echo."""
+        self._tof = float(metres)
+
+    def tof_flat(self):
+        """Flat-ground range: learned standing still, else from the mount."""
+        if self._tof_base is not None:
+            return self._tof_base
+        return self.config.tof_height / math.sin(math.radians(self.config.tof_angle_deg))
+
+    def _tof_check(self, points):
+        cfg = self.config
+        r = self._tof
+        if r is None or self._yaw is None:
+            return None
+        still = not self._executed or (self._last_linear == 0.0 and abs(self._rate) < 0.05)
+        if self._tof_base is None and still and math.isfinite(r):
+            self._tof_flat.append(r)
+            if len(self._tof_flat) >= cfg.tof_learn:
+                self._tof_base = float(np.median(self._tof_flat))
+        moving = self.state in (DRIVE, SIDESTEP, TURN)
+        hole = not math.isfinite(r) or r > self.tof_flat() + cfg.tof_drop
+        if not (moving and hole and self._clock >= self._tof_quiet):
+            return None
+        # where the beam meets the ground, in the gyro frame
+        reach = cfg.tof_x + cfg.tof_height / math.tan(math.radians(cfg.tof_angle_deg))
+        c, s_ = math.cos(self._yaw), math.sin(self._yaw)
+        sx, sy = self._pose[0] + c * reach, self._pose[1] + s_ * reach
+        self._cam_craters = [k for k in self._cam_craters if self._clock - k[0] < 60.0]
+        best, sized = None, None
+        for _, pts in self._cam_craters:
+            d = float(np.min(np.hypot(pts[:, 0] - sx, pts[:, 1] - sy)))
+            if d <= cfg.crater_match and (best is None or d < best):
+                best, sized = d, pts
+        if sized is None:                      # not sized by the camera: a ring just past the spot
+            cx, cy = sx + c * cfg.crater_radius, sy + s_ * cfg.crater_radius
+            t = np.linspace(0, 2 * math.pi, 24, endpoint=False)
+            sized = np.column_stack((cx + cfg.crater_radius * np.cos(t),
+                                     cy + cfg.crater_radius * np.sin(t)))
+        for _ in range(max(1, cfg.hazard_confirm)):   # confirmed at once: the ToF saw it
+            self.hazards.add(sized, (0.0, 0.0, 0.0), self._clock)
+        self._tof_quiet = self._clock + 3.0
+        self._leg = None
+        self._backup_left = cfg.tof_backup
+        self.state = BACKUP
+        why = 'no echo' if not math.isfinite(r) else f'{r:.2f}m for {self.tof_flat():.2f}'
+        self._backup_why = (f'ToF: crater ahead ({why}), '
+                            f'{"camera-sized" if best is not None else "default size"}')
+        return self._backup(points)
 
     def resume(self):
         """Start afresh from a stop (navigation re-enabled), keeping target."""
@@ -1096,7 +1183,7 @@ class MarkerSeeker:
             return self._start_settle(None, 'backed off: planning again')
         if self._executed:
             self._backup_left -= pc.reverse_speed * self._dt
-        self.status = (f'no way forward: backing off, '
+        self.status = (f'{getattr(self, "_backup_why", "no way forward")}: backing off, '
                        f'{max(0.0, self._backup_left):.2f}m to go')
         return Decision(-pc.reverse_speed, 0.0, BACKUP, 'REVERSE',
                         self.status, front_distance=rear)
@@ -1480,6 +1567,7 @@ class MarkerSeeker:
                 and rear >= cfg.backup_distance + cfg.backup_spare):
             self._backups += 1
             self._backup_left = cfg.backup_distance
+            self._backup_why = 'no way forward'
             self.state = BACKUP
             return self._backup(points)
         cfg_forget = cfg.boxed_forget

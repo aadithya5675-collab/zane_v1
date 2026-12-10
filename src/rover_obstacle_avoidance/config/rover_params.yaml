@@ -601,6 +601,12 @@ lidar_navigator:
     # 2026-12-08: the depth detector confirms each box over 2 frames itself
     # (BoxSmoother), so the memory takes them at once (default 2 doubled it)
     seek_hazard_confirm: 1
+    # ToF crater check (tof_node, VL53L0X under the camera at 45 deg): the ToF
+    # decides a crater is there; camera craters only give its place and size.
+    seek_tof_crater: true
+    seek_tof_height: 0.10       # m, sensor above the ground: MEASURE and set
+    seek_tof_angle_deg: 45.0
+    seek_tof_x: 0.32            # m, sensor ahead of the body origin: MEASURE and set
     seek_hazard_clear_view: [25.0, 0.75, 1.4]   # inside the frame's bottom edge (~0.6 m)
 
 # ---------------------------------------------------------------------------
