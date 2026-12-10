@@ -3,9 +3,11 @@
 
   /tof/range (Float32, m)  ~30 Hz; nan = no echo (out of range -- over a hole)
 
-Wiring (docs/WIRING.md): VIN pin 17 (3.3 V), GND pin 9, SDA pin 3, SCL pin
-5 (the gyro's I2C bus; ToF 0x29, gyro 0x68), XSHUT pin 11 (GPIO 17).
-Needs `pip install adafruit-circuitpython-vl53l0x` (with adafruit-blinka).
+Wiring (docs/WIRING.md): VIN pin 17 (3.3 V), GND pin 9, SDA pin 15 (GPIO 22),
+SCL pin 16 (GPIO 23), XSHUT pin 11 (GPIO 17). Its own I2C bus 5 (config.txt:
+dtoverlay=i2c-gpio,bus=5,i2c_gpio_sda=22,i2c_gpio_scl=23): on the gyro's bus
+it locked both up under the full stack (2026-12-10), and the gyro drives.
+Needs `pip install adafruit-circuitpython-vl53l0x adafruit-extended-bus`.
 """
 import math
 
@@ -21,6 +23,7 @@ class TofNode(Node):
         self.declare_parameter('rate', 30.0)
         self.declare_parameter('max_range', 1.2)      # m: longer = no echo
         self.declare_parameter('xshut_gpio', 17)      # -1: not wired
+        self.declare_parameter('i2c_bus', 5)          # /dev/i2c-5, never the gyro's 1
         self.max_range = float(self.get_parameter('max_range').value)
         self.pub = self.create_publisher(Float32, '/tof/range', qos_profile_sensor_data)
         self.sensor = None
@@ -43,12 +46,12 @@ class TofNode(Node):
                 self.get_logger().warn(f'XSHUT GPIO {xshut}: {err}')
         try:
             import adafruit_vl53l0x
-            import board
-            import busio
-            self.sensor = adafruit_vl53l0x.VL53L0X(busio.I2C(board.SCL, board.SDA))
+            from adafruit_extended_bus import ExtendedI2C
+            bus = int(self.get_parameter('i2c_bus').value)
+            self.sensor = adafruit_vl53l0x.VL53L0X(ExtendedI2C(bus))
             self.sensor.measurement_timing_budget = 33000     # us: ~30 Hz
             self.sensor.start_continuous()
-            self.get_logger().info('VL53L0X on I2C 0x29: /tof/range')
+            self.get_logger().info(f'VL53L0X on /dev/i2c-{bus} 0x29: /tof/range')
         except Exception as err:                      # noqa: BLE001
             self.sensor = None
             self.get_logger().error(f'no VL53L0X ({err}): /tof/range not published',

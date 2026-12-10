@@ -59,8 +59,8 @@ duty), the servo poses (placeholders in `excavator.py`).
 |---|---|
 | VIN | **17 (3.3 V)** |
 | GND | **9 (GND)** |
-| SDA / SCL | **3 (GPIO 2)** / **5 (GPIO 3)**, shared with the MPU6050 (ToF 0x29, gyro 0x68) |
+| SDA / SCL | **15 (GPIO 22)** / **16 (GPIO 23)**: its own bus, /dev/i2c-5 (config.txt `dtoverlay=i2c-gpio,bus=5,i2c_gpio_sda=22,i2c_gpio_scl=23`). On the gyro's pins 3/5 it locked both up under the full stack (2026-12-10). |
 | XSHUT | **11 (GPIO 17)** (reset; optional) |
 | GPIO1 | not connected |
 
-Check: `i2cdetect -y 1` shows 29 and 68. Pi needs `pip install adafruit-circuitpython-vl53l0x adafruit-blinka`.
+Check: `i2cdetect -y 1` shows 68, `i2cdetect -y 5` shows 29. Pi needs `pip install adafruit-circuitpython-vl53l0x adafruit-extended-bus`.
