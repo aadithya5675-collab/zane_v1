@@ -66,3 +66,14 @@ def test_the_camera_crater_at_the_spot_gives_its_size():
     assert 'camera-sized' in d.reason
     pts = sk.hazards.near((sk._pose[0], sk._pose[1], 0.0))
     assert pts[:, 1].max() - pts[:, 1].min() > 0.5           # the camera's 60 cm crater
+
+
+def test_a_silent_tof_hands_craters_back_to_the_camera():
+    sk = seeker()
+    drive_until(sk, DRIVE)
+    for _ in range(10):                       # no ToF readings for 1 s
+        sk.update(np.empty((0, 2)), 0.1, yaw=0.0)
+    assert not sk.tof_live()
+    ring = [(0.9 + 0.3 * math.cos(t), 0.3 * math.sin(t)) for t in np.linspace(0, 6.28, 20)]
+    sk.add_hazards(ring, groups=[0] * 20, kinds=[1] * 20)
+    assert len(sk.hazards.near((sk._pose[0], sk._pose[1], 0.0)))   # planned round now

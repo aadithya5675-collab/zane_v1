@@ -27,6 +27,7 @@ class TofNode(Node):
         self.max_range = float(self.get_parameter('max_range').value)
         self.pub = self.create_publisher(Float32, '/tof/range', qos_profile_sensor_data)
         self.sensor = None
+        self._fails = 0
         self._open()
         self.create_timer(1.0 / float(self.get_parameter('rate').value), self.tick)
 
@@ -37,8 +38,11 @@ class TofNode(Node):
                 import time
 
                 import lgpio
-                h = lgpio.gpiochip_open(4)
-                lgpio.gpio_claim_output(h, xshut, 0)
+                if not hasattr(self, '_gpio'):
+                    self._gpio = lgpio.gpiochip_open(4)
+                    lgpio.gpio_claim_output(self._gpio, xshut, 0)
+                h = self._gpio
+                lgpio.gpio_write(h, xshut, 0)
                 time.sleep(0.01)
                 lgpio.gpio_write(h, xshut, 1)
                 time.sleep(0.01)
@@ -59,11 +63,18 @@ class TofNode(Node):
 
     def tick(self):
         if self.sensor is None:
+            self._fails += 1
+            if self._fails % 60 == 0:                 # ~2 s: try the sensor again
+                self._open()
             return
         try:
             mm = self.sensor.range
-        except Exception as err:                      # noqa: BLE001 -- I2C glitch: try again
-            self.get_logger().warn(f'ToF read failed: {err}', throttle_duration_sec=5.0)
+            self._fails = 0
+        except Exception as err:                      # noqa: BLE001 -- I2C glitch
+            self._fails += 1
+            self.get_logger().warn(f'ToF read failed ({self._fails}): {err}', throttle_duration_sec=2.0)
+            if self._fails >= 3:                      # stuck: XSHUT reset and set it up again
+                self.sensor = None
             return
         m = mm / 1000.0
         # the module reports ~8.19 m (8190 mm) or more when nothing returns

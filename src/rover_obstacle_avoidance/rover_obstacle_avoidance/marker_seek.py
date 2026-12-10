@@ -603,7 +603,7 @@ class MarkerSeeker:
         # where it was when the frame was taken (~1 s ago with the depth
         # model), not where it is: camera and LiDAR in step (operator)
         px, py = self._pose_at(when)
-        if self.config.tof_crater and groups is not None and kinds is not None and len(points):
+        if self.config.tof_crater and self.tof_live() and groups is not None and kinds is not None and len(points):
             kinds = np.asarray(kinds)[:len(points)] if len(kinds) >= len(points) else None
             gid = np.asarray(groups)
             if kinds is not None and len(gid) == len(points):
@@ -629,6 +629,7 @@ class MarkerSeeker:
         """The latest ToF range (m); nan or inf when there is no echo."""
         self._tof = float(metres)
         self._tof_new = True
+        self._tof_clock = self._clock
 
     def tof_flat(self):
         """Flat-ground range: learned standing still, else from the mount."""
@@ -636,10 +637,16 @@ class MarkerSeeker:
             return self._tof_base
         return self.config.tof_height / math.sin(math.radians(self.config.tof_angle_deg))
 
+    def tof_live(self):
+        """A ToF reading in the last 0.5 s. Without one the camera's craters
+        are planned round again (2026-12-10: the ToF bus failed mid-run and
+        nothing watched for craters)."""
+        return self._tof is not None and self._clock - getattr(self, '_tof_clock', -1e9) < 0.5
+
     def _tof_check(self, points):
         cfg = self.config
         r = self._tof
-        if r is None or self._yaw is None:
+        if not self.tof_live() or self._yaw is None:
             return None
         still = not self._executed or (self._last_linear == 0.0 and abs(self._rate) < 0.05)
         if self._tof_base is None and still and math.isfinite(r):
