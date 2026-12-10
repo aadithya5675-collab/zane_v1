@@ -606,6 +606,7 @@ lidar_navigator:
     seek_tof_crater: true
     seek_tof_height: 0.19       # m: 0.267 m flat-ground range at 45 deg (2026-12-10)
     seek_tof_angle_deg: 45.0
+    seek_tof_drop: 0.033        # m past the learned flat (~26.7 cm): crater above ~30 cm (operator 2026-12-10)
     seek_tof_x: 0.32            # m, sensor ahead of the body origin: MEASURE and set
     seek_hazard_clear_view: [25.0, 0.75, 1.4]   # inside the frame's bottom edge (~0.6 m)
 
