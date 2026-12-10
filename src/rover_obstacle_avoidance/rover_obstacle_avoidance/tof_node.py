@@ -52,8 +52,9 @@ class TofNode(Node):
             import adafruit_vl53l0x
             from adafruit_extended_bus import ExtendedI2C
             bus = int(self.get_parameter('i2c_bus').value)
-            self.sensor = adafruit_vl53l0x.VL53L0X(ExtendedI2C(bus))
+            self.sensor = adafruit_vl53l0x.VL53L0X(ExtendedI2C(bus), io_timeout_s=0.5)
             self.sensor.measurement_timing_budget = 33000     # us: ~30 Hz
+            self.sensor.io_timeout_s = 0.1            # default 0 waits forever: a hung read froze the node (arena_tof7)
             self.sensor.start_continuous()
             self.get_logger().info(f'VL53L0X on /dev/i2c-{bus} 0x29: /tof/range')
         except Exception as err:                      # noqa: BLE001
