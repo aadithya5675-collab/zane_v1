@@ -258,7 +258,7 @@ lidar_navigator:
     # Speeds. Deliberately slow for early runs -- slow enough to walk over and
     # pick the rover up. Forward is the cruise speed; manoeuvre is used while
     # arcing past something, reverse while backing out of a dead end.
-    forward_speed: 0.12
+    forward_speed: 0.30     # 2026-12-11 operator (was 0.12)
     maneuver_speed: 0.10
     reverse_speed: 0.20
     pivot_speed: 0.6
