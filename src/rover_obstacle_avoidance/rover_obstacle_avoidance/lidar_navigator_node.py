@@ -405,6 +405,7 @@ class LidarNavigatorNode(Node):
                            and waited < self.wait_for_imu)
         blocked_by_imu = (self.require_imu and yaw is None) or waiting_for_imu
         learning = self._self_mask is not None and not self._self_frozen
+        self._starting = waiting_for_imu or blocked_by_imu or learning
         suppressed = (self.shadow_mode or not self.enabled or blocked_by_imu or learning
                       or (self.hand_detected and self.stop_on_hand))
         if self.seeker is not None:
@@ -438,8 +439,7 @@ class LidarNavigatorNode(Node):
                 self._held = True
                 if self._map is not None:
                     self._draw_map(points, decision)
-                self._status_pub.publish(String(data=f'state=MISSION action=HOLD v=0.000 w=0.000 '
-                                                     f'step={self.mission.phase} bucket={self._bucket}'))
+                self._publish_status()
                 return
             self._held = False
         if self._map is not None and self.seeker is not None:
@@ -452,9 +452,12 @@ class LidarNavigatorNode(Node):
             # Seek steps last a fraction of a second: status every change, so
             # a recording has every step, not one in five.
             step = (decision.state, decision.action)
+            now_s = time.monotonic()
+            if step != self._last_step or now_s - getattr(self, '_status_at', 0.0) > 0.5:
+                self._status_at = now_s
+                self._publish_status()
             if step != self._last_step:
                 self._last_step = step
-                self._publish_status()
                 self.get_logger().info(
                     f'[{decision.state}] {decision.action} :: '
                     f'{decision.reason}')
@@ -578,7 +581,11 @@ class LidarNavigatorNode(Node):
             seen = 'in_view' if self.seeker.marker_in_view else 'remembered'
             where = (f'seek={self.seeker.state} '
                      f'target={degrees(self.seeker.target)} '
-                     f'yaw={degrees(self.last_yaw)} marker={seen} ')
+                     f'yaw={degrees(self.last_yaw)} marker={seen} '
+                     f'enabled={self.enabled} starting={getattr(self, "_starting", True)} ')
+            if self.mission is not None:
+                step = (self.mission.phase or 'waiting').replace(' ', '_')
+                where += f'step={step} pose={self.seeker._pose[0]:.2f},{self.seeker._pose[1]:.2f} '
         else:
             gap = decision.gap
             gap_text = ('none' if gap is None else
