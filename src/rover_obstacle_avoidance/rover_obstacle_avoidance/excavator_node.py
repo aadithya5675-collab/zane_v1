@@ -46,6 +46,9 @@ class ExcavatorNode(Node):
         p('drive_topic', '/cmd_vel_safe')
         p('relax_lift_at_idle', True)      # DC-motor lift holds without pulses
         p('relax_lift_after', 0.3)         # s still before its pulses stop
+        # the tilt too, once still at IDLE -- its software pulses jittered
+        # (operator 2026-12-11) -- except holding a scoop: EXCAVATE until DUMP
+        p('relax_tilt_at_idle', True)
         p('idle', [90.0, 90.0])
         p('dig_start', [0.0, 160.0])
         p('dig_end_tilt', 140.0)
@@ -75,6 +78,8 @@ class ExcavatorNode(Node):
         self.drive_output = bool(get('drive_output'))
         self.relax_lift = bool(get('relax_lift_at_idle'))
         self.relax_after = float(get('relax_lift_after'))
+        self.relax_tilt = bool(get('relax_tilt_at_idle'))
+        self._tilt_was, self._tilt_still = None, 0.0
         self._lift_was, self._lift_still = None, 0.0
         self._driving = False
         if self.drive_output:
@@ -137,6 +142,14 @@ class ExcavatorNode(Node):
             self._lift_still += self.dt
         if pulses and self.relax_lift and self._lift_still >= self.relax_after:
             pulses = (0, pulses[1])
+        tilt = self.ex.angles[1] if self.ex.angles else None
+        if tilt != self._tilt_was:
+            self._tilt_was, self._tilt_still = tilt, 0.0
+        else:
+            self._tilt_still += self.dt
+        if (pulses and self.relax_tilt and self.ex.state == 'IDLE'
+                and self.ex.command != 'EXCAVATE' and self._tilt_still >= self.relax_after):
+            pulses = (pulses[0], 0)
         self._write(pulses)
         if self.drive_output and (self.ex.drive != 0.0 or self._driving):
             msg = self._Twist()
