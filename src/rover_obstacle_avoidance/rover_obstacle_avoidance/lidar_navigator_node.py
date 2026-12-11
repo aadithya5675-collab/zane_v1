@@ -120,6 +120,15 @@ class LidarNavigatorNode(Node):
         self.declare_parameter('seek_marker', False)
         # top-down map (map_view.py) as MJPEG on this port; 0 = off
         self.declare_parameter('map_port', 0)
+        # mission.py (2026-12-11): '' = none, 'dig_dump' = out, EXCAVATE,
+        # turn from the start heading, leg, DUMP. The path is saved to
+        # mission_file; mission_replay follows the saved one instead.
+        self.declare_parameter('mission', '')
+        self.declare_parameter('mission_out', 6.0)
+        self.declare_parameter('mission_turn_deg', -90.0)
+        self.declare_parameter('mission_leg', 4.0)
+        self.declare_parameter('mission_file', '/home/zane/bags/mission_path.json')
+        self.declare_parameter('mission_replay', False)
         for name, default in sorted(vars(SeekConfig()).items()):
             self.declare_parameter('seek_' + name, default)
 
@@ -192,6 +201,23 @@ class LidarNavigatorNode(Node):
         if self.seeker is not None:                   # ToF crater check (tof_node)
             self.create_subscription(Float32, '/tof/range',
                                      lambda m: self.seeker.set_tof(m.data), qos_profile_sensor_data)
+        self.mission = None
+        if self.seeker is not None and self.get_parameter('mission').value == 'dig_dump':
+            from rover_obstacle_avoidance.mission import Mission
+            g = lambda n: self.get_parameter(n).value  # noqa: E731
+            self._mission_file = str(g('mission_file'))
+            replay = Mission.load(self._mission_file) if g('mission_replay') else None
+            self.mission = Mission(out=float(g('mission_out')),
+                                   turn=math.radians(float(g('mission_turn_deg'))),
+                                   leg=float(g('mission_leg')), replay=replay)
+            self._bucket = None
+            self._bucket_pub = self.create_publisher(String, '/excavator/cmd', 10)
+            self.create_subscription(String, '/excavator/status',
+                                     lambda m: setattr(self, '_bucket', m.data.split()[0]), 10)
+            self._held = False
+            self.get_logger().info(
+                f'mission dig_dump: {g("mission_out")} m, EXCAVATE, turn {g("mission_turn_deg")} deg, '
+                f'{g("mission_leg")} m, DUMP' + (f'; replaying {self._mission_file}' if replay else ''))
         self._map, self._trail, self._map_drawn = None, [], 0.0
         port = int(self.get_parameter('map_port').value)
         if port > 0 and self.seeker is not None:
@@ -392,6 +418,32 @@ class LidarNavigatorNode(Node):
             decision = self.planner.plan(points, dt=dt,
                                          executed=not suppressed, yaw=yaw)
         self.last_decision = decision
+        if self.mission is not None and self.seeker._yaw is not None and not suppressed:
+            sk = self.seeker
+            goals, command, hold = self.mission.step(
+                (sk._pose[0], sk._pose[1], sk._yaw), sk.goal_reached, self._bucket, dt)
+            if goals is not None:
+                sk.resume()
+                sk.set_goals(goals)
+                self.get_logger().info(f'mission {self.mission.phase}: goals {goals}')
+            if command is not None:
+                self._cmd_pub.publish(Twist())
+                self._bucket_pub.publish(String(data=command))
+                self.get_logger().info(f'mission {self.mission.phase}: {command}')
+                try:
+                    self.mission.save(self._mission_file)
+                except OSError as err:
+                    self.get_logger().error(f'mission path not saved: {err}')
+            if hold:                                  # the bucket drives the wheels (or done)
+                if not self._held:
+                    self._cmd_pub.publish(Twist())
+                self._held = True
+                if self._map is not None:
+                    self._draw_map(points, decision)
+                self._status_pub.publish(String(data=f'state=MISSION_{self.mission.phase} '
+                                                     f'action=HOLD v=0.000 w=0.000 bucket={self._bucket}'))
+                return
+            self._held = False
         if self._map is not None and self.seeker is not None:
             self._draw_map(points, decision)
         # evaluations are only attached when the planner actually re-planned,

@@ -254,6 +254,15 @@ class SeekConfig:
         # not planned round on their own. On a hit: back off ``tof_backup`` m,
         # remember the crater (the camera's, if one lies at the spot, else a
         # ``crater_radius`` ring just past it) and plan round it.
+        # Goal points (mission.py, 2026-12-11): the seek drives to each in
+        # turn (the start frame), round what blocks; the last within
+        # goal_radius -- or passed, within goal_lateral of its line -- is
+        # ARRIVED. left_cost > 1: round obstacles on the right when both
+        # sides are open (grid path and sidesteps; operator).
+        self.goal_radius = 0.35
+        self.waypoint_radius = 0.30
+        self.goal_lateral = 1.0
+        self.left_cost = 1.0
         self.tof_crater = False
         self.tof_x = 0.32              # m: the sensor ahead of the body origin
         self.tof_height = 0.10         # m above the ground
@@ -474,6 +483,9 @@ class MarkerSeeker:
         self._settle_clouds = []
         self._leg = None
         self._refused = []             # (clock, x, y, yaw): where path legs were refused
+        self.goals = []                # [(x, y)] still to reach, start frame
+        self.goal_reached = False
+        self._goal_from = (0.0, 0.0)
         self._tof = None               # latest ToF range (m; nan = no echo)
         self._tof_flat = []            # readings standing still
         self._tof_base = None          # flat-ground range, learned
@@ -556,6 +568,12 @@ class MarkerSeeker:
         if self._marker_xy is not None:
             self.target = math.atan2(self._marker_xy[1] - self._pose[1],
                                      self._marker_xy[0] - self._pose[0])
+        if self.goals or self.goal_reached:
+            self._follow_goals()
+            if self.goal_reached:
+                self.state = ARRIVED
+                self._last_linear = 0.0
+                return self._stop(ARRIVED, 'goal reached')
         self._board = self._find_board(points)
         if self.state == WAIT:
             self._start_settle(SEARCH, 'gyro heading received')
@@ -624,6 +642,33 @@ class MarkerSeeker:
                     depth=self.config.hazard_replace_behind)
         self.hazards.add(points, (px, py, yaw), self._clock, view)
 
+    # -------------------------------------------------------------- goals
+    def set_goals(self, goals):
+        """Drive to these points (start frame) in turn; see goal_radius."""
+        self.goals = [(float(x), float(y)) for x, y in goals]
+        self.goal_reached = False
+        self._goal_from = (self._pose[0], self._pose[1])
+
+    def _follow_goals(self):
+        cfg = self.config
+        px, py = self._pose
+        while self.goals:
+            gx, gy = self.goals[0]
+            fx, fy = self._goal_from
+            lx, ly = gx - fx, gy - fy
+            span = max(math.hypot(lx, ly), 1e-6)
+            along = ((px - fx) * lx + (py - fy) * ly) / span
+            lateral = abs((px - fx) * ly - (py - fy) * lx) / span
+            last = len(self.goals) == 1
+            near = math.hypot(gx - px, gy - py) < (cfg.goal_radius if last else cfg.waypoint_radius)
+            if near or (along >= span and lateral < cfg.goal_lateral):
+                self._goal_from = self.goals.pop(0)
+                self.goal_reached = last
+                continue
+            self.target = math.atan2(gy - py, gx - px)
+            self.heading_only = True
+            return
+
     # ---------------------------------------------------------------- ToF
     def set_tof(self, metres):
         """The latest ToF range (m); nan or inf when there is no echo."""
@@ -653,7 +698,7 @@ class MarkerSeeker:
             self._tof_flat.append(r)
             if len(self._tof_flat) >= cfg.tof_learn:
                 self._tof_base = float(np.median(self._tof_flat))
-        moving = self.state in (DRIVE, SIDESTEP, TURN)
+        moving = self.state in (DRIVE, SIDESTEP)   # not turning: the beam sweeps, the body stays (arena_tof9/10)
         hole = not math.isfinite(r) or r > self.tof_flat() + cfg.tof_drop
         if getattr(self, '_tof_new', False):          # count readings, not planner cycles
             self._tof_new = False
@@ -1405,7 +1450,8 @@ class MarkerSeeker:
             points = np.vstack([points, np.array(extra)])
         if cfg.grid_oriented:
             return self._plan_oriented(points, bearing, lane0)
-        way = plan(points, bearing, radius=pc.width / 2.0 + pc.margin, goal=cfg.grid_goal)
+        way = plan(points, bearing, radius=pc.width / 2.0 + pc.margin, goal=cfg.grid_goal,
+                   left_cost=cfg.left_cost)
         if not way:
             return None
         # for the map (map_view): the path in the start frame, as planned
@@ -1476,7 +1522,7 @@ class MarkerSeeker:
             if best is not None and (_LEG_STEP + cfg.sidestep_angle_cost
                                      * alpha) >= best.cost:
                 break
-            for side in (1.0, -1.0):
+            for side in (-1.0, 1.0):                 # right first: the operator's preference
                 heading = normalise_angle(bearing + side * alpha)
                 if not self._can_turn(points, heading):
                     continue
@@ -1485,7 +1531,7 @@ class MarkerSeeker:
                 cos_h, sin_h = math.cos(heading), math.sin(heading)
                 back = normalise_angle(bearing - heading)
                 for length in np.arange(_LEG_STEP, longest + 1e-6, _LEG_STEP):
-                    floor = length + cfg.sidestep_angle_cost * alpha
+                    floor = (length + cfg.sidestep_angle_cost * alpha) * (cfg.left_cost if side > 0 else 1.0)
                     if best is not None and floor >= best.cost:
                         break
                     if marker is not None:

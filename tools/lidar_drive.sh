@@ -11,6 +11,8 @@
 #   bash tools/lidar_drive.sh start NAME     (bag + log under NAME)
 #   bash tools/lidar_drive.sh stop
 #   SHADOW=true bash tools/lidar_drive.sh start NAME   (sense + plan, motors off)
+#   MISSION=1 bash tools/lidar_drive.sh start NAME     (6 m, dig, right 90, 4 m, dump; saves the path)
+#   MISSION=1 REPLAY=1 bash tools/lidar_drive.sh start NAME   (the saved path, camera off)
 # Replay a run off the rover: tools/bag_export.py, then tools/replay_seek.py.
 case "${1:-}" in
 start)
@@ -33,14 +35,22 @@ start)
            -e 's/^(    hazard_classes:).*/\1 [obstacle, crater]/' "$P" > /tmp/lidar_params.yaml
     # recording first (and the run's exact settings beside it), so the
     # planner's first decisions are in the bag: tools/replay_seek.py
+    # MISSION=1: the dig-and-dump mission (mission.py); REPLAY=1 as well:
+    # follow the path saved by the last mission run, camera off
+    RP=false; CAM=true; MS=false
+    [ -n "${REPLAY:-}" ] && { RP=true; CAM=false; }
+    [ -n "${MISSION:-}" ] && MS=true
+    if [ "$MS" = true ]; then
+        sed -i -E "s/^(    seek_tof_crater:.*)/\1\n    mission: dig_dump\n    mission_replay: $RP/" /tmp/lidar_params.yaml
+    fi
     cp /tmp/lidar_params.yaml $HOME/bags/${NAME}_params.yaml
     tmux new-session -d -s bag "source /opt/ros/jazzy/setup.bash; \
 ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /camera/hazards /tof/range"
     sleep 2
     tmux new-session -d -s drive "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
 ros2 launch rover_obstacle_avoidance rover_navigation.launch.py mode:=autonomous seek_marker:=true \
-shadow_mode:=${SHADOW:-false} enable_motor_output:=$([ "${SHADOW:-false}" = true ] && echo false || echo true) use_camera:=true camera_hazards:=true \
-start_lidar:=true excavator:=false params_file:=/tmp/lidar_params.yaml frame_dump:=$HOME/pairs/$NAME 2>&1 | tee /tmp/drive_$NAME.log"
+shadow_mode:=${SHADOW:-false} enable_motor_output:=$([ "${SHADOW:-false}" = true ] && echo false || echo true) use_camera:=$CAM camera_hazards:=$CAM \
+start_lidar:=true excavator:=$MS params_file:=/tmp/lidar_params.yaml frame_dump:=$HOME/pairs/$NAME 2>&1 | tee /tmp/drive_$NAME.log"
     echo "started $NAME"
     ;;
 stop)

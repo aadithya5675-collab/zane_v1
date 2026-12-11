@@ -24,12 +24,14 @@ _STEPS = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
 
 
 def plan(points, bearing, radius=0.38, goal=2.5, cell=0.05, back=1.0, side=2.0,
-         line_cost=0.3, start_clear=0.25, min_progress=0.3):
+         line_cost=0.3, start_clear=0.25, min_progress=0.3, left_cost=1.0):
     """Waypoints [(x, y), ...] in the body frame from the rover to ``goal`` m
     along ``bearing`` (rad, body frame). If no way reaches that far (a wall
     across, indoors), to the free cell farthest along the bearing, when that
     is at least ``min_progress`` m on (grid4: giving up there handed it back
-    to the old fallbacks, which flailed). None if not even that."""
+    to the old fallbacks, which flailed). None if not even that.
+    ``left_cost`` scales the pull back to the line on its left: > 1 goes
+    round on the right when both sides are open (operator 2026-12-11)."""
     c, s = math.cos(bearing), math.sin(bearing)
     pts = np.asarray(points, dtype=float).reshape(-1, 2)
     # into the goal frame: +u along the bearing, +v to its left
@@ -83,7 +85,8 @@ def plan(points, bearing, radius=0.38, goal=2.5, cell=0.05, back=1.0, side=2.0,
             na, nb = a + da, b + db
             if not (0 <= na < nu and 0 <= nb < nv) or blocked[na, nb]:
                 continue
-            ng = g + cell * math.hypot(da, db) + line_cost * cell * abs(nb - centre) * cell
+            off = (nb - centre) * cell
+            ng = g + cell * math.hypot(da, db) + line_cost * cell * abs(off) * (left_cost if off > 0 else 1.0)
             if ng < best.get((na, nb), 1e9):
                 best[(na, nb)] = ng
                 came[(na, nb)] = (a, b)
@@ -118,6 +121,13 @@ def plan(points, bearing, radius=0.38, goal=2.5, cell=0.05, back=1.0, side=2.0,
         uu, vv = u0 + a * cell, b * cell - side
         out.append((uu * c - vv * s, uu * s + vv * c))
     return out
+
+
+def _right_check():
+    # a post dead ahead, open both ways: round it on the right when left costs more
+    post = [(1.2, y) for y in np.linspace(-0.1, 0.1, 5)]
+    right = plan(post, 0.0, goal=2.5, left_cost=3.0)
+    assert right and min(y for _, y in right) < -0.2, right
 
 
 def _self_check():
@@ -298,6 +308,7 @@ def _oriented_check():
 
 
 if __name__ == '__main__':
+    _right_check()
     _self_check()
     _oriented_check()
     print('self-check ok')
