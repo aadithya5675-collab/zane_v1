@@ -176,13 +176,14 @@ header h1{font-size:17px;margin:0;font-weight:650}
 button{font:inherit;border:0;border-radius:10px;padding:11px 14px;background:#2a313c;color:var(--text);cursor:pointer;font-weight:600}
 button:hover{filter:brightness(1.15)}button:active{transform:scale(.97)}button:disabled{opacity:.35;cursor:not-allowed;transform:none}
 .stopall{background:var(--red);font-size:17px;padding:11px 20px}
-main{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:12px;padding:12px}
-@media(max-width:900px){main{grid-template-columns:1fr}}
+main{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);grid-template-areas:"views side" "plan side";gap:0 12px;padding:12px;align-items:start}
+#vw{grid-area:views}#pl{grid-area:plan}aside{grid-area:side}
+@media(max-width:900px){main{grid-template-columns:1fr;grid-template-areas:"views" "side" "plan"}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px}
 .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin:0 0 10px}
 .views{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:700px){.views{grid-template-columns:1fr}}
 .view{position:relative;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center}
-.view img{width:100%;height:100%;object-fit:contain}.view span{position:absolute;color:var(--mut);text-align:center;padding:10px}
+.view img{width:100%;height:100%;object-fit:contain;display:none}.view span{position:absolute;color:var(--mut);text-align:center;padding:10px}
 .view label{position:absolute;left:8px;top:6px;font-size:12px;color:#fff;background:#0008;padding:2px 8px;border-radius:6px}
 .big{width:100%;font-size:18px;padding:15px;margin-bottom:8px}.go{background:var(--green)}.pause{background:var(--blue)}.warn{background:#5b3a12}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
@@ -205,11 +206,11 @@ main{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:12px
 <header><div class=dot id=conn title="dashboard link"></div><h1>Zane rover</h1>
 <span class="badge OFF" id=mode>OFF</span><span id=step></span>
 <button class=stopall onclick="act('/stop_all')" title="Space">STOP ALL</button></header>
-<main><section>
+<main><section id=vw>
  <div class=card><div class=views>
   <div class=view><label>Camera</label><img id=cam alt=""><span id=camoff>Sensors off: press <b>Start sensors</b></span></div>
   <div class=view><label>Map: LiDAR · ToF · craters · path</label><img id=map alt=""><span id=mapoff>Sensors off</span></div>
- </div></div>
+ </div></div></section><section id=pl>
  <div class=card><h2>Mission</h2><div class=steps id=steps></div>
   <div class=row><button onclick="addStep('go')">+ Drive</button><button onclick="addStep('dig')">+ Dig</button><button onclick="addStep('dump')">+ Dump</button><button onclick="preset()">Default mission</button></div>
   <div class=hint>Drive = metres, and degrees from the START heading (0 straight, −90 right, +90 left), from where the last step ended.</div></div>
@@ -288,7 +289,7 @@ function poll(){fetch('/state').then(r=>r.json()).then(s=>{S=s;$('conn').classNa
  const m=s.mode;$('mode').textContent=m;$('mode').className='badge '+m;
  $('step').textContent=s.nav.step?('Step '+s.nav.step.replace(/_/g,' ')):'';
  if(s.running!==shown){shown=s.running;$('cam').src=s.running?`http://${host}:8080/`:'';$('map').src=s.running?`http://${host}:8081/`:'';
-  $('camoff').style.display=$('mapoff').style.display=s.running?'none':''}
+  $('camoff').style.display=$('mapoff').style.display=s.running?'none':'';$('cam').style.display=$('map').style.display=s.running?'':'none'}
  $('sensors').textContent=s.running?'Stop sensors':'Start sensors';$('sensors').className='big'+(s.running?' warn':'');
  $('gobtn').disabled=!s.ready;$('gobtn').textContent=s.enabled?'PAUSE':'GO autonomous';$('gobtn').className='big '+(s.enabled?'pause':'go');
  $('runhint').textContent=!s.running?'Start the sensors: the rover holds still (paused) until GO.':!s.ready?'Starting… gyro calibrating and LiDAR learning its own body (~30 s). Do not touch the rover.':s.enabled?'Autonomous. PAUSE (or Space) to take over.':'Paused: drive by hand, or GO.';
