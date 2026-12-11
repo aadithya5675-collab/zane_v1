@@ -33,6 +33,15 @@ start)
            -e 's/^(    seek_hazard_confirm:).*/\1 3/' \
            -e 's/^(    depth_kinds:).*/\1 [obstacle, crater]/' \
            -e 's/^(    hazard_classes:).*/\1 [obstacle, crater]/' "$P" > /tmp/lidar_params.yaml
+    # the bucket on its own first: its servos jump to idle at start, and with
+    # the LiDAR, camera and depth model starting too the Pi browned out
+    # (mission2, 2026-12-11)
+    if [ "$MS" = true ]; then
+        tmux kill-session -t bucket 2>/dev/null
+        tmux new-session -d -s bucket "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
+ros2 run rover_obstacle_avoidance excavator_node --ros-args -r __node:=excavator --params-file /tmp/lidar_params.yaml"
+        sleep 8
+    fi
     # recording first (and the run's exact settings beside it), so the
     # planner's first decisions are in the bag: tools/replay_seek.py
     # MISSION=1: the dig-and-dump mission (mission.py); REPLAY=1 as well:
@@ -50,13 +59,14 @@ ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /ca
     tmux new-session -d -s drive "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
 ros2 launch rover_obstacle_avoidance rover_navigation.launch.py mode:=autonomous seek_marker:=true \
 shadow_mode:=${SHADOW:-false} enable_motor_output:=$([ "${SHADOW:-false}" = true ] && echo false || echo true) use_camera:=$CAM camera_hazards:=$CAM \
-start_lidar:=true excavator:=$MS params_file:=/tmp/lidar_params.yaml frame_dump:=$HOME/pairs/$NAME 2>&1 | tee /tmp/drive_$NAME.log"
+start_lidar:=true excavator:=false params_file:=/tmp/lidar_params.yaml frame_dump:=$HOME/pairs/$NAME 2>&1 | tee /tmp/drive_$NAME.log"
     echo "started $NAME"
     ;;
 stop)
     tmux send-keys -t drive C-c 2>/dev/null; tmux send-keys -t bag C-c 2>/dev/null
     sleep 5
     tmux kill-session -t drive 2>/dev/null; tmux kill-session -t bag 2>/dev/null
+    tmux kill-session -t bucket 2>/dev/null
     echo stopped
     ;;
 *) echo "usage: $0 start [NAME] | stop" >&2; exit 1 ;;
