@@ -292,7 +292,7 @@ function poll(){fetch('/state').then(r=>r.json()).then(s=>{S=s;$('conn').classNa
  const m=s.mode;$('mode').textContent=m;$('mode').className='badge '+m;
  $('step').textContent=s.nav.step?('Step '+s.nav.step.replace(/_/g,' ')):'';
  if(s.running!==shown){shown=s.running;$('cam').src=s.running?`http://${host}:8080/`:'';$('map').src=s.running?`http://${host}:8081/`:'';
-  $('camoff').style.display=$('mapoff').style.display=s.running?'none':'';$('cam').style.display=$('map').style.display=s.running?'':'none'}
+  $('camoff').style.display=$('mapoff').style.display=s.running?'none':'';$('cam').style.display=$('map').style.display=s.running?'block':'none'}
  $('sensors').textContent=s.running?'Stop sensors':'Start sensors';$('sensors').className='big'+(s.running?' warn':'');
  $('gobtn').disabled=!s.ready;$('gobtn').textContent=s.enabled?'PAUSE':'GO autonomous';$('gobtn').className='big '+(s.enabled?'pause':'go');
  $('runhint').textContent=!s.running?'Start the sensors: the rover holds still (paused) until GO.':!s.ready?'Starting… gyro calibrating and LiDAR learning its own body (~30 s). Do not touch the rover.':s.enabled?'Autonomous. PAUSE (or Space) to take over.':'Paused: drive by hand, or GO.';
