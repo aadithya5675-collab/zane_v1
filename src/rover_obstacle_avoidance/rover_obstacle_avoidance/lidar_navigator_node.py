@@ -120,13 +120,13 @@ class LidarNavigatorNode(Node):
         self.declare_parameter('seek_marker', False)
         # top-down map (map_view.py) as MJPEG on this port; 0 = off
         self.declare_parameter('map_port', 0)
-        # mission.py (2026-12-11): '' = none, 'dig_dump' = out, EXCAVATE,
-        # turn from the start heading, leg, DUMP. The path is saved to
+        # mission.py (2026-12-11): '' = none, 'dig_dump' = mission_steps
+        # ('go 6 0; dig; go 4 -90; dump'). The path is saved to
         # mission_file; mission_replay follows the saved one instead.
+        # start paused (/nav_enable true to go): the dashboard's manual mode
+        self.declare_parameter('start_paused', False)
         self.declare_parameter('mission', '')
-        self.declare_parameter('mission_out', 6.0)
-        self.declare_parameter('mission_turn_deg', -90.0)
-        self.declare_parameter('mission_leg', 4.0)
+        self.declare_parameter('mission_steps', 'go 6 0; dig; go 4 -90; dump')
         self.declare_parameter('mission_file', '/home/zane/bags/mission_path.json')
         self.declare_parameter('mission_replay', False)
         for name, default in sorted(vars(SeekConfig()).items()):
@@ -174,7 +174,8 @@ class LidarNavigatorNode(Node):
         self._self_learn, self._self_frozen = learn, False
 
         self.hand_detected = False
-        self.enabled = True
+        self.enabled = not bool(self.get_parameter('start_paused').value)
+        self._paused_stop_sent = False
         self.last_scan_time = None
         self.last_decision = None
         self.last_yaw = None
@@ -207,17 +208,14 @@ class LidarNavigatorNode(Node):
             g = lambda n: self.get_parameter(n).value  # noqa: E731
             self._mission_file = str(g('mission_file'))
             replay = Mission.load(self._mission_file) if g('mission_replay') else None
-            self.mission = Mission(out=float(g('mission_out')),
-                                   turn=math.radians(float(g('mission_turn_deg'))),
-                                   leg=float(g('mission_leg')), replay=replay)
+            self.mission = Mission(str(g('mission_steps')), replay=replay)
             self._bucket = None
             self._bucket_pub = self.create_publisher(String, '/excavator/cmd', 10)
             self.create_subscription(String, '/excavator/status',
                                      lambda m: setattr(self, '_bucket', m.data.split()[0]), 10)
             self._held = False
             self.get_logger().info(
-                f'mission dig_dump: {g("mission_out")} m, EXCAVATE, turn {g("mission_turn_deg")} deg, '
-                f'{g("mission_leg")} m, DUMP' + (f'; replaying {self._mission_file}' if replay else ''))
+                f'mission: {g("mission_steps")}' + (f'; replaying {self._mission_file}' if replay else ''))
         self._map, self._trail, self._map_drawn = None, [], 0.0
         port = int(self.get_parameter('map_port').value)
         if port > 0 and self.seeker is not None:
@@ -440,8 +438,8 @@ class LidarNavigatorNode(Node):
                 self._held = True
                 if self._map is not None:
                     self._draw_map(points, decision)
-                self._status_pub.publish(String(data=f'state=MISSION_{self.mission.phase} '
-                                                     f'action=HOLD v=0.000 w=0.000 bucket={self._bucket}'))
+                self._status_pub.publish(String(data=f'state=MISSION action=HOLD v=0.000 w=0.000 '
+                                                     f'step={self.mission.phase} bucket={self._bucket}'))
                 return
             self._held = False
         if self._map is not None and self.seeker is not None:
@@ -479,8 +477,14 @@ class LidarNavigatorNode(Node):
                           f'({waited:.0f}/{self._self_learn:.0f}s)')
             return
         if not self.enabled:
-            self._publish(0.0, 0.0, decision, 'paused by /nav_enable')
+            # one stop, then quiet: the dashboard drives by hand while paused
+            if not self._paused_stop_sent:
+                self._publish(0.0, 0.0, decision, 'paused by /nav_enable')
+                self._paused_stop_sent = True
+            else:
+                self._publish_status()
             return
+        self._paused_stop_sent = False
         if self.shadow_mode:
             self._publish(0.0, 0.0, decision,
                           f'SHADOW: would {decision.action} '

@@ -13,6 +13,7 @@
 #   SHADOW=true bash tools/lidar_drive.sh start NAME   (sense + plan, motors off)
 #   MISSION=1 bash tools/lidar_drive.sh start NAME     (6 m, dig, right 90, 4 m, dump; saves the path)
 #   MISSION=1 REPLAY=1 bash tools/lidar_drive.sh start NAME   (the saved path, camera off)
+#   SETFILE=overrides.yaml ... start NAME   ("key: value" lines; tools/rover_dashboard.py)
 # Replay a run off the rover: tools/bag_export.py, then tools/replay_seek.py.
 case "${1:-}" in
 start)
@@ -42,6 +43,34 @@ start)
     [ -n "${MISSION:-}" ] && MS=true
     if [ "$MS" = true ]; then
         sed -i -E "s/^(    seek_tof_crater:.*)/\1\n    mission: dig_dump\n    mission_replay: $RP/" /tmp/lidar_params.yaml
+    fi
+    # SETFILE=path: "key: value" lines (tools/rover_dashboard.py) replace
+    # those keys; keys not in the file go to the navigator (mission_steps,
+    # start_paused, ...)
+    if [ -n "${SETFILE:-}" ] && [ -f "$SETFILE" ]; then
+        while IFS= read -r line; do
+            k=${line%%:*}; v=${line#*: }
+            [ -z "$k" ] || [ "$k" = "$line" ] && continue
+            if grep -qE "^    $k:" /tmp/lidar_params.yaml; then
+                python3 - "$k" "$v" <<'PY'
+import re, sys
+k, v = sys.argv[1], sys.argv[2]
+p = '/tmp/lidar_params.yaml'
+s = open(p).read()
+open(p, 'w').write(re.sub(r'(?m)^(    ' + re.escape(k) + r':).*$', lambda m: m.group(1) + ' ' + v, s))
+PY
+            else
+                python3 - "$k" "$v" <<'PY'
+import sys
+k, v = sys.argv[1], sys.argv[2]
+p = '/tmp/lidar_params.yaml'
+s = open(p).read()
+a = '    seek_tof_crater:'
+i = s.index('\n', s.index(a)) + 1
+open(p, 'w').write(s[:i] + f'    {k}: {v}\n' + s[i:])
+PY
+            fi
+        done < "$SETFILE"
     fi
     cp /tmp/lidar_params.yaml $HOME/bags/${NAME}_params.yaml
     # the bucket on its own first: its servos jump to idle at start, and with

@@ -1462,6 +1462,8 @@ class MarkerSeeker:
         heading = math.atan2(y, x)
         if abs(normalise_angle(heading - bearing)) < math.radians(5):
             return None                    # straight along the heading: face it and drive
+        if abs(normalise_angle(heading - bearing)) > math.radians(100):
+            return None                    # not a way round, a way back (mission4: +150 deg, then boxed in)
         if not self._can_turn(points, heading):
             return None
         reach, _ = self._lane(points, heading)
