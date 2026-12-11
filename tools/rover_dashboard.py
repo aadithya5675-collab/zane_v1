@@ -285,6 +285,8 @@ function save(restart){const s={mission_steps:stepsText()};KEYS2.forEach(k=>{con
  act('/settings',s).then(j=>{if(j&&j.ok&&restart)act('/stack/restart')})}
 // state
 let shown=null;
+// a stream server comes up seconds after the sensors start: retry until it answers
+['cam','map'].forEach(id=>$(id).addEventListener('error',()=>setTimeout(()=>{if(S.running)$(id).src=`http://${host}:${id=='cam'?8080:8081}/?t=${Date.now()}`},2000)));
 function poll(){fetch('/state').then(r=>r.json()).then(s=>{S=s;$('conn').className='dot ok';
  const m=s.mode;$('mode').textContent=m;$('mode').className='badge '+m;
  $('step').textContent=s.nav.step?('Step '+s.nav.step.replace(/_/g,' ')):'';
