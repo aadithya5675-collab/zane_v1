@@ -33,15 +33,6 @@ start)
            -e 's/^(    seek_hazard_confirm:).*/\1 3/' \
            -e 's/^(    depth_kinds:).*/\1 [obstacle, crater]/' \
            -e 's/^(    hazard_classes:).*/\1 [obstacle, crater]/' "$P" > /tmp/lidar_params.yaml
-    # the bucket on its own first: its servos jump to idle at start, and with
-    # the LiDAR, camera and depth model starting too the Pi browned out
-    # (mission2, 2026-12-11)
-    if [ "$MS" = true ]; then
-        tmux kill-session -t bucket 2>/dev/null
-        tmux new-session -d -s bucket "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
-ros2 run rover_obstacle_avoidance excavator_node --ros-args -r __node:=excavator --params-file /tmp/lidar_params.yaml"
-        sleep 8
-    fi
     # recording first (and the run's exact settings beside it), so the
     # planner's first decisions are in the bag: tools/replay_seek.py
     # MISSION=1: the dig-and-dump mission (mission.py); REPLAY=1 as well:
@@ -53,6 +44,15 @@ ros2 run rover_obstacle_avoidance excavator_node --ros-args -r __node:=excavator
         sed -i -E "s/^(    seek_tof_crater:.*)/\1\n    mission: dig_dump\n    mission_replay: $RP/" /tmp/lidar_params.yaml
     fi
     cp /tmp/lidar_params.yaml $HOME/bags/${NAME}_params.yaml
+    # the bucket on its own first: its servos jump to idle at start, and with
+    # the LiDAR, camera and depth model starting too the Pi browned out
+    # (mission2, 2026-12-11)
+    if [ "$MS" = true ]; then
+        tmux kill-session -t bucket 2>/dev/null
+        tmux new-session -d -s bucket "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
+ros2 run rover_obstacle_avoidance excavator_node --ros-args -r __node:=excavator --params-file /tmp/lidar_params.yaml"
+        sleep 8
+    fi
     tmux new-session -d -s bag "source /opt/ros/jazzy/setup.bash; \
 ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /camera/hazards /tof/range"
     sleep 2
