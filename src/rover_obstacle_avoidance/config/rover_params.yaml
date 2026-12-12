@@ -453,7 +453,7 @@ lidar_navigator:
     # the bucket arm at 210 deg, the kill switch at 300-330 -- match the photo
     # only that way round). The old rover's LiDAR faced backwards (180).
     # Confirm with a brick ahead before driving on the LiDAR.
-    laser_yaw_offset_deg: 0.0
+    laser_yaw_offset_deg: 180.0   # 2026-12-12: hand test, the rover front is the LiDAR 180 deg
 
     # Stop if /scan goes quiet. A planner steering on a stale scan is more
     # dangerous than one that is not steering at all.
