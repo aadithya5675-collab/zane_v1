@@ -1,0 +1,22 @@
+# Autonomous run at power-on (tools/autorun.sh). Install on the Pi:
+#   sudo cp ~/zane_v1/tools/zane-autorun.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable zane-autorun
+# Off: sudo systemctl disable zane-autorun     Log: journalctl -u zane-autorun
+[Unit]
+Description=Zane rover autonomous run at power-on
+After=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=zane
+Environment=HOME=/home/zane
+WorkingDirectory=/home/zane/zane_v1
+ExecStartPre=/bin/sleep 5
+ExecStart=/bin/bash /home/zane/zane_v1/tools/autorun.sh
+# the run lives in tmux sessions: do not kill them when this script ends
+KillMode=process
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
