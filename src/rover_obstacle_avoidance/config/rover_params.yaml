@@ -785,7 +785,7 @@ rover_imu:
     # hand must make the reported yaw go up. A sign error here makes every
     # correction a turn the wrong way, and the rover will chase its own
     # heading until the turn times out.
-    invert_yaw: false
+    invert_yaw: true    # 2026-12-12 pivot test: a real left turn read as right (mount flipped)
 
     # The gyro's zero, measured at startup with the rover held still. An
     # uncalibrated MPU6050 reads one to three degrees a second with nothing
