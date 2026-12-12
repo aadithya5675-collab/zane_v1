@@ -537,7 +537,7 @@ lidar_navigator:
     #                         command (0.069 m/s real for 0.12 commanded).
     # 2026-11-27 camera-only test (operator: "completely forget lidar"): off,
     # position from the commanded speed. true = scan matching.
-    seek_lidar_odometry: false   # as on the 2026-11-06 LiDAR drives
+    seek_lidar_odometry: true    # 2026-12-12 operator: distance from LiDAR scan matching, not commands
     # Camera-only obstacle test (2026-11-27): LiDAR returns are not planned
     # round except within seek_lidar_bumper (0.45 m) of the LiDAR -- a bumper.
     # false = LiDAR + camera as before.

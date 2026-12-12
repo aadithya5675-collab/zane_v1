@@ -98,3 +98,34 @@ def test_arc_mix_steers_gently_while_moving_and_keeps_pivots():
     assert 0.0 < left < 0.3 < right and abs((right - left) - 0.2 * 1.54) < 1e-9
     assert old.wheel_speeds(0.3, 0.2)[0] < 0.0                 # the old mix reversed a side
     assert new.wheel_speeds(0.0, 0.6) == old.wheel_speeds(0.0, 0.6)   # pivots unchanged
+
+
+def _slipping_run(lidar_odometry):
+    """The rover really moves at 60 % of the command (sand); rocks around."""
+    rng = np.random.default_rng(3)
+    rocks = np.vstack([np.column_stack((x + 0.1 * np.cos(np.linspace(0, 6.28, 12)),
+                                        y + 0.1 * np.sin(np.linspace(0, 6.28, 12))))
+                       for x, y in zip(rng.uniform(-1, 7, 14), rng.choice([-1, 1], 14) * rng.uniform(1.0, 2.5, 14))])
+    sk = seeker(lidar_odometry=lidar_odometry)
+    true = np.zeros(2)
+    yaw = 0.0
+    sk.update(np.empty((0, 2)), 0.1, yaw=0.0)
+    sk.set_goals([(4.0, 0.0)])
+    for _ in range(4000):
+        c, s = math.cos(yaw), math.sin(yaw)
+        d = rocks - true
+        pts = np.column_stack((c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1]))
+        pts = pts[np.hypot(pts[:, 0], pts[:, 1]) < 4.0]
+        dec = sk.update(pts, 0.1, yaw=yaw)
+        yaw += dec.angular * 0.1
+        true += 0.6 * dec.linear * 0.1 * np.array([math.cos(yaw), math.sin(yaw)])   # real motion
+        if sk.goal_reached:
+            break
+    return sk.goal_reached, true
+
+
+def test_lidar_odometry_stops_at_the_real_distance_when_the_wheels_slip():
+    reached, true = _slipping_run(lidar_odometry=True)
+    assert reached and abs(true[0] - 4.0) < 0.4, true
+    reached, true = _slipping_run(lidar_odometry=False)          # commands alone: short of it
+    assert reached and true[0] < 3.0, true
