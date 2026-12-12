@@ -130,7 +130,7 @@ class PlannerConfig:
         # 3 cm (operator, 2026-11-05), was 0: see rover_params.yaml.
         self.margin = 0.03
 
-        self.forward_speed = 0.12          # m/s while cruising
+        self.forward_speed = 0.30          # m/s while cruising (operator 2026-12-11)
         self.maneuver_speed = 0.10         # m/s while arcing past something
         # Reverse is scaled against max_reverse_linear (0.10 m/s), not
         # max_linear (0.25), so the number here is a far larger fraction of

@@ -157,6 +157,12 @@ class SeekConfig:
         self.turn_floor_step = 0.04    # rad/s added each 0.4 s stuck
         self.align_tolerance = 0.05    # rad (3 deg): facing the target
         self.drive_tolerance = 0.09    # rad (5 deg) drift before correcting
+        # steer while driving (2026-12-12): angular = gain * heading error,
+        # capped at steer_max; stop to turn only past steer_tolerance. 0 = off
+        # (stop-turn-drive for every drive_tolerance, the dithering in arena_tof4-12)
+        self.drive_steer_gain = 0.0
+        self.steer_max = 0.25          # rad/s
+        self.steer_tolerance = 0.35    # rad (20 deg)
         self.stop_distance = 0.30      # m, bucket to obstacle: stop driving
         self.go_margin = 0.10          # m more than that to start a drive
         self.lane_clearance = 0.02     # m each side a metre ahead, see _lane
@@ -1141,7 +1147,8 @@ class MarkerSeeker:
         cfg = self.config
         pc = self.planner_config
         bearing = self._target_bearing()
-        if abs(bearing) > cfg.drive_tolerance:
+        steering = cfg.drive_steer_gain > 0
+        if abs(bearing) > (cfg.steer_tolerance if steering else cfg.drive_tolerance):
             return self._start_settle(
                 None, f'marker heading {math.degrees(bearing):+.0f}deg off: '
                       f'stopping to turn')
@@ -1169,15 +1176,21 @@ class MarkerSeeker:
         self.status = (f'driving at {self._goal_name()}, {what} {lane:.2f}m '
                        f'ahead' + ('' if self.marker_in_view else
                                    ' (marker out of view)'))
-        return Decision(pc.forward_speed, 0.0, DRIVE, 'FORWARD', self.status,
+        return Decision(pc.forward_speed, self._steer(bearing), DRIVE, 'FORWARD', self.status,
                         front_distance=lane)
+
+    def _steer(self, error):
+        cfg = self.config
+        if cfg.drive_steer_gain <= 0:
+            return 0.0
+        return max(-cfg.steer_max, min(cfg.steer_max, cfg.drive_steer_gain * error))
 
     def _sidestep(self, points):
         cfg = self.config
         pc = self.planner_config
         leg = self._leg
         off = normalise_angle(leg.heading - self._yaw)
-        if abs(off) > cfg.sidestep_tolerance:
+        if abs(off) > max(cfg.sidestep_tolerance, cfg.steer_tolerance if cfg.drive_steer_gain > 0 else 0.0):
             return self._start_turn(leg.heading, 'back onto the sidestep '
                                                  'heading', SIDESTEP, points)
         bearing = self._target_bearing()
@@ -1229,7 +1242,7 @@ class MarkerSeeker:
                     remaining + cfg.pass_through)
         self.status = (f'sidestep {leg.driven:.2f}/{leg.length:.2f}m, marker '
                        f'lane {lane:.2f}m (needs {needs:.2f})')
-        return Decision(pc.forward_speed, 0.0, SIDESTEP, 'FORWARD',
+        return Decision(pc.forward_speed, self._steer(off), SIDESTEP, 'FORWARD',
                         self.status, front_distance=ahead)
 
     def _backup(self, points):

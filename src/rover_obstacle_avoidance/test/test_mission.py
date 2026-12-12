@@ -71,3 +71,30 @@ def test_left_when_the_right_is_walled():
         if sk.goal_reached:
             break
     assert sk.goal_reached and max(ys) > 0.2
+
+
+def test_steering_while_driving_arrives_with_fewer_stops():
+    def run(gain):
+        sk = seeker(drive_steer_gain=gain)
+        sk.update(np.empty((0, 2)), 0.1, yaw=0.0)
+        sk.set_goals([(4.0, 0.6)])
+        sk._sim_yaw = 0.0
+        states = drive(sk, steps=3000)
+        moving = states[states.index('DRIVE'):]   # after the facing turn from standstill
+        turns = sum(1 for a, b in zip(moving, moving[1:]) if b == 'TURN' and a != 'TURN')
+        return sk.goal_reached, turns, len(states)
+    reached0, turns0, _ = run(0.0)
+    reached1, turns1, _ = run(1.5)
+    assert reached0 and reached1
+    assert turns1 < turns0 or turns0 == 0, (turns0, turns1)
+    assert turns1 == 0                            # it steered there without a stop-turn
+
+
+def test_arc_mix_steers_gently_while_moving_and_keeps_pivots():
+    from rover_obstacle_avoidance.motor_duty import DutyProfile
+    old = DutyProfile(7.5, 8.0, 9.0, 7.0, 6.0, wheel_model=True)
+    new = DutyProfile(7.5, 8.0, 9.0, 7.0, 6.0, wheel_model=True, arc_mix=True)
+    left, right = new.wheel_speeds(0.3, 0.2)                   # a gentle correction
+    assert 0.0 < left < 0.3 < right and abs((right - left) - 0.2 * 1.54) < 1e-9
+    assert old.wheel_speeds(0.3, 0.2)[0] < 0.0                 # the old mix reversed a side
+    assert new.wheel_speeds(0.0, 0.6) == old.wheel_speeds(0.0, 0.6)   # pivots unchanged

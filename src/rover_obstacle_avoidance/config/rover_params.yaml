@@ -99,6 +99,9 @@
     # not rotate until its tyres slip. Re-measure on sand. wheel_model:
     # false restores the old map exactly.
     wheel_model: true
+    # 2026-12-12: moving forward, mix v -/+ w*track/2 without the breakaway
+    # (that was measured on the spot), so the seek can steer gently
+    arc_mix: true
     track_effective: 1.54
     turn_breakaway: 0.28
     breakaway_ramp: 0.15
@@ -613,6 +616,10 @@ lidar_navigator:
     seek_tof_confirm: 6         # readings in a row (0.2 s at 30 Hz)
     # round obstacles on the right when both sides are open (operator 2026-12-11)
     seek_left_cost: 3.0
+    # steer toward the goal while driving; stop to turn only past 20 deg
+    seek_drive_steer_gain: 1.5
+    seek_steer_max: 0.25
+    seek_steer_tolerance: 0.35
     seek_tof_x: 0.32            # m, sensor ahead of the body origin: MEASURE and set
     seek_hazard_clear_view: [25.0, 0.75, 1.4]   # inside the frame's bottom edge (~0.6 m)
 

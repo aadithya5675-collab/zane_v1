@@ -29,7 +29,7 @@ class DutyProfile:
                  max_linear=0.25, max_reverse_linear=0.10, max_angular=1.0,
                  turn_mix=0.5, wheel_model=False, track_effective=1.54,
                  forward_curve=None, reverse_curve=None, stop_fraction=0.5,
-                 turn_breakaway=0.28, breakaway_ramp=0.15, pivot_duty=None):
+                 turn_breakaway=0.28, breakaway_ramp=0.15, pivot_duty=None, arc_mix=False):
         if not max_forward >= min_forward > neutral:
             raise ValueError('forward duties must rise above neutral')
         if not max_reverse <= min_reverse < neutral:
@@ -92,10 +92,16 @@ class DutyProfile:
         # gave the forward side 0.83 and the reverse side 0.67 for one rate.
         # (k at a slow turn, k at max_angular); None = the curves as before.
         self.pivot_duty = None if pivot_duty is None else tuple(float(k) for k in pivot_duty)
+        # moving forward: plain v -/+ w * track / 2 (the breakaway was measured
+        # on the spot; on the move it turned a gentle correction into a pivot)
+        self.arc_mix = bool(arc_mix)
 
     def wheel_speeds(self, linear, angular):
         """Real (left, right) side speeds in m/s for a Twist."""
         magnitude = abs(angular)
+        if self.arc_mix and abs(linear) > 0.02:
+            half = angular * self.track_effective / 2.0
+            return linear - half, linear + half
         if magnitude < self.breakaway_ramp:
             # Too gentle to rotate a skid-steer at all. Splitting it across
             # the sides only stops one of them, and one side alone does not

@@ -88,7 +88,7 @@ ros2 bag record -o $HOME/bags/$NAME /scan /imu/yaw /cmd_vel_safe /nav_status /ca
     tmux new-session -d -s drive "source /opt/ros/jazzy/setup.bash; source ~/zane_v1/install/setup.bash; \
 ros2 launch rover_obstacle_avoidance rover_navigation.launch.py mode:=autonomous seek_marker:=true \
 shadow_mode:=${SHADOW:-false} enable_motor_output:=$([ "${SHADOW:-false}" = true ] && echo false || echo true) use_camera:=$CAM camera_hazards:=$CAM \
-start_lidar:=true excavator:=false params_file:=/tmp/lidar_params.yaml frame_dump:=$HOME/pairs/$NAME 2>&1 | tee /tmp/drive_$NAME.log"
+start_lidar:=true require_imu:=true excavator:=false params_file:=/tmp/lidar_params.yaml frame_dump:=$HOME/pairs/$NAME 2>&1 | tee /tmp/drive_$NAME.log"
     echo "started $NAME"
     ;;
 stop)

@@ -33,6 +33,19 @@ FX = 980.0
 SIZE = 0.18
 
 
+@pytest.fixture(autouse=True)
+def _cruise_012(monkeypatch):
+    """These tests' distances and timings were written for a 0.12 m/s cruise;
+    the rover's default is 0.30 since 2026-12-11. Pin 0.12 unless a test sets it."""
+    original = PlannerConfig.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        if 'forward_speed' not in kwargs:
+            self.forward_speed = 0.12
+    monkeypatch.setattr(PlannerConfig, '__init__', init)
+
+
 def render(x_cam, y_cam, yaw_face=0.0, marker_id=0, size=SIZE, fx=FX):
     """Image of a marker centred at (x forward, y left) from the camera.
 

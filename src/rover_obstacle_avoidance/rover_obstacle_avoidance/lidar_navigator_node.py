@@ -72,6 +72,9 @@ class LidarNavigatorNode(Node):
         self.declare_parameter('shadow_mode', True)
         self.declare_parameter('laser_yaw_offset_deg', 180.0)
         self.declare_parameter('scan_timeout', 0.6)
+        # fewer valid returns than this = a broken scan, not free space: the
+        # rover's own body alone gives ~35, so 0 means the sensor failed
+        self.declare_parameter('min_valid_returns', 10)
         self.declare_parameter('despeckle_radius', 0.12)
         self.declare_parameter('protect_within', 1.0)
         # m beyond the footprint still taken as the rover itself (tyres bulge)
@@ -383,6 +386,12 @@ class LidarNavigatorNode(Node):
         else:
             dt = (now - self.last_scan_time).nanoseconds / 1e9
         self.last_scan_time = now
+        valid = sum(1 for r in msg.ranges if math.isfinite(r) and r > msg.range_min)
+        if valid < int(self.get_parameter('min_valid_returns').value):
+            self._cmd_pub.publish(Twist())
+            self.get_logger().error(f'LiDAR scan with {valid} valid returns: holding still '
+                                    f'(a broken scan is not free space)', throttle_duration_sec=2.0)
+            return
         if self.scan_filter is not None and dt > self.temporal_reset_gap:
             self.scan_filter.reset()
         # A wild dt corrupts both the dead reckoning and the settle timers.
