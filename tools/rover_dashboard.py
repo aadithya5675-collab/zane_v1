@@ -245,7 +245,7 @@ main{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);grid-tem
  <div class=card><h2>Live</h2><div class=kv>
   <b>Planner</b><span id=plan>-</span><b>Why</b><span id=why>-</span>
   <b>Heading</b><span id=yaw>-</span><b>Position</b><span id=pose>-</span>
-  <b>Bucket</b><span id=bkt>-</span><b>ToF</b><span id=tof>-</span></div>
+  <b>Camera</b><span id=camst>-</span><b>Bucket</b><span id=bkt>-</span><b>ToF</b><span id=tof>-</span></div>
   <div class=bar><i id=tofbar style="width:0"></i></div></div>
 </aside></main><div id=toast></div>
 <script>
@@ -299,6 +299,7 @@ function poll(){fetch('/state').then(r=>r.json()).then(s=>{S=s;$('conn').classNa
  document.querySelectorAll('.pad button').forEach(b=>b.disabled=!!s.enabled);
  const n=s.nav;$('plan').textContent=n.state?`${n.state} · ${n.action}`:'-';$('why').textContent=n.reason||'-';
  $('yaw').textContent=n.yaw||'-';$('pose').textContent=n.pose?n.pose.replace(',',' , ')+' m':'-';$('bkt').textContent=s.bucket||'-';
+ $('camst').textContent=n.camera=='on'?'mapping':n.camera=='warming'?'warming up (exposure settling, gyro calibrating): not mapping yet':'-';
  const t=s.tof;$('tof').textContent=t==null?'-':t=='inf'?'no echo':(t*100).toFixed(1)+' cm';
  const pct=t==null?0:t=='inf'?100:Math.min(100,t/0.6*100);$('tofbar').style.width=pct+'%';$('tofbar').style.background=(t=='inf'||t>0.34)?'var(--red)':'var(--green)';
 }).catch(()=>{$('conn').className='dot'})}

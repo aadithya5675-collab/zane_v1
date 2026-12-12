@@ -125,6 +125,10 @@ class LidarNavigatorNode(Node):
         # mission_file; mission_replay follows the saved one instead.
         # start paused (/nav_enable true to go): the dashboard's manual mode
         self.declare_parameter('start_paused', False)
+        # camera hazards ignored for this long after start, and while the gyro
+        # calibrates / the LiDAR learns itself: auto exposure is still settling
+        # and its first frames mapped phantoms (operator 2026-12-12)
+        self.declare_parameter('camera_warmup', 15.0)
         self.declare_parameter('mission', '')
         self.declare_parameter('mission_steps', 'go 6 0; dig; go 4 -90; dump')
         self.declare_parameter('mission_file', '/home/zane/bags/mission_path.json')
@@ -176,6 +180,7 @@ class LidarNavigatorNode(Node):
         self.hand_detected = False
         self.enabled = not bool(self.get_parameter('start_paused').value)
         self._paused_stop_sent = False
+        self._born = time.monotonic()
         self.last_scan_time = None
         self.last_decision = None
         self.last_yaw = None
@@ -303,6 +308,8 @@ class LidarNavigatorNode(Node):
         """Hazard points in the body frame of the frame they came from."""
         if self.seeker is None:            # an empty frame still clears (hazard_clear_view)
             return
+        if not self.camera_ready():
+            return
         age = (self.get_clock().now()
                - Time.from_msg(msg.header.stamp)).nanoseconds / 1e9
         points = [(p.position.x, p.position.y) for p in msg.poses]
@@ -310,6 +317,10 @@ class LidarNavigatorNode(Node):
         kinds = [int(round(p.orientation.z)) for p in msg.poses]
         self.seeker.add_hazards(points, age=min(1.0, max(0.0, age)),
                                 groups=groups, kinds=kinds)
+
+    def camera_ready(self):
+        warm = float(self.get_parameter('camera_warmup').value)
+        return time.monotonic() - self._born >= warm and not getattr(self, '_starting', True)
 
     def _sighting(self):
         """Latest sighting and how long ago it was captured (s)."""
@@ -582,7 +593,8 @@ class LidarNavigatorNode(Node):
             where = (f'seek={self.seeker.state} '
                      f'target={degrees(self.seeker.target)} '
                      f'yaw={degrees(self.last_yaw)} marker={seen} '
-                     f'enabled={self.enabled} starting={getattr(self, "_starting", True)} ')
+                     f'enabled={self.enabled} starting={getattr(self, "_starting", True)} '
+                     f'camera={"on" if self.camera_ready() else "warming"} ')
             if self.mission is not None:
                 step = (self.mission.phase or 'waiting').replace(' ', '_')
                 where += f'step={step} pose={self.seeker._pose[0]:.2f},{self.seeker._pose[1]:.2f} '
