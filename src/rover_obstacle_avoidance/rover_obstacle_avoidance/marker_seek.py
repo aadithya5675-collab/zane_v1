@@ -553,7 +553,9 @@ class MarkerSeeker:
             self._pose[1] += self._last_linear * self.config.speed_scale * dt * math.sin(mid)
         if self._odometry is not None:
             matched = self._odometry.step(points, yaw, self._pose)
-            if matched is not None:
+            # only while driving: standing or pivoting in clutter the match
+            # crept 0.45 m (autorun_1212_170712), and the body did not move
+            if matched is not None and self._last_linear != 0.0:
                 self._pose[0], self._pose[1] = matched
         self._moved = (self._pose[0] - before[0], self._pose[1] - before[1])
         self._note_yaw(yaw)

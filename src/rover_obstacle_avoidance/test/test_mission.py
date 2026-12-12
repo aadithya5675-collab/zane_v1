@@ -129,3 +129,12 @@ def test_lidar_odometry_stops_at_the_real_distance_when_the_wheels_slip():
     assert reached and abs(true[0] - 4.0) < 0.4, true
     reached, true = _slipping_run(lidar_odometry=False)          # commands alone: short of it
     assert reached and true[0] < 3.0, true
+
+
+def test_lidar_position_holds_still_while_the_rover_stands():
+    clutter = np.array([(0.5 * math.cos(t), 0.5 * math.sin(t)) for t in np.linspace(0, 6.28, 90)])
+    sk = seeker(lidar_odometry=True)
+    rng = np.random.default_rng(1)
+    for _ in range(300):                          # held still, noisy close scans
+        sk.update(clutter + rng.normal(0, 0.02, clutter.shape), 0.1, yaw=0.0, executed=False)
+    assert math.hypot(*sk._pose) < 1e-9
