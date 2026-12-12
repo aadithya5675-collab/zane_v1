@@ -49,6 +49,7 @@ class ExcavatorNode(Node):
         # the tilt too, once still at IDLE -- its software pulses jittered
         # (operator 2026-12-11) -- except holding a scoop: EXCAVATE until DUMP
         p('relax_tilt_at_idle', True)
+        p('relax_tilt_carrying', False)    # also between EXCAVATE and DUMP (no jitter; may tip sand)
         p('idle', [90.0, 90.0])
         p('dig_start', [0.0, 160.0])
         p('dig_end_tilt', 140.0)
@@ -79,6 +80,7 @@ class ExcavatorNode(Node):
         self.relax_lift = bool(get('relax_lift_at_idle'))
         self.relax_after = float(get('relax_lift_after'))
         self.relax_tilt = bool(get('relax_tilt_at_idle'))
+        self.relax_carrying = bool(get('relax_tilt_carrying'))
         self._tilt_was, self._tilt_still = None, 0.0
         self._lift_was, self._lift_still = None, 0.0
         self._driving = False
@@ -148,7 +150,8 @@ class ExcavatorNode(Node):
         else:
             self._tilt_still += self.dt
         if (pulses and self.relax_tilt and self.ex.state == 'IDLE'
-                and self.ex.command != 'EXCAVATE' and self._tilt_still >= self.relax_after):
+                and (self.ex.command != 'EXCAVATE' or self.relax_carrying)
+                and self._tilt_still >= self.relax_after):
             pulses = (pulses[0], 0)
         self._write(pulses)
         if self.drive_output and (self.ex.drive != 0.0 or self._driving):

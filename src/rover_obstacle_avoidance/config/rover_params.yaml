@@ -845,6 +845,7 @@ excavator:
     relax_lift_at_idle: true    # the DC-motor lift holds; pulses jittered it:
     relax_lift_after: 0.3       # pulses only while it moves, off after 0.3 s still
     relax_tilt_at_idle: true    # tilt pulses off when still at IDLE (jitter), not while holding a scoop
+    relax_tilt_carrying: false  # true: also between EXCAVATE and DUMP (no jitter; may tip sand) -- autorun sets it
     idle: [90.0, 90.0]              # operator-tuned on sand 2026-12-09 (dashboard)
     dig_start: [0.0, 160.0]          # lift, tilt at the scoop (tuned)
     dig_end_tilt: 140.0

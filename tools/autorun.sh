@@ -3,7 +3,8 @@
 #   sensors + bucket + motors up PAUSED -> gyro calibrated and LiDAR self-mask
 #   learned -> 20 s to step back -> GO: go 9 0; dig; go 4 -90; dump.
 # LiDAR: obstacles. Camera: craters only (place and size), the ToF confirms.
-# Watch / STOP ALL: http://<pi>:8095/   Stop: bash tools/lidar_drive.sh stop
+# Fully offline: no dashboard, no camera/map web streams. Stop: kill switch,
+# or bash tools/lidar_drive.sh stop
 # Off at boot: sudo systemctl disable zane-autorun
 STEPS="${AUTORUN_STEPS:-go 9 0; dig; go 4 -90; dump}"
 WAIT="${AUTORUN_WAIT:-20}"
@@ -17,11 +18,13 @@ seek_camera_hazards: true
 depth_kinds: [crater]
 hazard_classes: [crater]
 seek_tof_crater: true
+stream_port: 0
+map_port: 0
+relax_tilt_carrying: true
 EOF
 NAME="autorun_$(date +%m%d_%H%M%S)"
 echo "$(date) autorun $NAME: $STEPS"
 MISSION=1 SETFILE="$SET" bash "$HOME/zane_v1/tools/lidar_drive.sh" start "$NAME"
-tmux new-session -d -s dash "source /opt/ros/jazzy/setup.bash; source $HOME/zane_v1/install/setup.bash; python3 $HOME/zane_v1/tools/rover_dashboard.py"
 # start-up done (navigator status starting=False), then the wait, then GO
 python3 - "$WAIT" <<'PY'
 import sys, time
